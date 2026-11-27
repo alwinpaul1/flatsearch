@@ -1,0 +1,978 @@
+{
+ "{http://www.ebayclassifiedsgroup.com/schema/ad/v1}ads": {
+  "value": {
+   "ad": [
+    {
+     "price": {
+      "currency-iso-code": {
+       "value": {
+        "value": "EUR",
+        "localized-label": "€"
+       }
+      },
+      "amount": {
+       "value": 1500
+      },
+      "range-amount": {},
+      "price-type": {
+       "value": "SPECIFIED_AMOUNT"
+      }
+     },
+     "ad-type": {
+      "value": "OFFERED"
+     },
+     "poster-type": {
+      "value": "PRIVATE"
+     },
+     "title": {
+      "value": "Helle 2-Zi.-Neubauwohnung mit Balkon & EBK in Pankow ab Dezember"
+     },
+     "description": {
+      "value": "Bezugsfrei ab 01.12.2026 können Sie diese ansprechende Wohnung im 3. Obergeschoss beziehen, die durch eine gehobene Innenausstattung besticht. Bei dieser Immobilie handelt es sich um einen exklusiven Erstbezug.<br /><br />Das Apartment verfügt über..."
+     },
+     "ad-address": {
+      "street": {
+       "value": ""
+      },
+      "state": {
+       "value": "Pankow"
+      },
+      "zip-code": {
+       "value": "13089"
+      },
+      "longitude": {
+       "value": "13.4300"
+      },
+      "latitude": {
+       "value": "52.5600"
+      },
+      "radius": {
+       "value": "1.64"
+      },
+      "availability-radius-in-km": {}
+     },
+     "ad-status": {
+      "value": "ACTIVE"
+     },
+     "user-id": {
+      "value": "10000001"
+     },
+     "store-id": {},
+     "seller-account-type": {
+      "value": "PRIVATE"
+     },
+     "start-date-time": {
+      "value": "2026-11-27T21:36:10.000+0100"
+     },
+     "last-user-edit-date": {},
+     "category": {
+      "id-name": {
+       "value": "Wohnung_mieten"
+      },
+      "localized-name": {
+       "value": "Mietwohnungen"
+      },
+      "link": [],
+      "category": [],
+      "id": "203"
+     },
+     "attributes": {
+      "attribute": [
+       {
+        "value": [
+         {
+          "value": "57.32",
+          "localized-label": "57,32"
+         }
+        ],
+        "name": "wohnung_mieten.qm",
+        "unit": "m²",
+        "type": "DECIMAL",
+        "localized-label": "Wohnfläche"
+       },
+       {
+        "value": [
+         {
+          "value": "2",
+          "localized-label": "2"
+         }
+        ],
+        "name": "wohnung_mieten.zimmer",
+        "unit": "Zi.",
+        "type": "DECIMAL",
+        "localized-label": "Zimmer"
+       },
+       {
+        "value": [
+         {
+          "value": "1",
+          "localized-label": "1"
+         }
+        ],
+        "name": "wohnung_mieten.schlafzimmer",
+        "unit": "Zi.",
+        "type": "DECIMAL",
+        "localized-label": "Schlafzimmer"
+       },
+       {
+        "value": [
+         {
+          "value": "1",
+          "localized-label": "1"
+         }
+        ],
+        "name": "wohnung_mieten.badezimmer",
+        "unit": "Zi.",
+        "type": "DECIMAL",
+        "localized-label": "Badezimmer"
+       },
+       {
+        "value": [
+         {
+          "value": "3",
+          "localized-label": "3"
+         }
+        ],
+        "name": "wohnung_mieten.etage",
+        "unit": "Etage",
+        "type": "LONG",
+        "localized-label": "Etage"
+       },
+       {
+        "value": [
+         {
+          "value": "etagenwohnung",
+          "localized-label": "Etagenwohnung"
+         }
+        ],
+        "name": "wohnung_mieten.wohnungstyp",
+        "unit": "",
+        "type": "ENUM",
+        "localized-label": "Wohnungstyp"
+       },
+       {
+        "value": [
+         {
+          "value": "2026-12",
+          "localized-label": "Dezember 2026"
+         }
+        ],
+        "name": "wohnung_mieten.verfuegbardate",
+        "unit": "",
+        "date-type": "YEAR_MONTH",
+        "type": "DATE",
+        "localized-label": "Verfügbar ab"
+       },
+       {
+        "value": [
+         {
+          "value": "250",
+          "localized-label": "250"
+         }
+        ],
+        "name": "wohnung_mieten.nebenkosten",
+        "unit": "€",
+        "group-name": "price_details",
+        "group-localized-label": "Preisdetails",
+        "type": "LONG",
+        "localized-label": "Nebenkosten"
+       },
+       {
+        "value": [
+         {
+          "value": "1750",
+          "localized-label": "1.750"
+         }
+        ],
+        "name": "wohnung_mieten.warmmiete",
+        "unit": "€",
+        "group-name": "price_details",
+        "group-localized-label": "Preisdetails",
+        "type": "LONG",
+        "localized-label": "Warmmiete"
+       },
+       {
+        "value": [
+         {
+          "value": "4500",
+          "localized-label": "4.500"
+         }
+        ],
+        "name": "wohnung_mieten.kaution",
+        "unit": "€",
+        "group-name": "price_details",
+        "group-localized-label": "Preisdetails",
+        "type": "LONG",
+        "localized-label": "Kaution / Genoss.-Anteile"
+       },
+       {
+        "value": [
+         {
+          "value": "ja",
+          "localized-label": "Online-Besichtigung"
+         }
+        ],
+        "name": "wohnung_mieten.online_tour",
+        "unit": "",
+        "localized-tag": "Online-Besichtigung",
+        "type": "ENUM",
+        "localized-label": "Online-Besichtigung"
+       },
+       {
+        "value": [
+         {
+          "value": "nein",
+          "localized-label": "Kein Tausch"
+         }
+        ],
+        "name": "wohnung_mieten.swap",
+        "unit": "",
+        "type": "ENUM",
+        "localized-label": "Tauschangebot"
+       },
+       {
+        "value": [
+         {
+          "value": "true",
+          "localized-label": "true"
+         }
+        ],
+        "name": "wohnung_mieten.balcony",
+        "unit": "",
+        "group-name": "apartment_configuration",
+        "group-localized-label": "Wohnungsausstattung",
+        "type": "BOOLEAN",
+        "localized-label": "Balkon"
+       },
+       {
+        "value": [
+         {
+          "value": "true",
+          "localized-label": "true"
+         }
+        ],
+        "name": "wohnung_mieten.built_in_kitchen",
+        "unit": "",
+        "group-name": "apartment_configuration",
+        "group-localized-label": "Wohnungsausstattung",
+        "type": "BOOLEAN",
+        "localized-label": "Einbauküche"
+       },
+       {
+        "value": [
+         {
+          "value": "true",
+          "localized-label": "true"
+         }
+        ],
+        "name": "wohnung_mieten.bathtub",
+        "unit": "",
+        "group-name": "apartment_configuration",
+        "group-localized-label": "Wohnungsausstattung",
+        "type": "BOOLEAN",
+        "localized-label": "Badewanne"
+       },
+       {
+        "value": [
+         {
+          "value": "true",
+          "localized-label": "true"
+         }
+        ],
+        "name": "wohnung_mieten.barrier_free",
+        "unit": "",
+        "group-name": "apartment_configuration",
+        "group-localized-label": "Wohnungsausstattung",
+        "type": "BOOLEAN",
+        "localized-label": "Stufenloser Zugang"
+       },
+       {
+        "value": [
+         {
+          "value": "true",
+          "localized-label": "true"
+         }
+        ],
+        "name": "wohnung_mieten.floor_heating",
+        "unit": "",
+        "group-name": "apartment_configuration",
+        "group-localized-label": "Wohnungsausstattung",
+        "type": "BOOLEAN",
+        "localized-label": "Fußbodenheizung"
+       },
+       {
+        "value": [
+         {
+          "value": "true",
+          "localized-label": "true"
+         }
+        ],
+        "name": "wohnung_mieten.new_building",
+        "unit": "",
+        "group-name": "general_options",
+        "group-localized-label": "Allgemeine Merkmale",
+        "type": "BOOLEAN",
+        "localized-label": "Neubau"
+       },
+       {
+        "value": [
+         {
+          "value": "true",
+          "localized-label": "true"
+         }
+        ],
+        "name": "wohnung_mieten.lift",
+        "unit": "",
+        "group-name": "general_options",
+        "group-localized-label": "Allgemeine Merkmale",
+        "type": "BOOLEAN",
+        "localized-label": "Aufzug"
+       },
+       {
+        "value": [
+         {
+          "value": "true",
+          "localized-label": "true"
+         }
+        ],
+        "name": "wohnung_mieten.celler_loft",
+        "unit": "",
+        "group-name": "general_options",
+        "group-localized-label": "Allgemeine Merkmale",
+        "type": "BOOLEAN",
+        "localized-label": "Keller"
+       }
+      ]
+     },
+     "link": [
+      {
+       "href": "https://www.kleinanzeigen.de/s-anzeige/helle-2-zi-neubauwohnung-mit-balkon-ebk-in-pankow-ab-dezember/3569691808-203-9655",
+       "rel": "self-public-website"
+      }
+     ],
+     "pictures": {
+      "picture": [
+       {
+        "link": [
+         {
+          "rel": "thumbnail",
+          "href": "https://img.kleinanzeigen.de/api/v1/prod-ads/images/00/00000000-0000-0000-0000-000000000000?rule=$_0.AUTO"
+         },
+         {
+          "rel": "teaser",
+          "href": "https://img.kleinanzeigen.de/api/v1/prod-ads/images/00/00000000-0000-0000-0000-000000000000?rule=$_2.AUTO"
+         },
+         {
+          "rel": "large",
+          "href": "https://img.kleinanzeigen.de/api/v1/prod-ads/images/00/00000000-0000-0000-0000-000000000000?rule=$_1.AUTO"
+         },
+         {
+          "rel": "extraLarge",
+          "href": "https://img.kleinanzeigen.de/api/v1/prod-ads/images/00/00000000-0000-0000-0000-000000000000?rule=$_59.AUTO"
+         },
+         {
+          "rel": "XXL",
+          "href": "https://img.kleinanzeigen.de/api/v1/prod-ads/images/00/00000000-0000-0000-0000-000000000000?rule=$_57.AUTO"
+         },
+         {
+          "rel": "canonicalUrl",
+          "href": "https://img.kleinanzeigen.de/api/v1/prod-ads/images/00/00000000-0000-0000-0000-000000000000?rule=$_{imageId}.AUTO"
+         }
+        ]
+       },
+       {
+        "link": [
+         {
+          "rel": "thumbnail",
+          "href": "https://img.kleinanzeigen.de/api/v1/prod-ads/images/00/00000000-0000-0000-0000-000000000001?rule=$_0.AUTO"
+         },
+         {
+          "rel": "teaser",
+          "href": "https://img.kleinanzeigen.de/api/v1/prod-ads/images/00/00000000-0000-0000-0000-000000000001?rule=$_2.AUTO"
+         },
+         {
+          "rel": "large",
+          "href": "https://img.kleinanzeigen.de/api/v1/prod-ads/images/00/00000000-0000-0000-0000-000000000001?rule=$_1.AUTO"
+         },
+         {
+          "rel": "extraLarge",
+          "href": "https://img.kleinanzeigen.de/api/v1/prod-ads/images/00/00000000-0000-0000-0000-000000000001?rule=$_59.AUTO"
+         },
+         {
+          "rel": "XXL",
+          "href": "https://img.kleinanzeigen.de/api/v1/prod-ads/images/00/00000000-0000-0000-0000-000000000001?rule=$_57.AUTO"
+         },
+         {
+          "rel": "canonicalUrl",
+          "href": "https://img.kleinanzeigen.de/api/v1/prod-ads/images/00/00000000-0000-0000-0000-000000000001?rule=$_{imageId}.AUTO"
+         }
+        ]
+       }
+      ]
+     },
+     "id": "3569691808"
+    },
+    {
+     "price": {
+      "currency-iso-code": {
+       "value": {
+        "value": "EUR",
+        "localized-label": "€"
+       }
+      },
+      "amount": {
+       "value": 490
+      },
+      "range-amount": {},
+      "price-type": {
+       "value": "SPECIFIED_AMOUNT"
+      }
+     },
+     "ad-type": {
+      "value": "OFFERED"
+     },
+     "poster-type": {
+      "value": "PRIVATE"
+     },
+     "title": {
+      "value": "Nachmieter gesucht"
+     },
+     "description": {
+      "value": "Moderne möblierte 2-Zimmer-Wohnung in Berlin-Tempelhof – 12103<br /><br />Zur Abgabe steht eine sehr moderne und gemütliche 42 m² Wohnung, Neubau aus 2021.<br /><br />✨ Ausstattung:<br />• Schlafzimmer<br />• Wohnzimmer mit offener Küche<br />•..."
+     },
+     "ad-address": {
+      "street": {
+       "value": ""
+      },
+      "state": {
+       "value": "Tempelhof"
+      },
+      "zip-code": {
+       "value": "12103"
+      },
+      "longitude": {
+       "value": "13.4300"
+      },
+      "latitude": {
+       "value": "52.5600"
+      },
+      "radius": {
+       "value": "1.33"
+      },
+      "availability-radius-in-km": {}
+     },
+     "ad-status": {
+      "value": "ACTIVE"
+     },
+     "user-id": {
+      "value": "10000001"
+     },
+     "store-id": {},
+     "seller-account-type": {
+      "value": "PRIVATE"
+     },
+     "start-date-time": {
+      "value": "2026-11-27T21:22:58.000+0100"
+     },
+     "last-user-edit-date": {},
+     "category": {
+      "id-name": {
+       "value": "Wohnung_mieten"
+      },
+      "localized-name": {
+       "value": "Mietwohnungen"
+      },
+      "link": [],
+      "category": [],
+      "id": "203"
+     },
+     "attributes": {
+      "attribute": [
+       {
+        "value": [
+         {
+          "value": "42",
+          "localized-label": "42"
+         }
+        ],
+        "name": "wohnung_mieten.qm",
+        "unit": "m²",
+        "type": "DECIMAL",
+        "localized-label": "Wohnfläche"
+       },
+       {
+        "value": [
+         {
+          "value": "2",
+          "localized-label": "2"
+         }
+        ],
+        "name": "wohnung_mieten.zimmer",
+        "unit": "Zi.",
+        "type": "DECIMAL",
+        "localized-label": "Zimmer"
+       },
+       {
+        "value": [
+         {
+          "value": "1",
+          "localized-label": "1"
+         }
+        ],
+        "name": "wohnung_mieten.schlafzimmer",
+        "unit": "Zi.",
+        "type": "DECIMAL",
+        "localized-label": "Schlafzimmer"
+       },
+       {
+        "value": [
+         {
+          "value": "1",
+          "localized-label": "1"
+         }
+        ],
+        "name": "wohnung_mieten.badezimmer",
+        "unit": "Zi.",
+        "type": "DECIMAL",
+        "localized-label": "Badezimmer"
+       },
+       {
+        "value": [
+         {
+          "value": "1",
+          "localized-label": "1"
+         }
+        ],
+        "name": "wohnung_mieten.etage",
+        "unit": "Etage",
+        "type": "LONG",
+        "localized-label": "Etage"
+       },
+       {
+        "value": [
+         {
+          "value": "etagenwohnung",
+          "localized-label": "Etagenwohnung"
+         }
+        ],
+        "name": "wohnung_mieten.wohnungstyp",
+        "unit": "",
+        "type": "ENUM",
+        "localized-label": "Wohnungstyp"
+       },
+       {
+        "value": [
+         {
+          "value": "2026-12",
+          "localized-label": "Dezember 2026"
+         }
+        ],
+        "name": "wohnung_mieten.verfuegbardate",
+        "unit": "",
+        "date-type": "YEAR_MONTH",
+        "type": "DATE",
+        "localized-label": "Verfügbar ab"
+       },
+       {
+        "value": [
+         {
+          "value": "490",
+          "localized-label": "490"
+         }
+        ],
+        "name": "wohnung_mieten.warmmiete",
+        "unit": "€",
+        "group-name": "price_details",
+        "group-localized-label": "Preisdetails",
+        "type": "LONG",
+        "localized-label": "Warmmiete"
+       },
+       {
+        "value": [
+         {
+          "value": "900",
+          "localized-label": "900"
+         }
+        ],
+        "name": "wohnung_mieten.kaution",
+        "unit": "€",
+        "group-name": "price_details",
+        "group-localized-label": "Preisdetails",
+        "type": "LONG",
+        "localized-label": "Kaution / Genoss.-Anteile"
+       }
+      ]
+     },
+     "link": [
+      {
+       "href": "https://www.kleinanzeigen.de/s-anzeige/nachmieter-gesucht/3584187688-203-3405",
+       "rel": "self-public-website"
+      }
+     ],
+     "pictures": {
+      "picture": [
+       {
+        "link": [
+         {
+          "rel": "thumbnail",
+          "href": "https://img.kleinanzeigen.de/api/v1/prod-ads/images/00/00000000-0000-0000-0000-000000000000?rule=$_0.AUTO"
+         },
+         {
+          "rel": "teaser",
+          "href": "https://img.kleinanzeigen.de/api/v1/prod-ads/images/00/00000000-0000-0000-0000-000000000000?rule=$_2.AUTO"
+         },
+         {
+          "rel": "large",
+          "href": "https://img.kleinanzeigen.de/api/v1/prod-ads/images/00/00000000-0000-0000-0000-000000000000?rule=$_1.AUTO"
+         },
+         {
+          "rel": "extraLarge",
+          "href": "https://img.kleinanzeigen.de/api/v1/prod-ads/images/00/00000000-0000-0000-0000-000000000000?rule=$_59.AUTO"
+         },
+         {
+          "rel": "XXL",
+          "href": "https://img.kleinanzeigen.de/api/v1/prod-ads/images/00/00000000-0000-0000-0000-000000000000?rule=$_57.AUTO"
+         },
+         {
+          "rel": "canonicalUrl",
+          "href": "https://img.kleinanzeigen.de/api/v1/prod-ads/images/00/00000000-0000-0000-0000-000000000000?rule=$_{imageId}.AUTO"
+         }
+        ]
+       },
+       {
+        "link": [
+         {
+          "rel": "thumbnail",
+          "href": "https://img.kleinanzeigen.de/api/v1/prod-ads/images/00/00000000-0000-0000-0000-000000000001?rule=$_0.AUTO"
+         },
+         {
+          "rel": "teaser",
+          "href": "https://img.kleinanzeigen.de/api/v1/prod-ads/images/00/00000000-0000-0000-0000-000000000001?rule=$_2.AUTO"
+         },
+         {
+          "rel": "large",
+          "href": "https://img.kleinanzeigen.de/api/v1/prod-ads/images/00/00000000-0000-0000-0000-000000000001?rule=$_1.AUTO"
+         },
+         {
+          "rel": "extraLarge",
+          "href": "https://img.kleinanzeigen.de/api/v1/prod-ads/images/00/00000000-0000-0000-0000-000000000001?rule=$_59.AUTO"
+         },
+         {
+          "rel": "XXL",
+          "href": "https://img.kleinanzeigen.de/api/v1/prod-ads/images/00/00000000-0000-0000-0000-000000000001?rule=$_57.AUTO"
+         },
+         {
+          "rel": "canonicalUrl",
+          "href": "https://img.kleinanzeigen.de/api/v1/prod-ads/images/00/00000000-0000-0000-0000-000000000001?rule=$_{imageId}.AUTO"
+         }
+        ]
+       }
+      ]
+     },
+     "id": "3584187688"
+    },
+    {
+     "price": {
+      "currency-iso-code": {
+       "value": {
+        "value": "EUR",
+        "localized-label": "€"
+       }
+      },
+      "amount": {
+       "value": 1600
+      },
+      "range-amount": {},
+      "price-type": {
+       "value": "SPECIFIED_AMOUNT"
+      }
+     },
+     "ad-type": {
+      "value": "OFFERED"
+     },
+     "poster-type": {
+      "value": "PRIVATE"
+     },
+     "title": {
+      "value": "Abschlagsgeld 6.500€"
+     },
+     "description": {
+      "value": "Nachmieter ab sofort gesucht – Märkische Allee 312<br /><br />Hallo ihr Lieben!<br /><br />Ich suche ab sofort einen zuverlässigen Nachmieter für meine Wohnung in der Märkischen Allee 312.<br /><br />Die Wohnung kann nach Absprache übernommen..."
+     },
+     "ad-address": {
+      "street": {
+       "value": ""
+      },
+      "state": {
+       "value": "Marzahn"
+      },
+      "zip-code": {
+       "value": "12687"
+      },
+      "longitude": {
+       "value": "13.4300"
+      },
+      "latitude": {
+       "value": "52.5600"
+      },
+      "radius": {
+       "value": "0.89"
+      },
+      "availability-radius-in-km": {}
+     },
+     "ad-status": {
+      "value": "ACTIVE"
+     },
+     "user-id": {
+      "value": "10000001"
+     },
+     "store-id": {},
+     "seller-account-type": {
+      "value": "PRIVATE"
+     },
+     "start-date-time": {
+      "value": "2026-11-27T21:12:41.000+0100"
+     },
+     "last-user-edit-date": {},
+     "category": {
+      "id-name": {
+       "value": "Wohnung_mieten"
+      },
+      "localized-name": {
+       "value": "Mietwohnungen"
+      },
+      "link": [],
+      "category": [],
+      "id": "203"
+     },
+     "attributes": {
+      "attribute": [
+       {
+        "value": [
+         {
+          "value": "70",
+          "localized-label": "70"
+         }
+        ],
+        "name": "wohnung_mieten.qm",
+        "unit": "m²",
+        "type": "DECIMAL",
+        "localized-label": "Wohnfläche"
+       },
+       {
+        "value": [
+         {
+          "value": "2.5",
+          "localized-label": "2,5"
+         }
+        ],
+        "name": "wohnung_mieten.zimmer",
+        "unit": "Zi.",
+        "type": "DECIMAL",
+        "localized-label": "Zimmer"
+       },
+       {
+        "value": [
+         {
+          "value": "2",
+          "localized-label": "2"
+         }
+        ],
+        "name": "wohnung_mieten.schlafzimmer",
+        "unit": "Zi.",
+        "type": "DECIMAL",
+        "localized-label": "Schlafzimmer"
+       },
+       {
+        "value": [
+         {
+          "value": "1",
+          "localized-label": "1"
+         }
+        ],
+        "name": "wohnung_mieten.badezimmer",
+        "unit": "Zi.",
+        "type": "DECIMAL",
+        "localized-label": "Badezimmer"
+       },
+       {
+        "value": [
+         {
+          "value": "1",
+          "localized-label": "1"
+         }
+        ],
+        "name": "wohnung_mieten.etage",
+        "unit": "Etage",
+        "type": "LONG",
+        "localized-label": "Etage"
+       },
+       {
+        "value": [
+         {
+          "value": "etagenwohnung",
+          "localized-label": "Etagenwohnung"
+         }
+        ],
+        "name": "wohnung_mieten.wohnungstyp",
+        "unit": "",
+        "type": "ENUM",
+        "localized-label": "Wohnungstyp"
+       },
+       {
+        "value": [
+         {
+          "value": "2026-11",
+          "localized-label": "November 2026"
+         }
+        ],
+        "name": "wohnung_mieten.verfuegbardate",
+        "unit": "",
+        "date-type": "YEAR_MONTH",
+        "type": "DATE",
+        "localized-label": "Verfügbar ab"
+       },
+       {
+        "value": [
+         {
+          "value": "111",
+          "localized-label": "111"
+         }
+        ],
+        "name": "wohnung_mieten.nebenkosten",
+        "unit": "€",
+        "group-name": "price_details",
+        "group-localized-label": "Preisdetails",
+        "type": "LONG",
+        "localized-label": "Nebenkosten"
+       },
+       {
+        "value": [
+         {
+          "value": "80",
+          "localized-label": "80"
+         }
+        ],
+        "name": "wohnung_mieten.heizkosten",
+        "unit": "€",
+        "group-name": "price_details",
+        "group-localized-label": "Preisdetails",
+        "type": "LONG",
+        "localized-label": "Heizkosten"
+       },
+       {
+        "value": [
+         {
+          "value": "1600",
+          "localized-label": "1.600"
+         }
+        ],
+        "name": "wohnung_mieten.warmmiete",
+        "unit": "€",
+        "group-name": "price_details",
+        "group-localized-label": "Preisdetails",
+        "type": "LONG",
+        "localized-label": "Warmmiete"
+       },
+       {
+        "value": [
+         {
+          "value": "2000",
+          "localized-label": "2.000"
+         }
+        ],
+        "name": "wohnung_mieten.kaution",
+        "unit": "€",
+        "group-name": "price_details",
+        "group-localized-label": "Preisdetails",
+        "type": "LONG",
+        "localized-label": "Kaution / Genoss.-Anteile"
+       },
+       {
+        "value": [
+         {
+          "value": "ja",
+          "localized-label": "Online-Besichtigung"
+         }
+        ],
+        "name": "wohnung_mieten.online_tour",
+        "unit": "",
+        "localized-tag": "Online-Besichtigung",
+        "type": "ENUM",
+        "localized-label": "Online-Besichtigung"
+       },
+       {
+        "value": [
+         {
+          "value": "nein",
+          "localized-label": "Kein Tausch"
+         }
+        ],
+        "name": "wohnung_mieten.swap",
+        "unit": "",
+        "type": "ENUM",
+        "localized-label": "Tauschangebot"
+       },
+       {
+        "value": [
+         {
+          "value": "true",
+          "localized-label": "true"
+         }
+        ],
+        "name": "wohnung_mieten.furnished",
+        "unit": "",
+        "group-name": "apartment_configuration",
+        "group-localized-label": "Wohnungsausstattung",
+        "type": "BOOLEAN",
+        "localized-label": "Möbliert/Teilmöbliert"
+       }
+      ]
+     },
+     "link": [
+      {
+       "href": "https://www.kleinanzeigen.de/s-anzeige/abschlagsgeld-6-500-/3584181267-203-3382",
+       "rel": "self-public-website"
+      }
+     ],
+     "pictures": {
+      "picture": [
+       {
+        "link": [
+         {
+          "rel": "thumbnail",
+          "href": "https://img.kleinanzeigen.de/api/v1/prod-ads/images/00/00000000-0000-0000-0000-000000000000?rule=$_0.AUTO"
+         },
+         {
+          "rel": "teaser",
+          "href": "https://img.kleinanzeigen.de/api/v1/prod-ads/images/00/00000000-0000-0000-0000-000000000000?rule=$_2.AUTO"
+         },
+         {
+          "rel": "large",
+          "href": "https://img.kleinanzeigen.de/api/v1/prod-ads/images/00/00000000-0000-0000-0000-000000000000?rule=$_1.AUTO"
+         },
+         {
+          "rel": "extraLarge",
+          "href": "https://img.kleinanzeigen.de/api/v1/prod-ads/images/00/00000000-0000-0000-0000-000000000000?rule=$_59.AUTO"
+         },
+         {
+          "rel": "XXL",
+          "href": "https://img.kleinanzeigen.de/api/v1/prod-ads/images/00/00000000-0000-0000-0000-000000000000?rule=$_57.AUTO"
+         },
+         {
+          "rel": "canonicalUrl",
+          "href": "https://img.kleinanzeigen.de/api/v1/prod-ads/images/00/00000000-0000-0000-0000-000000000000?rule=$_{imageId}.AUTO"
+         }
+        ]
+       }
+      ]
+     },
+     "id": "3584181267"
+    }
+   ],
+   "paging": {
+    "numFound": "7514"
+   }
+  }
+ }
+}

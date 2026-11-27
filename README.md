@@ -73,7 +73,7 @@ A site is searched when its location id is given. Every filter is optional and u
 | `price_min`, `price_max` | none | yes | yes |
 | `size_min_m2` | none | yes | yes |
 | `rooms_min`, `rooms_max` | none | yes | yes |
-| `furnished` | none | `true` becomes the keyword `moebliert` | yes |
+| `furnished` | none | yes | yes |
 | `lease` (`any`, `permanent`, `temporary`) | `any` | ignored | yes |
 | `property_types` (`flat`, `one_room_flat`, `shared_room`, `house`) | `flat`, `one_room_flat` | flats only | yes |
 | `keyword` | none | yes | ignored |
@@ -89,9 +89,22 @@ Each card has `is_new`: true when no earlier search on this machine returned the
 
 ### `get_listing`
 
-Takes the ad URL. Returns `costs` (`headline_price_eur`, `cold_rent_eur`, `warm_rent_eur`, `extra_costs_eur`, `heating_costs_eur`, `other_costs_eur`, `deposit_eur`, `buyout_eur`), `size_m2`, `rooms`, `furnished`, `available_from`, `available_until`, `fixed_term`, `online_viewing`, `posted`, `features`, `details`, `sections`, `description`, `seller` (`name`, `kind`, `member_since`, `ads_online`, `badges`), `unavailable` and the stored `status`.
+Takes the ad URL. Returns `source`, `address`, `coordinates`, `photos`, `costs` (`headline_price_eur`, `cold_rent_eur`, `warm_rent_eur`, `extra_costs_eur`, `heating_costs_eur`, `other_costs_eur`, `deposit_eur`, `buyout_eur`), `size_m2`, `rooms`, `furnished`, `available_from`, `available_until`, `fixed_term`, `online_viewing`, `posted`, `features`, `details`, `sections`, `description`, `seller` (`name`, `kind`, `member_since`, `ads_online`, `badges`), `unavailable` and the stored `status`.
 
 A field the ad does not state is null. The two sites publish different fields, so read `description` as well.
+
+### Data sources
+
+| Site | Search | Single ad | `source` |
+| --- | --- | --- | --- |
+| Kleinanzeigen | JSON interface of the Android app (`api.kleinanzeigen.de`) | the same interface | `app_api` |
+| WG-Gesucht | HTML result pages | public JSON (`/api/public/offers/<id>`) | `json_api` |
+
+When a JSON source fails, the HTML page is read instead: the ad then has `source: "website"` and fewer fields, and a search says so in the site's `notes`. A block (HTTP 403 or 429) is reported and not retried on the website.
+
+The Kleinanzeigen interface has no public key of its own. Requests carry the client credentials that are built into the Android app and identify as that app, with no user account. Kleinanzeigen can change or close this at any time. When it answers HTTP 426, set `FLATSEARCH_KA_APP_VERSION` (Python) or `KA_APP_VERSION` (Worker) to the current app version. The furnished filter and the size and room ranges are applied by this interface; on the website fallback `furnished: true` becomes the keyword `moebliert`.
+
+`coordinates` is what the site gives for the ad. When the advertiser hides the street it is the centre of the postcode area.
 
 ### `commute`
 
@@ -194,6 +207,7 @@ Then open `chrome://extensions`, switch on Developer mode, choose "Load unpacked
 | --- | --- | --- |
 | `FLATSEARCH_HOME` | platform data directory | Where cookies, seen ads, statuses and the commute cache are stored |
 | `FLATSEARCH_MIN_GAP_SECONDS` | `1.5` | Minimum pause between requests to one site; cannot go below 1 |
+| `FLATSEARCH_KA_APP_VERSION` | `2026.44.1` | App version sent to the Kleinanzeigen app interface |
 | `FLATSEARCH_TRANSIT_PROVIDERS` | Transitous | Ordered transit provider chain, see the `commute` section |
 | `FLATSEARCH_CONTACT` | none | Project page or contact address added to the `User-Agent` of transit requests |
 | `FLATSEARCH_TRANSIT_TIMEOUT_SECONDS` | `25` | Timeout per transit request |
@@ -359,6 +373,7 @@ Layout:
 - `server.py`: MCP tools, prompts and the resource
 - `models.py`: output schemas
 - `kleinanzeigen.py`, `wggesucht.py`: URL building, fetching and parsing, registered in `sites.py`
+- `ka_api.py`: the Kleinanzeigen app interface for search and single ads
 - `commute.py`: transit lookups
 - `web.py`: paced HTTP session with one cookie jar per site and profile
 - `store.py`: SQLite state, kept per key

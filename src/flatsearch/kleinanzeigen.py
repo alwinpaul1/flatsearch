@@ -2,6 +2,7 @@ import html
 import re
 from urllib.parse import quote
 
+from . import ka_api
 from .query import SearchQuery, SiteSearch
 from .textutil import euro, iso_date, iso_date_or_month, number, strip_tags
 from .web import Browser, SiteBlocked
@@ -89,7 +90,7 @@ def parse_list(page_html: str) -> list[dict]:
     return cards
 
 
-def search(location_id: int, q: SearchQuery) -> SiteSearch:
+def search_html(location_id: int, q: SearchQuery) -> SiteSearch:
     result = SiteSearch(notes=unsupported(q))
     if not {"flat", "one_room_flat"} & set(q.property_types):
         return result
@@ -107,6 +108,31 @@ def search(location_id: int, q: SearchQuery) -> SiteSearch:
         seen.update({c["id"]: c for c in fresh})
     result.cards = list(seen.values())
     return result
+
+
+def search_api(location_id: int, q: SearchQuery) -> SiteSearch:
+    result = SiteSearch(notes=ka_api.unsupported(q), search_url=search_url(location_id, q))
+    if not {"flat", "one_room_flat"} & set(q.property_types):
+        return result
+    seen: dict[str, dict] = {}
+    for page in range(q.pages):
+        found = ka_api.search_page(location_id, q, page)
+        result.pages_fetched += 1
+        fresh = [c for c in found if c["id"] not in seen]
+        if not fresh:
+            break
+        seen.update({c["id"]: c for c in fresh})
+    result.cards = list(seen.values())
+    return result
+
+
+def search(location_id: int, q: SearchQuery) -> SiteSearch:
+    try:
+        return search_api(location_id, q)
+    except ka_api.ApiUnavailable as exc:
+        result = search_html(location_id, q)
+        result.notes.append(f"{exc}; the website was read instead, with fewer fields per card")
+        return result
 
 
 def _furnished(features: list[str]) -> str | None:
@@ -167,12 +193,24 @@ def parse_listing(page_html: str, url: str, status_code: int = 200) -> dict:
     }
 
 
-def listing(url_or_id: str) -> dict:
+def listing_html(url_or_id: str) -> dict:
     url = url_or_id if url_or_id.startswith("http") else f"{BASE}/s-anzeige/{url_or_id}"
     response = browser().get(url)
     if response.status_code not in (200, 404, 410):
         raise SiteBlocked(f"kleinanzeigen answered HTTP {response.status_code} for the ad page")
-    return parse_listing(response.text, response.url, response.status_code)
+    return {**parse_listing(response.text, response.url, response.status_code), "source": "website"}
+
+
+def listing(url_or_id: str) -> dict:
+    found = re.search(r"/(\d{6,12})-\d+-\d+/?$", url_or_id) or re.search(r"(\d{6,12})", url_or_id)
+    if found:
+        try:
+            data = ka_api.listing(found.group(1))
+        except ka_api.ApiUnavailable:
+            data = None
+        if data is not None:
+            return data
+    return listing_html(url_or_id)
 
 
 def find_locations(query: str) -> list[dict]:

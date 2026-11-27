@@ -77,6 +77,7 @@ class Listing(BaseModel):
     title: str
     unavailable: bool = Field(description="True when the ad is deleted, deactivated or already rented.")
     address: str = Field(default="", description="Street and postcode as far as the ad shows them. Usable as a commute origin.")
+    coordinates: str | None = Field(default=None, description="'latitude,longitude' the site gives for the ad. It can be the centre of the postcode area when the ad hides the street. Usable as a commute origin.")
     costs: Costs
     size_m2: float | None = None
     rooms: float | None = None
@@ -90,6 +91,8 @@ class Listing(BaseModel):
     details: dict[str, str] = Field(default_factory=dict, description="The ad's labelled fields as printed, in German.")
     sections: dict[str, str] = Field(default_factory=dict, description="Raw text blocks of the ad that hold costs and property facts, for anything the normalised fields miss.")
     description: str = Field(description="Full free-text description written by the advertiser.")
+    photos: list[str] = Field(default_factory=list, description="Image URLs of the ad, largest size the site offers.")
+    source: Literal["app_api", "json_api", "website"] | None = Field(default=None, description="Where the data came from: the site's JSON interface or its HTML page. HTML gives fewer fields.")
     seller: Seller
     status: TrackedStatus | None = None
 
