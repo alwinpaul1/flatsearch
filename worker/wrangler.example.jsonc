@@ -4,9 +4,11 @@
   "main": "src/index.ts",
   "compatibility_date": "2026-11-01",
   "compatibility_flags": ["nodejs_compat"],
-  "workers_dev": true,
+  "workers_dev": false,
+  "routes": [{ "pattern": "<worker-host>", "custom_domain": true }],
   "preview_urls": false,
-  "observability": { "enabled": true },
+  "observability": { "enabled": true, "logs": { "enabled": true, "invocation_logs": false } },
+  "ratelimits": [{ "name": "AUTH_FAILURES", "namespace_id": "4701", "simple": { "limit": 20, "period": 60 } }],
   "kv_namespaces": [{ "binding": "CACHE", "id": "<kv-namespace-id>" }],
   "d1_databases": [
     {

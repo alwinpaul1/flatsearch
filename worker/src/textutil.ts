@@ -6,12 +6,65 @@ const MONTHS: Record<string, number> = {
   january: 1, february: 2, march: 3, may: 5, june: 6, july: 7, october: 10, december: 12,
 };
 
-export const unescape = (text: string): string => decodeHTML(text);
+const HIDDEN_CHARACTERS = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F\u200B\u200E\u200F\u202A-\u202E\u2060-\u2064\u2066-\u206F\uFEFF]|[\u{E0000}-\u{E007F}]/gu;
+
+export const visible = (text: string): string => text.replace(HIDDEN_CHARACTERS, "");
+
+export const unescape = (text: string): string => visible(decodeHTML(text));
+
+export function dropElements(html: string, tags: string[]): string {
+  let current = html;
+  for (const tag of tags) {
+    const open = `<${tag}`;
+    const close = `</${tag}>`;
+    let kept = "";
+    let at = 0;
+    for (;;) {
+      const start = current.indexOf(open, at);
+      if (start < 0) break;
+      const end = current.indexOf(close, start + open.length);
+      if (end < 0) break;
+      kept += current.slice(at, start);
+      at = end + close.length;
+    }
+    current = kept + current.slice(at);
+  }
+  return current;
+}
+
+export function absoluteUrl(href: string, base: string): string | null {
+  try {
+    const url = new URL(href, base);
+    return url.origin === base && !url.username && !url.password ? url.href : null;
+  } catch {
+    return null;
+  }
+}
 
 export const pad2 = (value: number): string => String(value).padStart(2, "0");
 
+export function replaceTags(html: string, replacement: string | ((tag: string) => string)): string {
+  let kept = "";
+  let copied = 0;
+  let from = 0;
+  for (;;) {
+    const start = html.indexOf("<", from);
+    if (start < 0) break;
+    if (html[start + 1] === ">") {
+      from = start + 1;
+      continue;
+    }
+    const end = html.indexOf(">", start + 1);
+    if (end < 0) break;
+    kept += html.slice(copied, start) + (typeof replacement === "string" ? replacement : replacement(html.slice(start, end + 1)));
+    copied = end + 1;
+    from = copied;
+  }
+  return kept + html.slice(copied);
+}
+
 export function stripTags(fragment: string): string {
-  return unescape(fragment.replace(/<[^>]+>/g, " ")).replace(/\s+/g, " ").trim();
+  return unescape(replaceTags(fragment, " ")).replace(/\s+/g, " ").trim();
 }
 
 export function euro(value: string | null | undefined): number | null {

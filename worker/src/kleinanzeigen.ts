@@ -1,5 +1,6 @@
+import * as kaApi from "./kaApi";
 import type { Card, SearchQuery, SiteSearch } from "./query";
-import { euro, isoDate, isoDateOrMonth, number, stripTags, unescape } from "./textutil";
+import { absoluteUrl, dropElements, replaceTags, euro, isoDate, isoDateOrMonth, number, stripTags, unescape } from "./textutil";
 import { Session, SiteBlocked, type SessionOptions } from "./web";
 
 export const NAME = "kleinanzeigen";
@@ -17,10 +18,10 @@ const part = (value: number | null): string => (value === null ? "" : String(val
 const range = (low: number | null, high: number | null): string => `${part(low)}%2C${part(high)}`;
 
 const quote = (text: string): string =>
-  encodeURIComponent(text).replace(/[!'()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`).replaceAll("%2F", "/");
+  encodeURIComponent(text).replace(/[!'()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
 
 export function searchUrl(locationId: number, q: SearchQuery, page = 1): string {
-  const words = (q.keyword ?? "").toLowerCase().split(/\s+/).filter(Boolean);
+  const words = (q.keyword ?? "").toLowerCase().split(/[\s/\\]+/).filter((word) => word && !/^\.+$/.test(word));
   if (q.furnished) words.push("moebliert");
   const segments = ["s-wohnung-mieten", "ort"];
   if (page > 1) segments.push(`seite:${page}`);
@@ -49,18 +50,19 @@ export function unsupported(q: SearchQuery): string[] {
 export function parseList(pageHtml: string): Card[] {
   const cards: Card[] = [];
   for (const raw of pageHtml.split("<article ").slice(1)) {
-    const m = /data-adid="(\d+)"\s+data-href="([^"]+)"/.exec(raw);
-    if (!m) continue;
-    const article = raw.slice(0, 12000).replace(/<script.*?<\/script>/gs, "");
-    const parts = unescape(article.replace(/<[^>]+>/g, "|")).split("|").map((p) => p.trim()).filter(Boolean);
+    const m = /data-adid="(\d{1,20})"\s{1,40}data-href="([^"]{1,600})"/.exec(raw.slice(0, 12000));
+    const url = m ? absoluteUrl(m[2], BASE) : null;
+    if (!m || !url) continue;
+    const article = dropElements(raw.slice(0, 12000), ["script"]);
+    const parts = unescape(replaceTags(article, "|")).split("|").map((p) => p.trim()).filter(Boolean);
     const location = parts.find((p) => /^\d{5} /.test(p)) ?? "";
-    const price = /([\d.]+) €/.exec(parts.find((p) => /\d[\d.]* €/.test(p)) ?? "");
+    const price = /([\d.]{1,15}) €/.exec(parts.find((p) => /\d[\d.]{0,15} €/.test(p)) ?? "");
     const facts = parts.find((p) => p.includes("m²")) ?? "";
-    const size = /([\d,]+) m²/.exec(facts);
-    const rooms = /([\d,]+) Zi/.exec(facts);
+    const size = /([\d,]{1,10}) m²/.exec(facts);
+    const rooms = /([\d,]{1,10}) Zi/.exec(facts);
     const title = /<h2[^>]*>(.*?)<\/h2>/s.exec(article) ?? /<h3[^>]*>(.*?)<\/h3>/s.exec(article);
     cards.push({
-      site: NAME, id: m[1], url: BASE + m[2],
+      site: NAME, id: m[1], url,
       title: title ? stripTags(title[1]) : "",
       location: location.replace(/\s+/g, " "),
       price_eur: price ? euro(price[1]) : null,
@@ -72,7 +74,34 @@ export function parseList(pageHtml: string): Card[] {
   return cards;
 }
 
-export async function search(web: Session, locationId: number, q: SearchQuery): Promise<SiteSearch> {
+async function searchApi(api: Session, locationId: number, q: SearchQuery): Promise<SiteSearch> {
+  const result: SiteSearch = { cards: [], search_url: searchUrl(locationId, q), pages_fetched: 0, notes: kaApi.unsupported(q) };
+  if (!q.property_types.includes("flat") && !q.property_types.includes("one_room_flat")) return result;
+  const seen = new Map<string, Card>();
+  for (let page = 0; page < q.pages; page++) {
+    const found = await kaApi.searchPage(api, locationId, q, page);
+    result.pages_fetched += 1;
+    const fresh = found.filter((c) => !seen.has(c.id));
+    if (!fresh.length) break;
+    for (const card of fresh) seen.set(card.id, card);
+  }
+  result.cards = [...seen.values()];
+  return result;
+}
+
+export async function search(web: Session, locationId: number, q: SearchQuery, api?: Session): Promise<SiteSearch> {
+  if (!api) return searchHtml(web, locationId, q);
+  try {
+    return await searchApi(api, locationId, q);
+  } catch (error) {
+    if (!(error instanceof kaApi.ApiUnavailable)) throw error;
+    const result = await searchHtml(web, locationId, q);
+    result.notes.push(`${error.message}; the website was read instead, with fewer fields per card`);
+    return result;
+  }
+}
+
+export async function searchHtml(web: Session, locationId: number, q: SearchQuery): Promise<SiteSearch> {
   const result: SiteSearch = { cards: [], search_url: null, pages_fetched: 0, notes: unsupported(q) };
   if (!q.property_types.includes("flat") && !q.property_types.includes("one_room_flat")) return result;
   const seen = new Map<string, Card>();
@@ -99,14 +128,14 @@ function furnishedLabel(features: string[]): string | null {
 }
 
 export function parseListing(pageHtml: string, url: string, statusCode = 200): Record<string, unknown> {
-  const body = pageHtml.replace(/<script.*?<\/script>|<style.*?<\/style>/gs, "");
+  const body = dropElements(pageHtml, ["script", "style"]);
   const details: Record<string, string> = {};
-  for (const m of body.matchAll(/<li class="addetailslist--detail">\s*([^<]+?)\s*<span[^>]*>\s*(.*?)\s*<\/span>/gs)) {
+  for (const m of body.matchAll(/<li class="addetailslist--detail">([^<]+)<span[^>]*>(.*?)<\/span>/gs)) {
     details[unescape(m[1].trim())] = stripTags(m[2]);
   }
   const text = /id="viewad-description-text"[^>]*>(.*?)<\/p>/s.exec(body);
   const description = text
-    ? unescape(text[1].replace(/<(?!br)[^>]+>/g, " ").replace(/<br\s*\/?>/g, "\n").replace(/[ \t]+/g, " ")).trim()
+    ? unescape(replaceTags(text[1], (tag) => (tag.startsWith("<br") ? tag : " ")).replace(/<br\s*\/?>/g, "\n").replace(/[ \t]+/g, " ")).trim()
     : "";
   const grab = (pattern: RegExp): string => {
     const m = pattern.exec(body);
@@ -114,13 +143,13 @@ export function parseListing(pageHtml: string, url: string, statusCode = 200): R
   };
   const street = grab(/id="street-address"[^>]*>(.*?)</s).replace(/,+$/, "");
   const locality = grab(/id="viewad-locality"[^>]*>(.*?)</s);
-  const ads = /(\d+)\s*Anzeigen online/.exec(body);
+  const ads = /(?<!\d)(\d{1,6})\s{0,20}Anzeigen online/.exec(body);
   const features = [...body.matchAll(/<li class="checktag">\s*(.*?)\s*<\/li>/gs)].map((m) => stripTags(m[1]));
   const kind = body.includes("Gewerblicher Nutzer") ? "commercial" : body.includes("Privater Nutzer") ? "private" : null;
   const viewing = details["Online-Besichtigung"];
   return {
     site: NAME, url,
-    id: grab(/Anzeigen-ID\s*<\/?[^>]*>\s*(\d+)/s) || url.replace(/\/+$/, "").split("/").pop()!.split("-")[0],
+    id: grab(/Anzeigen-ID\s*<\/?[^>]*>\s*(\d{1,20})/s) || url.replace(/\/+$/, "").split("/").pop()!.split("-")[0],
     title: grab(/id="viewad-title"[^>]*>(.*?)</s),
     unavailable: statusCode !== 200 || body.includes("Anzeige ist nicht mehr verfügbar"),
     address: [street, locality].filter(Boolean).join(", "),
@@ -134,7 +163,7 @@ export function parseListing(pageHtml: string, url: string, statusCode = 200): R
     furnished: furnishedLabel(features),
     available_from: isoDateOrMonth(details["Verfügbar ab"]),
     online_viewing: viewing === undefined ? null : viewing.toLowerCase().startsWith("m"),
-    posted: isoDate(grab(/id="viewad-extra-info"[^>]*>.*?<span>([\d.]+)<\/span>/s)),
+    posted: isoDate(grab(/id="viewad-extra-info"[^>]*>.*?<span>([\d.]{1,12})<\/span>/s)),
     features, details, description,
     seller: {
       name: grab(/userprofile-vip">\s*(?:<a[^>]*>)?\s*([^<]+)</s), kind,
@@ -145,8 +174,21 @@ export function parseListing(pageHtml: string, url: string, statusCode = 200): R
   };
 }
 
-export async function listing(web: Session, urlOrId: string): Promise<Record<string, unknown>> {
-  const url = urlOrId.startsWith("http") ? urlOrId : `${BASE}/s-anzeige/${urlOrId}`;
+export async function listing(web: Session, urlOrId: string, api?: Session): Promise<Record<string, unknown>> {
+  const id = /\/(\d{6,12})-\d{1,8}-\d{1,8}\/?$/.exec(urlOrId) ?? /(?<!\d)(\d{6,12})(?!\d)/.exec(urlOrId.slice(0, 2048));
+  if (api && id) {
+    try {
+      const data = await kaApi.listing(api, id[1]);
+      if (data) return data;
+    } catch (error) {
+      if (!(error instanceof kaApi.ApiUnavailable)) throw error;
+    }
+  }
+  return { ...(await listingHtml(web, urlOrId)), source: "website" };
+}
+
+export async function listingHtml(web: Session, urlOrId: string): Promise<Record<string, unknown>> {
+  const url = /^\d{6,12}$/.test(urlOrId) ? `${BASE}/s-anzeige/${urlOrId}` : urlOrId;
   const response = await web.get(url, MAX_REDIRECTS);
   if (![200, 404, 410].includes(response.status)) {
     throw new SiteBlocked(`kleinanzeigen answered HTTP ${response.status} for the ad page`);

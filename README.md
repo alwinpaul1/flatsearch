@@ -275,8 +275,8 @@ When a page budget is used up, the affected site is reported with `error_kind: "
 
 How it differs from the Python server:
 
-- Every request needs a personal key, as in the hosted setup above. There are no request quotas or page budgets.
-- Seen ads and statuses live in a D1 database, separate per key. Commute answers are cached in Workers KV for 24 hours.
+- Every request needs a personal key, as in the hosted setup above. There are no request quotas or page budgets for a valid key. Only failed sign-ins are throttled: 20 failures a minute from one address block that address for a minute (429).
+- Seen ads and statuses live in a D1 database, separate per key. Seen ads are forgotten after 365 days and a key can track up to 1,000 statuses. Commute answers are cached in Workers KV for 24 hours.
 - The status tools are always on.
 - `commute` uses Transitous only.
 - Each key gets its own Durable Object. It keeps one browser-like session per site, fetches pages one at a time and waits 1 to 2 seconds between two pages of the same site. A redirect to a captcha or to another host stops the search and is reported as `error_kind: "captcha"`.
@@ -287,7 +287,7 @@ Needs Node.js 22 or newer and a Cloudflare account.
 
 ```sh
 cd worker
-npm install
+npm ci
 npm test
 npx wrangler login
 npx wrangler kv namespace create flatsearch-cache      # prints the namespace id
@@ -295,7 +295,9 @@ npx wrangler d1 create flatsearch-db                   # prints the database id
 cp wrangler.example.jsonc wrangler.jsonc
 ```
 
-Put both ids into `wrangler.jsonc` and set `ALLOWED_HOSTS` to the host the Worker will answer on, for example `flatsearch.<your-subdomain>.workers.dev`. `wrangler.jsonc` is git-ignored, so account-specific values stay out of the repository.
+Put both ids into `wrangler.jsonc`. Replace `<worker-host>` in `routes` and in `ALLOWED_HOSTS` with a host name in a zone on the same Cloudflare account, for example `flatsearch.example.org`. `wrangler.jsonc` is git-ignored, so account-specific values stay out of the repository.
+
+The example serves the Worker on a custom domain only and turns the `workers.dev` address off (`"workers_dev": false`). Zone rules such as the WAF rule below apply to a custom domain and not to `workers.dev`. Without a zone, delete `routes`, set `"workers_dev": true` and put `flatsearch.<your-subdomain>.workers.dev` into `ALLOWED_HOSTS`; the Worker's own throttle still applies.
 
 ```sh
 npm run migrate      # creates the tables in D1
@@ -311,7 +313,19 @@ npm run deploy       # prints the Worker URL
 
 The Worker needs no secrets. If you add one, store it with `npx wrangler secret put <NAME>` and never in `wrangler.jsonc`.
 
-The server sends no CORS headers, accepts request bodies up to 256 KB and answers errors without stack traces.
+The server sends no CORS headers, accepts request bodies up to 256 KB (JSON nested at most 32 levels, at most 20 messages in a batch) and answers errors without stack traces. `get_listing` fetches only `https://www.kleinanzeigen.de` and `https://www.wg-gesucht.de`; a redirect to any other host, scheme or port is not followed. Invocation logs are off, so request headers and addresses are not stored; the Worker's own log lines show the key label only.
+
+Ad text is written by strangers and reaches your model through the tool results. The server marks it as untrusted in its instructions and schemas and removes invisible characters, but the model on your side decides what to do with it.
+
+### Edge rule
+
+A request without a well-formed key still counts against the free plan's daily Worker requests. On a custom domain a WAF custom rule (Security, WAF, Custom rules; free plan) stops such requests before they reach the Worker:
+
+```
+(http.host eq "<worker-host>" and not (starts_with(lower(http.request.headers["authorization"][0]), "bearer fsk_") and len(http.request.headers["authorization"][0]) eq 54))
+```
+
+Action: Block. Requests without a key then get Cloudflare's 403 instead of the Worker's 401.
 
 ### Keys
 

@@ -55,7 +55,7 @@ export function transitFetcher(agent: string, fetcher: typeof fetch = (input, in
     let response: Response;
     try {
       response = await fetcher(`${PROVIDER.url}${path}?${new URLSearchParams(params)}`, {
-        headers: { "User-Agent": agent, Accept: "application/json" }, signal: AbortSignal.timeout(TIMEOUT_MS),
+        headers: { "User-Agent": agent, Accept: "application/json" }, redirect: "manual", signal: AbortSignal.timeout(TIMEOUT_MS),
       });
     } catch {
       throw new TransitError(`${PROVIDER.name}: unreachable or timed out`);
@@ -204,7 +204,7 @@ async function query(fetchJson: FetchJson, origin: string, destination: string, 
 export async function commute(deps: CommuteDeps, origin: string, destination: string, time: string, timeIs: string,
   dates: string[]): Promise<Record<string, unknown>> {
   const key = `commute.${await sha256Hex(JSON.stringify([PROVIDER.url, origin, destination, time, timeIs, dates]))}`;
-  const cached = await deps.cacheGet(key);
+  const cached = await deps.cacheGet(key).catch(() => null);
   if (cached) return { ...cached, cached: true };
   let result: Record<string, unknown>;
   try {
@@ -214,6 +214,6 @@ export async function commute(deps: CommuteDeps, origin: string, destination: st
     const reason = error.message.startsWith(PROVIDER.name) ? error.message : `${PROVIDER.name}: ${error.message}`;
     throw new TransitError(`no transit provider could answer: ${reason}`);
   }
-  if ((result.days as DayJourney[]).every((d) => d.journey)) await deps.cachePut(key, result);
+  if ((result.days as DayJourney[]).every((d) => d.journey)) await deps.cachePut(key, result).catch(() => undefined);
   return { ...result, cached: false };
 }

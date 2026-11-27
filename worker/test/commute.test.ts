@@ -110,3 +110,28 @@ test("user agent carries the contact when one is set", () => {
   expect(commute.userAgent("1.0", "https://example.org/project")).toBe("flatsearch-mcp/1.0 (+https://example.org/project)");
   expect(commute.userAgent("1.0")).toBe("flatsearch-mcp/1.0");
 });
+
+test("the transit API is the only host called and redirects are not followed", async () => {
+  const seen: { url: string; redirect?: string }[] = [];
+  const fetcher = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    seen.push({ url: String(input), redirect: init?.redirect });
+    return new Response(null, { status: 302, headers: { Location: "https://evil.example/" } });
+  }) as typeof fetch;
+  const fetchJson = commute.transitFetcher("agent", fetcher);
+  await expect(fetchJson("/api/v1/geocode", { text: "https://evil.example/?x=1&y=2#z @evil.example" })).rejects.toThrow("transitous: HTTP 302");
+  expect(seen).toHaveLength(1);
+  expect(seen[0].redirect).toBe("manual");
+  const url = new URL(seen[0].url);
+  expect(url.origin).toBe("https://api.transitous.org");
+  expect(url.pathname).toBe("/api/v1/geocode");
+  expect(url.searchParams.get("text")).toBe("https://evil.example/?x=1&y=2#z @evil.example");
+});
+
+test("a failing cache never fails the commute", async () => {
+  const { deps } = fakes();
+  deps.cacheGet = async () => { throw new Error("kv down"); };
+  deps.cachePut = async () => { throw new Error("kv write limit"); };
+  const result = await run(deps);
+  expect(result.cached).toBe(false);
+  expect(result.fastest_minutes).not.toBeNull();
+});

@@ -1,7 +1,7 @@
 import { expect, test } from "vitest";
 
 import { searchQuery } from "../src/query";
-import { CaptchaRequired, Session } from "../src/web";
+import { CaptchaRequired, MAX_PAGE_BYTES, MAX_WAITING, Session, SiteError } from "../src/web";
 import * as wggesucht from "../src/wggesucht";
 
 function fakeSite(routes: Record<string, () => Response>) {
@@ -73,4 +73,74 @@ test("a blocked status is reported as a captcha by wg-gesucht", async () => {
   const site = fakeSite({ [first]: () => new Response("", { status: 429 }) });
   const slugs = { get: async () => null, put: async () => undefined };
   await expect(wggesucht.search(wggesucht.session(site.options), slugs, 8, searchQuery())).rejects.toBeInstanceOf(CaptchaRequired);
+});
+
+test("only https URLs on the session's own host are ever fetched", async () => {
+  const site = fakeSite({});
+  const web = new Session("demo", "example.org", site.options);
+  const refused = [
+    "http://example.org/a", "https://example.org:8443/a", "https://example.org@evil.example/a", "https://user:pw@example.org/a",
+    "https://sub.example.org/a", "https://evil.example/a", "https://127.0.0.1/a", "https://[::1]/a", "ftp://example.org/a",
+    "file:///etc/passwd", "not a url",
+  ];
+  for (const url of refused) await expect(web.get(url, 2)).rejects.toBeInstanceOf(SiteError);
+  expect(site.order).toEqual([]);
+});
+
+test("redirects that leave https, the host or the port are not followed", async () => {
+  const targets = [
+    "http://example.org/b", "https://example.org:8443/b", "https://evil.example/b", "//evil.example/b",
+    "https://example.org@evil.example/b", "https://169.254.169.254/latest/meta-data", "http://localhost/b",
+    "https://sub.example.org/b", "javascript:alert(1)", "http://[::1]/b",
+  ];
+  for (const target of targets) {
+    const site = fakeSite({ "https://example.org/a": () => redirect(target) });
+    await expect(new Session("demo", "example.org", site.options).get("https://example.org/a", 5)).rejects.toBeInstanceOf(CaptchaRequired);
+    expect(site.order).toEqual(["https://example.org/a"]);
+  }
+});
+
+test("endless redirects stop at the hop limit", async () => {
+  const site = fakeSite({ "https://example.org/a": () => redirect("/a") });
+  await expect(new Session("demo", "example.org", site.options).get("https://example.org/a", 3)).rejects.toBeInstanceOf(SiteError);
+  expect(site.order).toHaveLength(4);
+});
+
+test("a page larger than the cap is refused instead of buffered", async () => {
+  const chunk = new Uint8Array(1024 * 1024);
+  let sent = 0;
+  const body = () => new ReadableStream<Uint8Array>({
+    pull(controller) {
+      sent += 1;
+      controller.enqueue(chunk);
+    },
+  });
+  const site = fakeSite({ "https://example.org/big": () => new Response(body()) });
+  await expect(new Session("demo", "example.org", site.options).get("https://example.org/big", 2)).rejects.toThrow(/larger/);
+  expect(sent * chunk.byteLength).toBeLessThanOrEqual(MAX_PAGE_BYTES + 3 * chunk.byteLength);
+});
+
+test("the wait queue of one session is bounded", async () => {
+  const site = fakeSite({});
+  const web = new Session("demo", "example.org", site.options);
+  const results = await Promise.allSettled(Array.from({ length: MAX_WAITING + 10 }, (_, n) => web.get(`https://example.org/${n}`, 1)));
+  expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(MAX_WAITING);
+  expect(results.filter((r) => r.status === "rejected")).toHaveLength(10);
+  expect((await web.get("https://example.org/again", 1)).status).toBe(404);
+});
+
+test("the cookie jar is bounded", async () => {
+  let cookie = "";
+  let n = 0;
+  const fetcher = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+    cookie = new Headers(init?.headers).get("Cookie") ?? "";
+    const headers = new Headers();
+    for (let i = 0; i < 40; i++) headers.append("Set-Cookie", `c${n++}=v; Path=/`);
+    headers.append("Set-Cookie", `huge=${"x".repeat(10_000)}`);
+    return new Response("ok", { headers });
+  }) as typeof fetch;
+  const web = new Session("demo", "example.org", { fetcher, sleep: async () => undefined });
+  for (let i = 0; i < 4; i++) await web.get("https://example.org/a", 1);
+  expect(cookie.split("; ").length).toBeLessThanOrEqual(50);
+  expect(cookie).not.toContain("huge=");
 });
