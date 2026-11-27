@@ -132,7 +132,6 @@ button:hover{opacity:.88}
 .button::after{content:"\\2197";margin-left:8px;color:var(--muted)}
 :focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .notice{margin:0 0 24px;padding:12px 16px;border-radius:10px;border:1px solid var(--bad);background:var(--bad-bg);color:var(--bad);font-weight:500}
-.assure{margin:24px 0 0;padding-top:16px;border-top:1px solid var(--line);color:var(--muted);font-size:14px}
 details{margin:0 0 8px;border:1px solid var(--line);border-radius:10px;background:var(--field)}
 summary{padding:12px 16px;cursor:pointer;font-weight:500;border-radius:10px}
 details ol{margin:0;padding:0 16px 16px 36px;color:var(--soft);font-size:15px}
@@ -196,7 +195,6 @@ function kaForm(pending: Pending, error: string): string {
     + `<form method="post" enctype="multipart/form-data">`
     + fileField()
     + `<button type="submit">Connect</button></form>`
-    + `<p class="assure">You sign in on Kleinanzeigen. This page never asks for a password.</p>`
     + `<details class="alt"><summary>Other way: sign in with Google</summary>`
     + `<p>Open the Kleinanzeigen sign-in, then copy the <code>ka-login://</code> address your browser cannot open and paste it here.</p>`
     + `<a class="button" href="${escape(pending.authorizeUrl ?? "")}" rel="noopener noreferrer" target="_blank">Open Kleinanzeigen sign-in</a>`
@@ -215,8 +213,7 @@ function wgForm(error: string): string {
     + `<li>Close the private window without logging out.</li></ol></details>`
     + `<form method="post" enctype="multipart/form-data">`
     + fileField()
-    + `<button type="submit">Connect</button></form>`
-    + `<p class="assure">You sign in on WG-Gesucht. This page never asks for a password.</p>`;
+    + `<button type="submit">Connect</button></form>`;
 }
 
 function form(site: SiteName, pending: Pending, error: string): string {
