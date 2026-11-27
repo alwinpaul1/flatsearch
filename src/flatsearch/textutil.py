@@ -36,3 +36,12 @@ def iso_month(value: str | None) -> str | None:
 
 def iso_date_or_month(value: str | None) -> str | None:
     return iso_date(value) or iso_month(value) or (value.strip() if value and value.strip() else None)
+
+
+HIDDEN_CHARACTERS = re.compile(
+    "[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f​‎‏‪-‮⁠-⁤⁦-⁯﻿"
+    "\U000e0000-\U000e007f]")
+
+
+def visible(text: str) -> str:
+    return HIDDEN_CHARACTERS.sub("", text)

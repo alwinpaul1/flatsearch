@@ -4,7 +4,7 @@ An MCP server for finding rental flats in Germany. It searches Kleinanzeigen and
 
 The server holds no search criteria. Budget, size, commute and lease rules belong to the person searching: the MCP client (for example Claude) takes them from the user and applies them to the data the tools return.
 
-It only reads public pages. It does not log in, read an inbox or send messages.
+Searching and reading ads uses public pages only. Run on your own machine, it can also use your own WG-Gesucht account: read the inbox, read a conversation, reply and send a first message to an ad. See [Your own account](#your-own-account).
 
 ## Install
 
@@ -55,6 +55,12 @@ All tools return structured output with a published output schema.
 | `set_listing_status` | Remember a label and note for an ad | local write, idempotent |
 | `clear_listing_status` | Delete that label | local, destructive, idempotent |
 | `list_listing_statuses` | All ads with a label | read-only, local |
+| `account_status` | Whether a session is stored for each site | read-only, local |
+| `list_conversations` | Inbox of your WG-Gesucht account with unread flags | read-only, open world |
+| `get_conversation` | All messages of one conversation, received and sent | may mark it read, open world |
+| `reply_to_conversation` | Send a reply; needs `confirm: true` | sends, not idempotent |
+| `contact_listing` | Send a first message to a WG-Gesucht ad; needs `confirm: true` | sends, not idempotent |
+| `account_logout` | End the session and delete it from the keychain | destructive, idempotent |
 
 ### `search_listings`
 
@@ -114,6 +120,50 @@ The default chain is Transitous alone. It covers all of Germany from the DELFI t
 - **Deutsche Bahn data** needs a self-hosted [`db-rest`](https://github.com/derhuerst/db-rest). `deploy/compose.yaml` has one as the optional `transit` service (`docker compose --profile db up -d`), not published on any port. Use `?profile=dbnav` and `?profile=dbweb` as two separate entries. Deutsche Bahn rejects requests from many datacentre addresses; in that case both entries fail and the chain moves on. Test it from your own network before relying on it.
 - **Regional endpoints** such as `bvg=rest:https://v6.bvg.transport.rest` only know their own area. Outside it they may match an address to a similarly named street inside it and return a wrong connection, so do not add one as a fallback unless every user searches in that region.
 
+## Your own account
+
+The account tools work for WG-Gesucht and only when the server runs on your own machine over stdio. The hosted server and the Cloudflare Worker do not offer them.
+
+Why local: a session that is created on your home connection and then used from a datacentre address looks like a stolen session to the site. Run locally, the requests come from the same address as your browser, at the pace of a person, and the session never leaves your machine.
+
+### Log in
+
+```sh
+uv run flatsearch-account login wggesucht      # asks for e-mail and password in the terminal
+uv run flatsearch-account status
+uv run flatsearch-account logout wggesucht
+```
+
+You type the credentials yourself. They go to wg-gesucht.de over HTTPS and are not stored, logged or shown to the model. If WG-Gesucht sends a code by e-mail, the command asks for it. Login is not an MCP tool, so a model can never be handed a password.
+
+What is stored: the session tokens and cookies WG-Gesucht returns, as one entry (`flatsearch-account` / `wggesucht`) in the system keychain, which encrypts it at rest. Without a keychain the login fails; nothing is ever written to a plain file. `account_logout` or the `logout` command ends the session and deletes the entry. macOS may ask once whether Python may use the keychain entry.
+
+### Rules the tools enforce
+
+- `reply_to_conversation` and `contact_listing` send only with `confirm: true`. Their descriptions tell the model to show you the exact text and the recipient and to wait for your approval first.
+- The same text is not sent twice to the same conversation or ad within 24 hours.
+- A message is 1 to 5,000 characters of plain text.
+- Names, ad titles and message text come from other people. They are returned with invisible characters removed and are marked as untrusted in the schemas and the server instructions.
+- Requests go to `https://www.wg-gesucht.de` only, one at a time, at least 1.5 seconds apart, and redirects are not followed. A captcha, a bot check or a rate limit stops the call with an error that asks you to act in a browser. The server never solves or bypasses one.
+- When the network fails during a send, the tool reports that the outcome is unknown instead of retrying.
+
+The server uses the same endpoints as the WG-Gesucht website. The conversation fields are mapped from names seen in public clients; fields it does not know are listed by name in `unrecognised_fields`, so a missing value is easy to trace.
+
+### Kleinanzeigen
+
+Kleinanzeigen accounts are not supported. Its login runs on `login.kleinanzeigen.de` behind Akamai Bot Manager and a captcha, and the message pages need the cookies that login sets. Using them from a script would mean defeating that check or copying a browser's validated cookies, and this project does neither. Read and answer Kleinanzeigen messages in the browser or the app.
+
+### Check it by hand
+
+1. `uv run flatsearch-account login wggesucht`, then `status`: it prints your user id.
+2. Ask the client for `account_status`: WG-Gesucht is logged in, Kleinanzeigen is unsupported.
+3. `list_conversations`: compare titles, names, unread flags and `unread_total` with the website. Note any `unrecognised_fields` when a value is empty.
+4. `get_conversation` for one thread: the messages, their order and `from_me` match the website.
+5. `reply_to_conversation` with `confirm: false`: nothing is sent.
+6. Reply to a conversation you own on both sides, or to a friend, with `confirm: true`: the message appears once on the website. Send the same text again: it is refused.
+7. `contact_listing` on one ad you really want to contact, with a text you approved: a new conversation appears on the website.
+8. `account_logout`, then `list_conversations`: the tool says you are not logged in, and Keychain Access has no `flatsearch-account` entry.
+
 ## Prompts and resources
 
 - Prompt `screen_listings(criteria, listing_urls)`: judge ads against criteria you type in.
@@ -147,7 +197,7 @@ The default state directory is `~/Library/Application Support/flatsearch` on mac
 
 One server can serve a few people over HTTPS. Each person gets a personal key. Site requests then come from the server's IP address, so everyone shares one captcha budget per site.
 
-The hosted server exposes `search_listings`, `get_listing`, `commute` and `find_kleinanzeigen_location`, plus the prompts and the resource. The status tools stay off unless `FLATSEARCH_STATUS_TOOLS=1` is set. Seen ads and statuses are stored per key.
+The hosted server exposes `search_listings`, `get_listing`, `commute` and `find_kleinanzeigen_location`, plus the prompts and the resource. The status tools stay off unless `FLATSEARCH_STATUS_TOOLS=1` is set. The account tools are never offered over HTTP. Seen ads and statuses are stored per key.
 
 ### Deploy
 
@@ -300,8 +350,11 @@ Layout:
 - `commute.py`: transit lookups
 - `web.py`: paced HTTP session with one cookie jar per site and profile
 - `store.py`: SQLite state, kept per key
+- `wgg_account.py`: logged-in WG-Gesucht session, inbox and sending
+- `vault.py`: session storage in the system keychain
+- `account_cli.py`: the `flatsearch-account` login command
 - `keys.py`, `httpauth.py`, `limits.py`: access keys, bearer check and rate limits for the hosted mode
 - `Dockerfile`, `deploy/`: container image, Compose file and proxy example
 - `worker/`: the Cloudflare Workers version; `src/` mirrors the modules above, `migrations/` holds the D1 schema, `scripts/keys.mjs` manages keys
 
-Logging in, inboxes and messaging are not implemented. `web.Browser` already takes a `profile` name for a separate cookie jar, and `sites.Site` is the interface a site module implements, so an authenticated module can extend both without changing the tools above.
+Account tests use hand-written conversation fixtures with placeholder names, shaped after public clients of the site; they are not captures of a real inbox.
