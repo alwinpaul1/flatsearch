@@ -3,6 +3,7 @@ import datetime as dt
 import hashlib
 import os
 import time
+import webbrowser
 from functools import partial
 from importlib.metadata import PackageNotFoundError, version
 from typing import Annotated, Literal
@@ -14,9 +15,9 @@ from mcp.types import ToolAnnotations
 from pydantic import Field
 
 from . import commute as commute_mod
-from . import accounts, guide, ka_account, kleinanzeigen, store, vault, wgg_account
+from . import accounts, guide, ka_account, ka_handler, kleinanzeigen, prompts, store, vault, wgg_account
 from .models import (AccountState, AccountStatus, CommuteResult, Conversation, ConversationList, ConversationSummary,
-                     Listing, ListingCard, LocationResult, LoginSteps, LogoutResult, PropertyType, SearchResult,
+                     Listing, ListingCard, LocationResult, LoginResult, LogoutResult, PropertyType, SearchResult,
                      SentMessage, SiteName, SiteReport, StatusChange, StatusList)
 from .query import SearchQuery
 from .sites import SITES, ad_id, site_for_url
@@ -274,17 +275,83 @@ def account_status() -> AccountStatus:
     return AccountStatus(accounts=found)
 
 
+LOGIN_WAIT_SECONDS = 90
+DIALOG_TITLE = "flatsearch"
+
+
+def _manual(site: str, note: str) -> LoginResult:
+    return LoginResult(site=site, state="manual", note=note, steps=guide.LOGIN_STEPS[site])
+
+
+def _login_kleinanzeigen() -> LoginResult:
+    site = ka_account.NAME
+    account = _account(site)
+    try:
+        if not ka_handler.installed():
+            ka_handler.install(ka_account.scheme())
+    except ka_handler.HandlerUnavailable as exc:
+        return _manual(site, str(exc))
+    if not ka_account.pending_login():
+        ka_handler.take()
+        if not webbrowser.open(ka_account.begin_login()):
+            ka_account.cancel_login()
+            return _manual(site, "No browser could be opened from here.")
+    address = ka_handler.wait(LOGIN_WAIT_SECONDS)
+    if not address:
+        return LoginResult(site=site, state="waiting", note="The Kleinanzeigen sign-in page is open in the browser. "
+                           "When the user has signed in there, call account_login again to finish.")
+    _account_call(lambda: ka_account.finish_login(address, account))
+    return LoginResult(site=site, state="logged_in", user_id=account.user_id)
+
+
+def _login_wggesucht(method: str) -> LoginResult:
+    site = wgg_account.NAME
+    account = _account(site)
+    cancelled = LoginResult(site=site, state="cancelled", note="The user closed the dialog. Nothing was stored.")
+    try:
+        if method == "import":
+            asked = [prompts.ask(DIALOG_TITLE, f"WG-Gesucht session, {label}. Stored in the keychain, shown to nobody.", hidden)
+                     for label, hidden in (("cookie X-Access-Token", True), ("cookie X-Refresh-Token", True),
+                                           ("cookie X-Dev-Ref-No", True), ("request header X-User-Id", False))]
+            if any(value is None for value in asked):
+                return cancelled
+            _account_call(lambda: account.import_tokens(*asked, wgg_account.WEB_CLIENT_ID))
+            _account_call(account.refresh)
+            return LoginResult(site=site, state="logged_in", user_id=account.user_id)
+        email = prompts.ask(DIALOG_TITLE, "WG-Gesucht e-mail or user name.", hidden=False)
+        password = prompts.ask(DIALOG_TITLE, "WG-Gesucht password. It goes to wg-gesucht.de only and is not stored.") if email else None
+        if not email or not password:
+            return cancelled
+        try:
+            _account_call(lambda: account.login(email.strip(), password))
+        except wgg_account.TwoFactorRequired as step:
+            step_token = step.token
+            code = prompts.ask(DIALOG_TITLE, "WG-Gesucht sent a code. Type it here.", hidden=False)
+            if not code:
+                return cancelled
+            _account_call(lambda: account.verify(step_token, code.strip().replace(" ", "")))
+    except prompts.PromptUnavailable as exc:
+        return _manual(site, str(exc))
+    return LoginResult(site=site, state="logged_in", user_id=account.user_id)
+
+
 @mcp.tool(
-    title="How to log in",
+    title="Log in to an account",
     description=(
-        "Return the terminal commands the user runs to store a session for one site. This tool takes no password, "
-        "code or token and logs nobody in: the user types or pastes those into the terminal himself. Never ask for "
-        "a password, a login code or a token in chat, and never offer to read them from the browser."
+        "Run the login for one site on the user's own screen and store the session in the keychain. Kleinanzeigen: "
+        "opens the site's sign-in page in the browser and waits; when the result is 'waiting', call again after the "
+        "user has signed in. WG-Gesucht: shows a dialog where the user types e-mail and password (method "
+        "'password'), or pastes the values of a browser session for accounts that sign in with Google (method "
+        "'import'). This tool takes no password, code or token and returns none. Never ask for one in chat and "
+        "never offer to read one from the browser."
     ),
-    annotations=ToolAnnotations(read_only_hint=True, open_world_hint=False),
+    annotations=ToolAnnotations(read_only_hint=False, destructive_hint=False, idempotent_hint=False, open_world_hint=True),
 )
-def account_login(site: AccountSiteName) -> LoginSteps:
-    return LoginSteps(site=site, steps=guide.LOGIN_STEPS[site])
+def account_login(
+    site: AccountSiteName,
+    method: Annotated[Literal["password", "import"], Field(description="WG-Gesucht only. 'import' is for accounts without a password.")] = "password",
+) -> LoginResult:
+    return _login_kleinanzeigen() if site == ka_account.NAME else _login_wggesucht(method)
 
 
 @mcp.tool(

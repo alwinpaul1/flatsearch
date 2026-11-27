@@ -140,10 +140,16 @@ The account tools talk to the JSON interfaces of the two sites' own apps with a 
 
 Passwords, login codes and tokens go through the terminal command `flatsearch-account` only, in hidden prompts. No MCP tool takes one, so a model never sees them. The system keychain stores the tokens (service `flatsearch-account`, one entry per site); without a keychain the command fails instead of writing a file. A password is never stored.
 
+Install the commands once so they work from any folder:
+
 ```sh
-uv run flatsearch-account status
-uv run flatsearch-account logout <site>
+uv tool install --editable /absolute/path/to/flatsearch
+flatsearch-account setup        # macOS: installs the small helper that receives the Kleinanzeigen sign-in
+flatsearch-account status
+flatsearch-account logout <site>
 ```
+
+The `account_login` tool starts the same logins from the MCP client. For Kleinanzeigen it opens the sign-in page in your browser; a helper app in the state directory (`flatsearch login.app`) is registered for the `ka-login://` address the sign-in ends on and hands that address to flatsearch, so nothing is copied by hand. For WG-Gesucht it shows a macOS dialog for e-mail and password, or for the four values of a browser session. `flatsearch-account remove-helper` removes the helper. The steps below are the terminal equivalents and the fallback when the helper or the dialog is not available.
 
 ### WG-Gesucht
 

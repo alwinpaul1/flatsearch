@@ -218,7 +218,7 @@ def test_wggesucht_web_session_falls_back_to_the_website_refresh(keychain):
 
 def test_wggesucht_dead_session_asks_for_a_new_login():
     account, http = wgg(lambda call: FakeResponse(status=401, body={"detail": "Unauthorized access"}))
-    with pytest.raises(accounts.NotLoggedIn, match="flatsearch-account import wggesucht") as caught:
+    with pytest.raises(accounts.NotLoggedIn, match="Call account_login for wggesucht") as caught:
         account.conversations()
     assert "Never ask for a password or a token" in str(caught.value) and len(http.calls) == 2
 
@@ -509,11 +509,7 @@ async def test_no_tool_takes_a_password_or_a_token(client, sites):
     for tool in tools.values():
         for name in tool.input_schema.get("properties", {}):
             assert not any(word in name.lower() for word in ("password", "token", "secret", "code")), (tool.name, name)
-    assert list(tools["account_login"].input_schema["properties"]) == ["site"]
-    for name in ("wggesucht", "kleinanzeigen"):
-        steps = (await client.call_tool("account_login", {"site": name})).structured_content["steps"]
-        assert any(f"flatsearch-account login {name}" in step for step in steps)
-        assert any(f"flatsearch-account import {name}" in step for step in steps)
+    assert set(tools["account_login"].input_schema["properties"]) == {"site", "method"}
     assert sites["wggesucht"].calls == [] and sites["kleinanzeigen"].calls == []
 
 

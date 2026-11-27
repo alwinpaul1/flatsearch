@@ -3,11 +3,12 @@ import getpass
 import sys
 import webbrowser
 
-from . import ka_account, vault, wgg_account
+from . import ka_account, ka_handler, vault, wgg_account
 from .web import SiteError
 
 SITES = {wgg_account.NAME: wgg_account, ka_account.NAME: ka_account}
 MAX_CODE_TRIES = 3
+HELPER_WAIT_SECONDS = 300
 
 
 def secret(label: str) -> str:
@@ -59,16 +60,38 @@ def import_wggesucht() -> int:
 
 
 def login_kleinanzeigen() -> int:
-    url, verifier, state = ka_account.authorize_url()
-    print("1. Sign in to Kleinanzeigen in the browser window that opens (or open this address yourself):")
-    print(f"   {url}")
-    print("2. After signing in, the browser cannot open the last address, which starts with ka-login://")
-    print("   Copy that whole address from the address bar or from DevTools > Network and paste it here.")
-    webbrowser.open(url)
-    pasted = secret("ka-login:// address")
     account = ka_account.Account()
-    account.exchange(ka_account.code_from_redirect(pasted, state), verifier)
+    url = ka_account.begin_login()
+    helper = False
+    try:
+        if not ka_handler.installed():
+            ka_handler.install(ka_account.scheme())
+        ka_handler.take()
+        helper = True
+    except ka_handler.HandlerUnavailable as exc:
+        print(f"The login helper is not available ({exc}); the address has to be pasted by hand.")
+    print("Sign in to Kleinanzeigen in the browser window that opens. If none opens, open this address yourself:")
+    print(f"   {url}")
+    webbrowser.open(url)
+    address = None
+    if helper:
+        print(f"Waiting up to {HELPER_WAIT_SECONDS // 60} minutes for the sign-in to finish...")
+        address = ka_handler.wait(HELPER_WAIT_SECONDS)
+    if not address:
+        print("After signing in, the browser cannot open the last address, which starts with ka-login://")
+        print("Copy that whole address from the address bar or from DevTools > Network and paste it here.")
+        address = secret("ka-login:// address")
+    ka_account.finish_login(address, account)
     print(f"Logged in as user {account.user_id}. The session is stored in the system keychain.")
+    return 0
+
+
+def setup() -> int:
+    try:
+        print(f"Login helper installed: {ka_handler.install(ka_account.scheme())}")
+    except ka_handler.HandlerUnavailable as exc:
+        print(f"Login helper not installed: {exc}")
+        return 1
     return 0
 
 
@@ -88,7 +111,7 @@ ACTIONS = {("login", "wggesucht"): login_wggesucht, ("import", "wggesucht"): imp
 def main() -> None:
     parser = argparse.ArgumentParser(prog="flatsearch-account",
                                      description="Store a session of your own account for the flatsearch message tools.")
-    parser.add_argument("command", choices=("login", "import", "logout", "status"))
+    parser.add_argument("command", choices=("login", "import", "logout", "status", "setup", "remove-helper"))
     parser.add_argument("site", choices=tuple(SITES), nargs="?")
     args = parser.parse_args()
     try:
@@ -97,6 +120,11 @@ def main() -> None:
                 account = SITES[name].Account()
                 print(f"{name}: " + (f"user {account.user_id}, stored {account.state.get('saved_at')}"
                                      if account.logged_in else "no session stored"))
+            return
+        if args.command == "setup":
+            sys.exit(setup())
+        if args.command == "remove-helper":
+            print("Login helper removed." if ka_handler.uninstall() else "No login helper was installed.")
             return
         if not args.site:
             parser.error("name the site: wggesucht or kleinanzeigen")

@@ -171,9 +171,12 @@ class AccountStatus(BaseModel):
     accounts: list[AccountState]
 
 
-class LoginSteps(BaseModel):
+class LoginResult(BaseModel):
     site: SiteName
-    steps: list[str] = Field(description="What the user does in a terminal, in order. Show them as they are.")
+    state: Literal["logged_in", "waiting", "cancelled", "manual"] = Field(description="logged_in: a session is stored. waiting: the user is still signing in; call account_login again. cancelled: the user closed the dialog. manual: this machine cannot run the flow; show the steps.")
+    user_id: str | None = None
+    note: str = ""
+    steps: list[str] = Field(default_factory=list, description="What the user does by hand when state is manual. Show them as they are.")
 
 
 class LogoutResult(BaseModel):

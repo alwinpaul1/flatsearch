@@ -20,8 +20,9 @@ MAX_ITEMS = 200
 REDIRECTS = (301, 302, 303, 307, 308)
 CHALLENGE_HELP = ("{site} answered with a redirect, a captcha, a bot check or a block. Do not retry. This server never "
                   "solves or bypasses captchas; the user has to check the account in the browser or the app.")
-LOGIN_HELP = ("No usable {site} session is stored. The user has to run `uv run flatsearch-account import {name}` "
-              "(or `login {name}`) in a terminal. Never ask for a password or a token in chat.")
+LOGIN_HELP = ("No usable {site} session is stored. Call account_login for {name}; the user signs in on his own screen. "
+              "In a terminal, `flatsearch-account login {name}` or `import {name}` does the same. Never ask for a "
+              "password or a token in chat.")
 UNCERTAIN_HELP = "It is unknown whether the message was sent. Read the conversation before sending anything again."
 
 _last_request: dict[str, float] = {}

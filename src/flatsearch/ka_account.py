@@ -21,6 +21,8 @@ APP_CLIENT_ID = "uV5j90myVPc2XzEOFuWUD2At17OACEGQ"
 APP_SCOPE = "openid email profile offline_access"
 DEFAULT_REDIRECT_URI = "ka-login://login.kleinanzeigen.de/android/com.ebay.kleinanzeigen/callback"
 EXPIRY_MARGIN_SECONDS = 60
+PENDING_LOGIN_SECONDS = 600
+_pending: dict | None = None
 MAX_CONTACT_FIELDS = 40
 ID_PATTERN = r"[A-Za-z0-9:_.-]{1,120}"
 CONVERSATION_FIELDS = {
@@ -118,6 +120,39 @@ def code_from_redirect(pasted: str, state: str) -> str:
     if query.get("state", [""])[0] != state:
         raise SiteError("The address belongs to a different login attempt. Start the login again.")
     return accounts.token(query.get("code", [""])[0], "code")
+
+
+def scheme() -> str:
+    return urlsplit(redirect_uri()).scheme
+
+
+def begin_login() -> str:
+    global _pending
+    url, verifier, state = authorize_url()
+    _pending = {"verifier": verifier, "state": state, "started": time.time()}
+    return url
+
+
+def pending_login() -> dict | None:
+    global _pending
+    if _pending and time.time() - _pending["started"] > PENDING_LOGIN_SECONDS:
+        _pending = None
+    return _pending
+
+
+def cancel_login() -> None:
+    global _pending
+    _pending = None
+
+
+def finish_login(address: str, account: "Account") -> None:
+    attempt = pending_login()
+    if not attempt:
+        raise SiteError("No Kleinanzeigen login is in progress. Start it again.")
+    try:
+        account.exchange(code_from_redirect(address, attempt["state"]), attempt["verifier"])
+    finally:
+        cancel_login()
 
 
 def _user_id(found) -> str:
