@@ -25,7 +25,7 @@ async def test_tools_declare_titles_annotations_and_output_schemas(client):
     assert set(tools) == {"search_listings", "get_listing", "commute", "find_kleinanzeigen_location",
                           "set_listing_status", "clear_listing_status", "list_listing_statuses",
                           "account_status", "list_conversations", "get_conversation", "reply_to_conversation",
-                          "contact_listing"}
+                          "contact_listing", "account_login", "account_logout"}
     for tool in tools.values():
         assert tool.title and tool.description
         assert tool.output_schema and tool.output_schema["type"] == "object"
