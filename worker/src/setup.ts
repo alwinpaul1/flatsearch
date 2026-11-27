@@ -90,17 +90,51 @@ export async function mintLink(deps: Pick<SetupDeps, "storage" | "index" | "labe
 const escape = (text: string): string => text.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
 const STYLE = `
-:root{color-scheme:light dark;--bg:#f6f5f2;--fg:#1c1b19;--muted:#5d5a54;--card:#fff;--line:#d9d6cf;--accent:#1f5fbf;--accent-fg:#fff;--bad:#a4271d}
-@media (prefers-color-scheme:dark){:root{--bg:#141413;--fg:#ecebe7;--muted:#a09d95;--card:#1f1f1d;--line:#34332f;--accent:#7aa7f0;--accent-fg:#101010;--bad:#f08a80}}
+:root{color-scheme:light dark;--bg:#f4f4f3;--card:#fff;--field:#fafaf9;--fg:#1a1a19;--soft:#4f4f4c;--muted:#70706c;--line:rgba(26,26,25,.12);--line-strong:rgba(26,26,25,.24);--accent:#1d4ed8;--solid:#1a1a19;--solid-fg:#fff;--bad:#a3261c;--bad-bg:rgba(163,38,28,.07);--good:#22744a;--shadow:0 1px 2px rgba(26,26,25,.05),0 8px 24px rgba(26,26,25,.05)}
+@media (prefers-color-scheme:dark){:root{--bg:#131313;--card:#1c1c1b;--field:#161616;--fg:#ededeb;--soft:#b5b5b0;--muted:#8d8d88;--line:rgba(237,237,235,.1);--line-strong:rgba(237,237,235,.22);--accent:#8eb0ff;--solid:#ededeb;--solid-fg:#161616;--bad:#f1948a;--bad-bg:rgba(241,148,138,.09);--good:#6fc497;--shadow:none}}
 *{box-sizing:border-box}
-body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.5 system-ui,sans-serif;padding:24px 16px}
-main{max-width:34rem;margin:0 auto;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:24px}
-h1{font-size:1.25rem;margin:0 0 12px}
-p,li{color:var(--muted)}
-label{display:block;margin:16px 0 4px;font-weight:600;color:var(--fg)}
-input,textarea{width:100%;padding:10px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--fg);font:inherit}
-button,a.button{display:inline-block;margin-top:16px;padding:10px 16px;border-radius:8px;border:0;background:var(--accent);color:var(--accent-fg);font:inherit;font-weight:600;text-decoration:none;cursor:pointer}
-.error{color:var(--bad);font-weight:600}
+html{-webkit-text-size-adjust:100%}
+body{margin:0;min-height:100vh;display:flex;align-items:flex-start;justify-content:center;padding:48px 16px;background:var(--bg);color:var(--fg);font:400 16px/1.5 ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+main{width:100%;max-width:34rem;background:var(--card);border:1px solid var(--line);border-radius:16px;box-shadow:var(--shadow);padding:32px}
+.top{display:flex;align-items:baseline;justify-content:space-between;gap:16px;margin-bottom:24px;font:400 13px/1.4 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;color:var(--muted)}
+.top b{font-weight:500;color:var(--fg)}
+h1{margin:0 0 8px;font-size:24px;line-height:1.25;font-weight:600;letter-spacing:-.01em}
+.lead{margin:0 0 24px;color:var(--soft)}
+code,.mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:.875em}
+code{padding:2px 6px;border-radius:6px;background:var(--field);border:1px solid var(--line);color:var(--fg);white-space:nowrap}
+.steps{list-style:none;margin:0;padding:0;counter-reset:step}
+.steps>li{position:relative;counter-increment:step;padding:0 0 24px 44px;color:var(--soft)}
+.steps>li:last-child{padding-bottom:0}
+.steps>li::before{content:counter(step);position:absolute;left:0;top:0;width:28px;height:28px;border-radius:50%;border:1px solid var(--line-strong);display:flex;align-items:center;justify-content:center;font:500 13px/1 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;color:var(--fg)}
+.steps>li::after{content:"";position:absolute;left:14px;top:34px;bottom:6px;width:1px;background:var(--line)}
+.steps>li:last-child::after{display:none}
+.steps strong{display:block;font-weight:500;color:var(--fg);padding-top:2px}
+.steps p{margin:4px 0 0}
+label{display:block;margin:16px 0 6px;font-weight:500;color:var(--fg);font-size:15px}
+label .mono{display:block;margin-top:2px;font-weight:400;color:var(--muted)}
+input,textarea{display:block;width:100%;padding:10px 12px;border:1px solid var(--line-strong);border-radius:10px;background:var(--field);color:var(--fg);font:400 14px/1.5 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;transition:border-color .15s ease}
+textarea{resize:vertical;min-height:96px;word-break:break-all}
+input:hover,textarea:hover{border-color:var(--muted)}
+button,.button{display:inline-flex;align-items:center;justify-content:center;min-height:44px;margin-top:16px;padding:10px 20px;border-radius:10px;border:1px solid transparent;font:500 15px/1.4 ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;text-decoration:none;cursor:pointer;transition:opacity .15s ease,background-color .15s ease}
+button{width:100%;background:var(--solid);color:var(--solid-fg)}
+button:hover{opacity:.88}
+.button{background:transparent;color:var(--fg);border-color:var(--line-strong)}
+.button:hover{background:var(--field)}
+.button::after{content:"\\2197";margin-left:8px;color:var(--muted)}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.notice{margin:0 0 24px;padding:12px 16px;border-radius:10px;border:1px solid var(--bad);background:var(--bad-bg);color:var(--bad);font-weight:500}
+.assure{margin:24px 0 0;padding-top:16px;border-top:1px solid var(--line);color:var(--muted);font-size:14px}
+details{margin:0 0 8px;border:1px solid var(--line);border-radius:10px;background:var(--field)}
+summary{padding:12px 16px;cursor:pointer;font-weight:500;border-radius:10px}
+details ol{margin:0;padding:0 16px 16px 36px;color:var(--soft);font-size:15px}
+details li{margin-top:8px}
+.state{display:flex;align-items:center;gap:12px;margin:0 0 8px}
+.state h1{margin:0}
+.dot{flex:none;width:10px;height:10px;border-radius:50%;background:var(--good)}
+.dot.bad{background:var(--bad)}
+.state+p{margin:0;color:var(--soft)}
+@media (max-width:480px){body{padding:16px 12px}main{padding:24px 20px;border-radius:14px}h1{font-size:22px}}
+@media (prefers-reduced-motion:reduce){*{transition:none}}
 `;
 
 async function styleHash(): Promise<string> {
@@ -109,6 +143,8 @@ async function styleHash(): Promise<string> {
   for (const byte of bytes) raw += String.fromCharCode(byte);
   return btoa(raw);
 }
+
+const TOP = `<div class="top"><b>flatsearch</b><span>One-time link, valid for ${LINK_TTL_SECONDS / 60} minutes</span></div>`;
 
 async function page(status: number, title: string, body: string): Promise<Response> {
   const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">`
@@ -123,27 +159,44 @@ async function page(status: number, title: string, body: string): Promise<Respon
   });
 }
 
-const gone = (): Promise<Response> => page(404, "Link not valid", "<h1>This link is not valid</h1><p>It has expired or was already used. Ask for a new one with account_login.</p>");
+const outcome = (good: boolean, heading: string, text: string): string =>
+  `<div class="top"><b>flatsearch</b></div><div class="state"><span class="dot${good ? "" : " bad"}" aria-hidden="true"></span><h1>${heading}</h1></div><p>${text}</p>`;
+
+const gone = (): Promise<Response> => page(404, "Link not valid",
+  outcome(false, "This link is not valid", "It has expired or was already used. Ask your assistant for a new one with account_login."));
+
+const TITLES: Record<SiteName, string> = { kleinanzeigen: "Connect Kleinanzeigen", wggesucht: "Connect WG-Gesucht" };
 
 function form(site: SiteName, pending: Pending, error: string): string {
-  const notice = error ? `<p class="error" role="alert">${escape(error)}</p>` : "";
+  const notice = error ? `<p class="notice" role="alert">${escape(error)}</p>` : "";
   if (site === "kleinanzeigen") {
-    return `<h1>Connect Kleinanzeigen</h1>${notice}<ol>`
-      + `<li>Open the Kleinanzeigen sign-in and log in there as you normally do, for example with Google.</li>`
-      + `<li>At the end your browser cannot open the address that starts with <code>ka-login://</code>. Copy that whole address from the address bar.</li>`
-      + `<li>Paste it below.</li></ol>`
-      + `<a class="button" href="${escape(pending.authorizeUrl ?? "")}" rel="noopener noreferrer" target="_blank">Open Kleinanzeigen sign-in</a>`
-      + `<form method="post"><label for="callback_url">Address that starts with ka-login://</label>`
-      + `<textarea id="callback_url" name="callback_url" rows="4" required maxlength="${FIELD_LIMIT}" autocomplete="off" spellcheck="false"></textarea>`
-      + `<button type="submit">Connect</button></form><p>You sign in on the real Kleinanzeigen site. This page never asks for a password.</p>`;
+    return `${TOP}<h1>Connect Kleinanzeigen</h1><p class="lead">Three steps, about a minute. Your assistant can read and answer your Kleinanzeigen messages afterwards.</p>${notice}`
+      + `<form method="post"><ol class="steps">`
+      + `<li><strong>Sign in on Kleinanzeigen</strong><p>Open the Kleinanzeigen sign-in and log in there as you normally do, for example with Google.</p>`
+      + `<a class="button" href="${escape(pending.authorizeUrl ?? "")}" rel="noopener noreferrer" target="_blank">Open Kleinanzeigen sign-in</a></li>`
+      + `<li><strong>Copy the last address</strong><p>At the end your browser cannot open the address that starts with <code>ka-login://</code>. Copy that whole address from the address bar.</p></li>`
+      + `<li><strong>Paste it here</strong><label for="callback_url">Address that starts with ka-login://</label>`
+      + `<textarea id="callback_url" name="callback_url" rows="4" required maxlength="${FIELD_LIMIT}" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="ka-login://"></textarea>`
+      + `<button type="submit">Connect</button></li></ol></form>`
+      + `<p class="assure">You sign in on the real Kleinanzeigen site. This page never asks for a password.</p>`;
   }
-  const field = (name: string, label: string, value = ""): string =>
-    `<label for="${name}">${label}</label><input id="${name}" name="${name}" type="text" required maxlength="${FIELD_LIMIT}" autocomplete="off" spellcheck="false" value="${escape(value)}">`;
-  return `<h1>Connect WG-Gesucht</h1>${notice}<p>Log in on wg-gesucht.de yourself, for example with Google. Then copy the session values from your own browser developer tools and paste them here. `
-    + `This page never asks for a password.</p><form method="post">`
-    + field("access_token", "access_token") + field("refresh_token", "refresh_token") + field("dev_ref_no", "dev_ref_no")
-    + field("user_id", "user_id") + field("client_id", "client_id", "wg_desktop_website")
-    + `<button type="submit">Connect</button></form>`;
+  const field = (name: string, label: string, source: string, value = ""): string =>
+    `<label for="${name}">${label}<span class="mono">${source}</span></label>`
+    + `<input id="${name}" name="${name}" type="text" required maxlength="${FIELD_LIMIT}" autocomplete="off" autocapitalize="off" spellcheck="false" value="${escape(value)}">`;
+  return `${TOP}<h1>Connect WG-Gesucht</h1><p class="lead">Log in on wg-gesucht.de yourself, for example with Google. Then copy the session values from your own browser developer tools and paste them here.</p>${notice}`
+    + `<details><summary>Where to find these</summary><ol>`
+    + `<li>Sign in on wg-gesucht.de in a private window and open the developer tools.</li>`
+    + `<li>Application, Cookies, <code>www.wg-gesucht.de</code>: copy <code>X-Access-Token</code>, <code>X-Refresh-Token</code> and <code>X-Dev-Ref-No</code>.</li>`
+    + `<li>Network, any request to <code>/api/</code> or <code>/ajax/</code>: copy the request header <code>X-User-Id</code>.</li>`
+    + `<li>Close the private window without logging out, so this session stays separate from your everyday one.</li></ol></details>`
+    + `<form method="post">`
+    + field("access_token", "Access token", "access_token, cookie X-Access-Token")
+    + field("refresh_token", "Refresh token", "refresh_token, cookie X-Refresh-Token")
+    + field("dev_ref_no", "Device reference", "dev_ref_no, cookie X-Dev-Ref-No")
+    + field("user_id", "User id", "user_id, request header X-User-Id")
+    + field("client_id", "Client id", "client_id, keep the default for a browser session", "wg_desktop_website")
+    + `<button type="submit">Connect</button></form>`
+    + `<p class="assure">You sign in on the real WG-Gesucht site. This page never asks for a password.</p>`;
 }
 
 async function readForm(request: Request): Promise<Record<string, string> | null> {
@@ -162,14 +215,14 @@ export async function handleSetup(request: Request, token: string, deps: SetupDe
     if (pending) await discard(deps, hash);
     return gone();
   }
-  if (request.method === "GET") return page(200, "Connect account", form(pending.site, pending, ""));
-  if (request.method !== "POST") return page(405, "Not allowed", "<h1>Method not allowed</h1>");
+  if (request.method === "GET") return page(200, TITLES[pending.site], form(pending.site, pending, ""));
+  if (request.method !== "POST") return page(405, "Not allowed", outcome(false, "Method not allowed", "Open the link again in your browser."));
   const origin = request.headers.get("Origin");
-  if (origin !== null && origin !== new URL(deps.baseUrl).origin) return page(403, "Refused", "<h1>Request refused</h1>");
+  if (origin !== null && origin !== new URL(deps.baseUrl).origin) return page(403, "Refused", outcome(false, "Request refused", "The form was sent from another site. Open the link again and use the form on this page."));
   pending.attempts += 1;
   if (pending.attempts > MAX_ATTEMPTS) {
     await discard(deps, hash);
-    return page(429, "Too many attempts", "<h1>Too many attempts</h1><p>Ask for a new link with account_login.</p>");
+    return page(429, "Too many attempts", outcome(false, "Too many attempts", "Ask your assistant for a new link with account_login."));
   }
   await deps.storage.put(`pending:${hash}`, pending);
   const fields = await readForm(request);
@@ -188,7 +241,7 @@ export async function handleSetup(request: Request, token: string, deps: SetupDe
   }
   await discard(deps, hash);
   await deps.storage.delete(`pending-site:${pending.site}`);
-  return page(200, "Connected", "<h1>Connected</h1><p>You can close this tab and go back to your assistant.</p>");
+  return page(200, "Connected", outcome(true, "Connected", "You can close this tab and go back to your assistant."));
 }
 
 export async function pendingCount(storage: DurableStore): Promise<number> {
