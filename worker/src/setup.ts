@@ -275,7 +275,7 @@ export async function handleSetup(request: Request, token: string, deps: SetupDe
       }
     } else {
       if (!cookiesText) throw new SiteError("Choose your EditThisCookie export file, then press Connect.");
-      await deps.saveWg(await wgSessionFromCookies(io, cookiesFromExport(cookiesText, WG_HOST)));
+      await deps.saveWg(wgSessionFromCookies(cookiesFromExport(cookiesText, WG_HOST)));
     }
   } catch (error) {
     const message = error instanceof SiteError ? error.message : "The values could not be stored.";

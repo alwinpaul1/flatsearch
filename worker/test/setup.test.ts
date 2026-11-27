@@ -192,16 +192,36 @@ test("kleinanzeigen: cookies for another domain are ignored", async () => {
   expect(await storage.get("vault:kleinanzeigen")).toBeUndefined();
 });
 
-test("wggesucht: without a user-id cookie the server fetches it via the refresh call and stores the rotated tokens", async () => {
-  const { service, storage, calls } = setup((call) => ({ json: { detail: { access_token: "acc2", refresh_token: "ref2", dev_ref_no: "dev2", user_id: "4242" } } }));
+test("wggesucht: a user id carried inside the access token is used without any network call", async () => {
+  const { service, storage, calls } = setup();
   const { url } = await service.login("wggesucht");
-  const noUser = WG_COOKIES.filter((c) => c.name !== "X-User-Id");
-  const done = await service.setupPage(upload(url, noUser), tokenOf(url));
+  const withJwt = WG_COOKIES.filter((c) => c.name !== "X-User-Id").concat(cookie("X-Access-Token", fakeJwt({ user_id: "4242" }), ".wg-gesucht.de"));
+  const done = await service.setupPage(upload(url, withJwt), tokenOf(url));
   expect(done.status).toBe(200);
-  expect(calls[0].url).toBe("https://www.wg-gesucht.de/ajax/sessions.php?action=refresh_tokens");
-  expect(calls[0].headers.Cookie).toContain("X-Refresh-Token=ref");
-  expect(await unseal(SECRET, "me", "wggesucht", (await storage.get<string>("vault:wggesucht"))!))
-    .toMatchObject({ access_token: "acc2", refresh_token: "ref2", dev_ref_no: "dev2", user_id: "4242" });
+  expect(calls).toHaveLength(0);
+  expect(await unseal(SECRET, "me", "wggesucht", (await storage.get<string>("vault:wggesucht"))!)).toMatchObject({ user_id: "4242" });
+});
+
+test("wggesucht: an alternate user-id cookie name is matched case-insensitively", async () => {
+  const { service, storage } = setup();
+  const { url } = await service.login("wggesucht");
+  const alt = WG_COOKIES.filter((c) => c.name !== "X-User-Id").concat(cookie("userId", "9999", "www.wg-gesucht.de"));
+  expect((await service.setupPage(upload(url, alt), tokenOf(url))).status).toBe(200);
+  expect(await unseal(SECRET, "me", "wggesucht", (await storage.get<string>("vault:wggesucht"))!)).toMatchObject({ user_id: "9999" });
+});
+
+test("wggesucht: when the id is nowhere, the page lists the cookie names found and stores nothing", async () => {
+  const { service, storage, calls } = setup();
+  const { url } = await service.login("wggesucht");
+  const distinctive = [cookie("X-Access-Token", "ZZSECRETTOKENZZ", ".wg-gesucht.de"), cookie("X-Refresh-Token", "ref", ".wg-gesucht.de"), cookie("X-Dev-Ref-No", "dev", ".wg-gesucht.de")];
+  const response = await service.setupPage(upload(url, distinctive), tokenOf(url));
+  expect(response.status).toBe(400);
+  const html = await response.text();
+  expect(html).toContain("Cookies in your file:");
+  expect(html).toContain("X-Access-Token");
+  expect(html).not.toContain("ZZSECRETTOKENZZ");
+  expect(calls).toHaveLength(0);
+  expect(await storage.get("vault:wggesucht")).toBeUndefined();
 });
 
 test("wggesucht: a file missing a token cookie is refused by name and makes no network call", async () => {

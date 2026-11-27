@@ -409,6 +409,8 @@ export class WgAccount implements Account<WgState> {
 
 export interface CookieJar {
   get(name: string): string;
+  pickBy(test: (loweredName: string) => boolean): string;
+  names: string[];
   header: string;
 }
 
@@ -432,7 +434,27 @@ export function cookiesFromExport(text: string, host: string): CookieJar {
     if (/^[A-Za-z0-9!#$%&'*+.^_`|~-]+$/.test(item.name) && /^[\x21-\x7e]*$/.test(item.value)) parts.push(`${item.name}=${item.value}`);
   }
   if (!shaped) throw new SiteError("The file is not a cookie export. Each entry needs a name and a value.");
-  return { get: (name) => lower.get(name.toLowerCase()) ?? "", header: parts.join("; ") };
+  const names: string[] = [];
+  for (const item of data) {
+    if (isObject(item) && typeof item.name === "string") {
+      const domain = typeof item.domain === "string" ? item.domain.replace(/^\./, "").toLowerCase() : "";
+      if (!domain || host === domain || host.endsWith(`.${domain}`)) names.push(item.name.slice(0, 60));
+    }
+  }
+  const pickBy = (test: (loweredName: string) => boolean): string => {
+    for (const [name, value] of lower) if (test(name)) return value;
+    return "";
+  };
+  return { get: (name) => lower.get(name.toLowerCase()) ?? "", pickBy, names, header: parts.join("; ") };
+}
+
+export function wgClaimedUserId(access: string): string {
+  const claims = jwtClaims(access);
+  for (const key of ["user_id", "userId", "uid", "sub"]) {
+    const found = kaUserId(claims[key]);
+    if (found) return found;
+  }
+  return "";
 }
 
 export async function kaFetchUserId(io: Io, version: string | undefined, jar: CookieJar): Promise<string> {
@@ -446,34 +468,22 @@ export async function kaFetchUserId(io: Io, version: string | undefined, jar: Co
   return id;
 }
 
-export async function wgSessionFromCookies(io: Io, jar: CookieJar): Promise<WgState> {
+export function wgSessionFromCookies(jar: CookieJar): WgState {
   const absent = ["X-Access-Token", "X-Refresh-Token", "X-Dev-Ref-No"].filter((name) => !jar.get(name));
   if (absent.length) {
     throw new SiteError(`The file has no ${absent.join(", ")} cookie${absent.length > 1 ? "s" : ""} for www.wg-gesucht.de. Sign in and export again.`);
   }
   const access = tokenText(jar.get("X-Access-Token"), "X-Access-Token cookie");
-  const refresh = tokenText(jar.get("X-Refresh-Token"), "X-Refresh-Token cookie");
-  const devRefNo = tokenText(jar.get("X-Dev-Ref-No"), "X-Dev-Ref-No cookie");
-  const cookieUserId = kaUserId(jar.get("X-User-Id") || jar.get("user_id") || jar.get("userId"));
-  const base: WgState = { access_token: access, refresh_token: refresh, dev_ref_no: devRefNo, user_id: cookieUserId, client_id: WG_WEB_CLIENT_ID };
-  if (cookieUserId) return base;
-  const reply = await exchange(io.fetcher, "PUT", `${WG_BASE}/ajax/sessions.php?action=refresh_tokens`,
-    { "X-Client-Id": WG_WEB_CLIENT_ID, "X-Requested-With": "XMLHttpRequest", Cookie: jar.header });
-  if (reply.status === 401 || reply.status === 403) {
-    throw new SiteError("The uploaded WG-Gesucht session is not valid, or has expired. Sign in again and export fresh cookies.");
-  }
-  const body = interpret(reply, "WG-Gesucht");
-  const detail = isObject(body) && isObject(body.detail) ? body.detail : isObject(body) ? body : {};
-  const userId = kaUserId((detail as Json).user_id);
+  const idCookie = jar.get("X-User-Id") || jar.pickBy((name) => name.replace(/[^a-z0-9]/g, "") === "userid" || name === "uid");
+  const userId = kaUserId(idCookie) || wgClaimedUserId(access);
   if (!userId) {
-    throw new SiteError("The WG-Gesucht session did not reveal the user id. The export must also include the X-User-Id cookie. "
-      + "Add it from a request header (X-User-Id) and export again.");
+    const listed = jar.names.length ? jar.names.join(", ") : "none for www.wg-gesucht.de";
+    throw new SiteError(`The user id is not in the uploaded file and the token does not carry it. Cookies in your file: ${listed}. `
+      + "Export again with the cookie that holds your user id, or tell the maintainer which of these names it is.");
   }
   return {
-    access_token: tokenText((detail as Json).access_token, "access_token") || access,
-    refresh_token: tokenText((detail as Json).refresh_token, "refresh_token") || refresh,
-    dev_ref_no: tokenText((detail as Json).dev_ref_no, "dev_ref_no") || devRefNo,
-    user_id: userId, client_id: WG_WEB_CLIENT_ID,
+    access_token: access, refresh_token: tokenText(jar.get("X-Refresh-Token"), "X-Refresh-Token cookie"),
+    dev_ref_no: tokenText(jar.get("X-Dev-Ref-No"), "X-Dev-Ref-No cookie"), user_id: userId, client_id: WG_WEB_CLIENT_ID,
   };
 }
 
