@@ -1,7 +1,10 @@
 import { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 
+import type { AccountService } from "./accounts";
+import { registerAccountTools } from "./accountTools";
 import * as commuteMod from "./commute";
+import { allowed } from "./diagnostic";
 import * as guide from "./guide";
 import * as kleinanzeigen from "./kleinanzeigen";
 import * as models from "./models";
@@ -39,6 +42,9 @@ export interface Env {
   ALLOWED_ORIGINS?: string;
   BROWSER_USER_AGENT?: string;
   KA_APP_VERSION?: string;
+  ACCOUNT_ENC_KEY?: string;
+  PUBLIC_BASE_URL?: string;
+  DIAGNOSTIC_KEYS?: string;
 }
 
 class ToolError extends Error {}
@@ -122,7 +128,7 @@ function answer<Args, Schema extends z.ZodType>(schema: Schema, handler: (args: 
 
 const userPrompt = (text: string) => ({ messages: [{ role: "user" as const, content: { type: "text" as const, text } }] });
 
-export function buildServer(env: Env, owner: string, version: string, sessions: Sessions): McpServer {
+export function buildServer(env: Env, owner: string, version: string, sessions: Sessions, accounts?: AccountService): McpServer {
   const server = new McpServer(
     {
       name: "flatsearch", title: "Flat Search Germany", version,
@@ -278,6 +284,8 @@ export function buildServer(env: Env, owner: string, version: string, sessions: 
   }, answer(models.StatusList, async ({ status }: z.infer<typeof ListStatusInput>) => ({
     entries: await store.allStatus(status ?? null),
   })));
+
+  if (accounts) registerAccountTools(server, accounts, { probeAllowed: allowed(env.DIAGNOSTIC_KEYS, owner), kaVersion: env.KA_APP_VERSION });
 
   server.registerResource("location-ids", "flatsearch://guide/locations", {
     title: "How to find location ids",

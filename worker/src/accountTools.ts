@@ -1,0 +1,118 @@
+import type { McpServer } from "@modelcontextprotocol/server";
+import { z } from "zod";
+
+import { failureText, UNTRUSTED_NOTICE, type AccountService } from "./accounts";
+import { runProbes } from "./diagnostic";
+import type { Fetcher } from "./accountSites";
+
+const Site = z.enum(["kleinanzeigen", "wggesucht"]);
+const Text = z.string().min(1).max(5000).describe("The exact message text. Show it to the user and wait for approval before confirm=true.");
+
+export const accountInputs = {
+  status: z.object({}),
+  login: z.object({
+    site: Site,
+    method: z.enum(["setup_link"]).default("setup_link").describe("Only the single-use setup link exists. The user signs in on the real site himself."),
+  }),
+  logout: z.object({ site: Site }),
+  list: z.object({
+    site: Site,
+    page: z.number().int().min(1).max(20).default(1),
+    limit: z.number().int().min(1).max(50).default(25),
+  }),
+  get: z.object({ site: Site, id: z.string().min(1).max(120).describe("Conversation id from list_conversations.") }),
+  reply: z.object({
+    site: Site, id: z.string().min(1).max(120), text: Text,
+    confirm: z.boolean().default(false).describe("Must be true to send. Only set it after the user approved this exact text."),
+  }),
+  contact: z.object({
+    site: Site, ad: z.string().min(1).max(2048).describe("Ad URL or numeric ad id on the chosen site."), text: Text,
+    confirm: z.boolean().default(false).describe("Must be true to send. Only set it after the user approved this exact text."),
+    contact_fields: z.record(z.string().max(60), z.string().max(500)).nullish()
+      .describe("Extra fields the ad asks for, only values the user gave. Kleinanzeigen lists the required ones when they are missing."),
+  }),
+  probe: z.object({}),
+};
+
+const SEND_HINT = " Sends a real message: requires confirm=true after the user approved the exact text and recipient. "
+  + "An identical text to the same recipient is refused for 24 hours. A network failure reports 'outcome unknown'.";
+
+async function respond(work: () => Promise<Record<string, unknown>>) {
+  try {
+    return { content: [{ type: "text" as const, text: JSON.stringify(await work()) }] };
+  } catch (error) {
+    const known = failureText(error);
+    if (known === null) console.error("account tool failed:", error instanceof Error ? error.name : "unknown");
+    return { content: [{ type: "text" as const, text: known ?? "The server hit an internal error." }], isError: true };
+  }
+}
+
+export const markUntrusted = (data: Record<string, unknown>): Record<string, unknown> => {
+  const out: Record<string, unknown> = { untrusted_content: true, untrusted_notice: UNTRUSTED_NOTICE, ...data };
+  for (const key of ["messages", "conversations"]) {
+    const items = data[key];
+    if (Array.isArray(items)) out[key] = items.map((item) => ({ ...(item as object), untrusted: true }));
+  }
+  return out;
+};
+
+export function registerAccountTools(server: McpServer, service: AccountService, options: { probeAllowed: boolean; fetcher?: Fetcher; kaVersion?: string }): void {
+  server.registerTool("account_status", {
+    title: "Account connection status",
+    description: "Whether the user's own Kleinanzeigen and WG-Gesucht accounts are connected to this server. Never returns tokens.",
+    inputSchema: accountInputs.status,
+    annotations: { readOnlyHint: true, openWorldHint: false },
+  }, () => respond(() => service.status()));
+
+  server.registerTool("account_login", {
+    title: "Connect an account",
+    description: "Create a single-use setup link (valid 10 minutes) for the user to open in his own browser. He signs in on the real site "
+      + "and only the resulting session reaches this server. Give the link to the user. Never ask for or accept a password, token or code in chat.",
+    inputSchema: accountInputs.login,
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+  }, ({ site }) => respond(async () => ({ ...(await service.login(site)) })));
+
+  server.registerTool("account_logout", {
+    title: "Disconnect an account",
+    description: "Delete the stored session of one site from this server.",
+    inputSchema: accountInputs.logout,
+    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true },
+  }, ({ site }) => respond(async () => ({ ...(await service.logout(site)) })));
+
+  server.registerTool("list_conversations", {
+    title: "List conversations",
+    description: "The user's inbox on one site, newest first. " + UNTRUSTED_NOTICE,
+    inputSchema: accountInputs.list,
+    annotations: { readOnlyHint: true, openWorldHint: true },
+  }, ({ site, page, limit }) => respond(async () => markUntrusted({ ...(await service.listConversations(site, page, limit)) })));
+
+  server.registerTool("get_conversation", {
+    title: "Read a conversation",
+    description: "All messages of one conversation. Opening it may mark it as read on the site. " + UNTRUSTED_NOTICE,
+    inputSchema: accountInputs.get,
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
+  }, ({ site, id }) => respond(async () => markUntrusted({ ...(await service.getConversation(site, id)) })));
+
+  server.registerTool("reply_to_conversation", {
+    title: "Reply in a conversation",
+    description: "Send a reply in an existing conversation." + SEND_HINT,
+    inputSchema: accountInputs.reply,
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
+  }, ({ site, id, text, confirm }) => respond(() => service.reply(site, id, text, confirm)));
+
+  server.registerTool("contact_listing", {
+    title: "Contact an advertiser",
+    description: "Send the first message about an ad." + SEND_HINT,
+    inputSchema: accountInputs.contact,
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
+  }, ({ site, ad, text, confirm, contact_fields }) => respond(() => service.contact(site, ad, text, confirm, contact_fields ?? {})));
+
+  if (options.probeAllowed) {
+    server.registerTool("diagnostic_probe", {
+      title: "Owner diagnostic: egress probe",
+      description: "Owner only. Calls the site APIs with bogus tokens and reports status, content type and whether the answer is JSON or an HTML block page.",
+      inputSchema: accountInputs.probe,
+      annotations: { readOnlyHint: true, openWorldHint: true },
+    }, () => respond(async () => ({ results: await runProbes(options.fetcher ?? ((i, n) => fetch(i, n)), options.kaVersion) })));
+  }
+}

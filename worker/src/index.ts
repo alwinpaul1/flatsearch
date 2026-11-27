@@ -2,15 +2,18 @@ import { createMcpHandler } from "agents/mcp/server";
 import { DurableObject } from "cloudflare:workers";
 
 import manifest from "../package.json";
+import { AccountService } from "./accounts";
 import { LABEL_PATTERN, verify } from "./auth";
 import { bodyProblem } from "./guard";
 import * as kaApi from "./kaApi";
 import * as kleinanzeigen from "./kleinanzeigen";
 import { buildServer, type Env, type Sessions } from "./server";
+import { lookupLabel, TOKEN_PATTERN } from "./setup";
 import { clientKey, FailedAuthThrottle } from "./throttle";
 import * as wggesucht from "./wggesucht";
 
 const ROUTE = "/mcp";
+const ACCOUNT_PREFIX = "/account/";
 const OWNER_HEADER = "X-Flatsearch-Owner";
 const MAX_BODY_BYTES = 256 * 1024;
 const SECURITY_HEADERS: Record<string, string> = {
@@ -67,11 +70,25 @@ export class FlatsearchSession extends DurableObject<Env> {
     kleinanzeigenApi: kaApi.session({}, this.env.KA_APP_VERSION),
   };
 
+  private accounts(owner: string): AccountService {
+    return new AccountService({
+      storage: this.ctx.storage, label: owner, secret: this.env.ACCOUNT_ENC_KEY, baseUrl: this.env.PUBLIC_BASE_URL,
+      kaVersion: this.env.KA_APP_VERSION,
+      index: {
+        get: (key) => this.env.CACHE.get(key),
+        put: (key, value, options) => this.env.CACHE.put(key, value, options),
+        delete: (key) => this.env.CACHE.delete(key),
+      },
+    });
+  }
+
   override async fetch(request: Request): Promise<Response> {
     try {
       const owner = request.headers.get(OWNER_HEADER) ?? "";
       if (!LABEL_PATTERN.test(owner)) return reply(500, "internal error");
-      const handler = createMcpHandler(() => buildServer(this.env, owner, manifest.version, this.sessions), {
+      const path = new URL(request.url).pathname;
+      if (path.startsWith(ACCOUNT_PREFIX)) return await this.accounts(owner).setupPage(request, path.slice(ACCOUNT_PREFIX.length));
+      const handler = createMcpHandler(() => buildServer(this.env, owner, manifest.version, this.sessions, this.accounts(owner)), {
         route: ROUTE, corsOptions: false, allowedOriginHostnames: "*",
         onerror: (error) => console.error(`mcp error: ${failure(error)}`),
       });
@@ -83,11 +100,30 @@ export class FlatsearchSession extends DurableObject<Env> {
   }
 }
 
+async function setupRoute(request: Request, env: Env, url: URL): Promise<Response> {
+  if (request.method !== "GET" && request.method !== "POST") return reply(405, "method not allowed", { Allow: "GET, POST" });
+  const token = url.pathname.slice(ACCOUNT_PREFIX.length);
+  const label = TOKEN_PATTERN.test(token) ? await lookupLabel({
+    get: (key) => env.CACHE.get(key), put: async () => undefined, delete: async () => undefined,
+  }, token) : null;
+  if (label === null || !LABEL_PATTERN.test(label)) return reply(404, "not found");
+  const headers = new Headers({ [OWNER_HEADER]: label });
+  const type = request.headers.get("Content-Type");
+  if (type) headers.set("Content-Type", type);
+  const origin = request.headers.get("Origin");
+  if (origin) headers.set("Origin", origin);
+  const body = request.method === "POST" ? await boundedBody(request) : undefined;
+  if (body === null) return reply(413, "request body too large");
+  const session = env.SESSIONS.get(env.SESSIONS.idFromName(label));
+  return session.fetch(new Request(request.url, { method: request.method, headers, body }));
+}
+
 export async function handle(request: Request, env: Env, guard: FailedAuthThrottle = throttle): Promise<Response> {
   const url = new URL(request.url);
   const allowedHosts = csv(env.ALLOWED_HOSTS);
   if (allowedHosts.length && !allowedHosts.includes(url.hostname.toLowerCase())) return reply(421, "invalid host");
   if (url.protocol !== "https:" && !LOCAL_HOSTS.includes(url.hostname)) return reply(400, "https required");
+  if (url.pathname.startsWith(ACCOUNT_PREFIX)) return setupRoute(request, env, url);
   const origin = request.headers.get("Origin");
   if (origin !== null && !csv(env.ALLOWED_ORIGINS).includes(origin.toLowerCase())) return reply(403, "invalid origin");
   if (url.pathname !== ROUTE) return reply(404, "not found");
