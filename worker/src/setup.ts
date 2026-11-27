@@ -87,51 +87,28 @@ const STYLE = `
 @media (prefers-color-scheme:dark){:root{--bg:#131313;--card:#1c1c1b;--field:#161616;--fg:#ededeb;--soft:#b5b5b0;--muted:#8d8d88;--line:rgba(237,237,235,.1);--line-strong:rgba(237,237,235,.22);--accent:#8eb0ff;--solid:#ededeb;--solid-fg:#161616;--bad:#f1948a;--bad-bg:rgba(241,148,138,.09);--good:#6fc497;--shadow:none}}
 *{box-sizing:border-box}
 html{-webkit-text-size-adjust:100%}
-body{margin:0;min-height:100vh;display:flex;align-items:flex-start;justify-content:center;padding:48px 16px;background:var(--bg);color:var(--fg);font:400 16px/1.5 ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
-main{width:100%;max-width:34rem;background:var(--card);border:1px solid var(--line);border-radius:16px;box-shadow:var(--shadow);padding:32px}
-.top{display:flex;align-items:baseline;justify-content:space-between;gap:16px;margin-bottom:24px;font:400 13px/1.4 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;color:var(--muted)}
-.top b{font-weight:500;color:var(--fg)}
-h1{margin:0 0 8px;font-size:24px;line-height:1.25;font-weight:600;letter-spacing:-.01em}
-.lead{margin:0 0 24px;color:var(--soft)}
-code,.mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:.875em}
-code{padding:2px 6px;border-radius:6px;background:var(--field);border:1px solid var(--line);color:var(--fg);white-space:nowrap}
-.steps{list-style:none;margin:0;padding:0;counter-reset:step}
-.steps>li{position:relative;counter-increment:step;padding:0 0 24px 44px;color:var(--soft)}
-.steps>li:last-child{padding-bottom:0}
-.steps>li::before{content:counter(step);position:absolute;left:0;top:0;width:28px;height:28px;border-radius:50%;border:1px solid var(--line-strong);display:flex;align-items:center;justify-content:center;font:500 13px/1 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;color:var(--fg)}
-.steps>li::after{content:"";position:absolute;left:14px;top:34px;bottom:6px;width:1px;background:var(--line)}
-.steps>li:last-child::after{display:none}
-.steps strong{display:block;font-weight:500;color:var(--fg);padding-top:2px}
-.steps p{margin:4px 0 0}
-label{display:block;margin:16px 0 6px;font-weight:500;color:var(--fg);font-size:15px}
+body{margin:0;min-height:100vh;display:flex;align-items:flex-start;justify-content:center;padding:48px 16px;background:var(--bg);color:var(--fg);font:400 14px/1.5 ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+main{width:100%;max-width:26rem;background:var(--card);border:1px solid var(--line);border-radius:16px;box-shadow:var(--shadow);padding:32px}
+.top{display:flex;align-items:center;gap:10px;margin-bottom:28px;color:var(--fg)}
+.top svg{flex:none;width:30px;height:30px}
+.top b{font-size:24px;line-height:1;font-weight:600;letter-spacing:-.02em}
+h1{margin:0 0 16px;font-size:15px;line-height:1.4;font-weight:500;color:var(--soft)}
+.mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:13px}
+label{display:block;margin:0 0 8px;font-weight:500;color:var(--fg);font-size:14px}
 label .mono{display:block;margin-top:2px;font-weight:400;color:var(--muted)}
-input,textarea{display:block;width:100%;padding:10px 12px;border:1px solid var(--line-strong);border-radius:10px;background:var(--field);color:var(--fg);font:400 14px/1.5 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;transition:border-color .15s ease}
-textarea{resize:vertical;min-height:96px;word-break:break-all}
-input:hover,textarea:hover{border-color:var(--muted)}
-button,.button{display:inline-flex;align-items:center;justify-content:center;min-height:44px;margin-top:16px;padding:10px 20px;border-radius:10px;border:1px solid transparent;font:500 15px/1.4 ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;text-decoration:none;cursor:pointer;transition:opacity .15s ease,background-color .15s ease}
-button{width:100%;background:var(--solid);color:var(--solid-fg)}
+input{display:block;width:100%;padding:10px 12px;border:1px solid var(--line-strong);border-radius:10px;background:var(--field);color:var(--fg);font:400 13px/1.4 ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;cursor:pointer;transition:border-color .15s ease}
+input:hover{border-color:var(--muted)}
+input::file-selector-button{margin-right:12px;padding:6px 12px;border:1px solid var(--line-strong);border-radius:8px;background:var(--card);color:var(--fg);font:inherit;cursor:pointer}
+button{display:flex;align-items:center;justify-content:center;width:100%;min-height:44px;margin-top:16px;padding:10px 20px;border-radius:10px;border:1px solid transparent;background:var(--solid);color:var(--solid-fg);font:500 14px/1.4 ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;cursor:pointer;transition:opacity .15s ease}
 button:hover{opacity:.88}
-.button{background:transparent;color:var(--fg);border-color:var(--line-strong)}
-.button:hover{background:var(--field)}
-.button::after{content:"\\2197";margin-left:8px;color:var(--muted)}
 :focus-visible{outline:2px solid var(--accent);outline-offset:2px}
-.notice{margin:0 0 24px;padding:12px 16px;border-radius:10px;border:1px solid var(--bad);background:var(--bad-bg);color:var(--bad);font-weight:500}
-details{margin:0 0 8px;border:1px solid var(--line);border-radius:10px;background:var(--field)}
-summary{padding:12px 16px;cursor:pointer;font-weight:500;border-radius:10px}
-details ol{margin:0;padding:0 16px 16px 36px;color:var(--soft);font-size:15px}
-input[type=file]{padding:10px 12px;font:400 14px/1.4 ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;cursor:pointer}
-input[type=file]::file-selector-button{margin-right:12px;padding:6px 12px;border:1px solid var(--line-strong);border-radius:8px;background:var(--field);color:var(--fg);font:inherit;cursor:pointer}
-.sep{display:flex;align-items:center;gap:12px;margin:24px 0 4px;color:var(--muted);font-size:13px}
-.sep::before,.sep::after{content:"";height:1px;flex:1;background:var(--line)}
-details.alt{margin-top:24px}
-details.alt p{margin:12px 16px;color:var(--soft);font-size:15px}
-details li{margin-top:8px}
-.state{display:flex;align-items:center;gap:12px;margin:0 0 8px}
-.state h1{margin:0}
-.dot{flex:none;width:10px;height:10px;border-radius:50%;background:var(--good)}
+.notice{margin:0 0 20px;padding:12px 16px;border-radius:10px;border:1px solid var(--bad);background:var(--bad-bg);color:var(--bad);font-size:13px;font-weight:500;overflow-wrap:anywhere}
+.state{display:flex;align-items:center;gap:10px;margin:0 0 8px}
+.state h1{margin:0;color:var(--fg)}
+.dot{flex:none;width:8px;height:8px;border-radius:50%;background:var(--good)}
 .dot.bad{background:var(--bad)}
-.state+p{margin:0;color:var(--soft)}
-@media (max-width:480px){body{padding:16px 12px}main{padding:24px 20px;border-radius:14px}h1{font-size:22px}}
+.state+p{margin:0;color:var(--soft);font-size:13px}
+@media (max-width:480px){body{padding:16px 12px}main{padding:24px 20px;border-radius:14px}}
 @media (prefers-reduced-motion:reduce){*{transition:none}}
 `;
 
@@ -142,7 +119,9 @@ async function styleHash(): Promise<string> {
   return btoa(raw);
 }
 
-const TOP = `<div class="top"><b>flatsearch</b><span>One-time link, valid for ${LINK_TTL_SECONDS / 60} minutes</span></div>`;
+const LOGO = `<svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">`
+  + `<path d="M4 15 16 5l12 10"/><path d="M7.5 13v13h17V13"/><circle cx="15.25" cy="18.75" r="3.25"/><path d="m17.75 21.25 2.75 2.75"/></svg>`;
+const TOP = `<div class="top">${LOGO}<b>flatsearch</b></div>`;
 
 async function page(status: number, title: string, body: string): Promise<Response> {
   const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">`
@@ -158,7 +137,7 @@ async function page(status: number, title: string, body: string): Promise<Respon
 }
 
 const outcome = (good: boolean, heading: string, text: string): string =>
-  `<div class="top"><b>flatsearch</b></div><div class="state"><span class="dot${good ? "" : " bad"}" aria-hidden="true"></span><h1>${heading}</h1></div><p>${text}</p>`;
+  `${TOP}<div class="state"><span class="dot${good ? "" : " bad"}" aria-hidden="true"></span><h1>${heading}</h1></div><p>${text}</p>`;
 
 const gone = (): Promise<Response> => page(404, "Link not valid",
   outcome(false, "This link is not valid", "It has expired or was already used. Ask your assistant for a new one with account_login."));
@@ -171,7 +150,7 @@ const fileField = (): string =>
 
 function kaForm(error: string): string {
   const notice = error ? `<p class="notice" role="alert">${escape(error)}</p>` : "";
-  return `${TOP}<h1>Connect Kleinanzeigen</h1><p class="lead">Sign in on kleinanzeigen.de, export your cookies and upload the file.</p>${notice}`
+  return `${TOP}<h1>Connect Kleinanzeigen</h1>${notice}`
     + `<form method="post" enctype="multipart/form-data">`
     + fileField()
     + `<button type="submit">Connect</button></form>`;
@@ -179,7 +158,7 @@ function kaForm(error: string): string {
 
 function wgForm(error: string): string {
   const notice = error ? `<p class="notice" role="alert">${escape(error)}</p>` : "";
-  return `${TOP}<h1>Connect WG-Gesucht</h1><p class="lead">Sign in on wg-gesucht.de in a private window, export your cookies and upload the file.</p>${notice}`
+  return `${TOP}<h1>Connect WG-Gesucht</h1>${notice}`
     + `<form method="post" enctype="multipart/form-data">`
     + fileField()
     + `<button type="submit">Connect</button></form>`;
