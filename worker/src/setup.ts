@@ -170,33 +170,33 @@ const TITLES: Record<SiteName, string> = { kleinanzeigen: "Connect Kleinanzeigen
 function form(site: SiteName, pending: Pending, error: string): string {
   const notice = error ? `<p class="notice" role="alert">${escape(error)}</p>` : "";
   if (site === "kleinanzeigen") {
-    return `${TOP}<h1>Connect Kleinanzeigen</h1><p class="lead">Three steps, about a minute. Your assistant can read and answer your Kleinanzeigen messages afterwards.</p>${notice}`
+    return `${TOP}<h1>Connect Kleinanzeigen</h1>${notice}`
       + `<form method="post"><ol class="steps">`
-      + `<li><strong>Sign in on Kleinanzeigen</strong><p>Open the Kleinanzeigen sign-in and log in there as you normally do, for example with Google.</p>`
+      + `<li><strong>Sign in with Google</strong>`
       + `<a class="button" href="${escape(pending.authorizeUrl ?? "")}" rel="noopener noreferrer" target="_blank">Open Kleinanzeigen sign-in</a></li>`
-      + `<li><strong>Copy the last address</strong><p>At the end your browser cannot open the address that starts with <code>ka-login://</code>. Copy that whole address from the address bar.</p></li>`
-      + `<li><strong>Paste it here</strong><label for="callback_url">Address that starts with ka-login://</label>`
-      + `<textarea id="callback_url" name="callback_url" rows="4" required maxlength="${FIELD_LIMIT}" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="ka-login://"></textarea>`
+      + `<li><strong>Copy the <code>ka-login://</code> address</strong><p>Your browser cannot open it. Copy it from the address bar.</p></li>`
+      + `<li><strong>Paste it</strong>`
+      + `<textarea id="callback_url" name="callback_url" rows="3" required maxlength="${FIELD_LIMIT}" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="ka-login address" placeholder="ka-login://"></textarea>`
       + `<button type="submit">Connect</button></li></ol></form>`
-      + `<p class="assure">You sign in on the real Kleinanzeigen site. This page never asks for a password.</p>`;
+      + `<p class="assure">You sign in on Kleinanzeigen. This page never asks for a password.</p>`;
   }
   const field = (name: string, label: string, source: string, value = ""): string =>
     `<label for="${name}">${label}<span class="mono">${source}</span></label>`
     + `<input id="${name}" name="${name}" type="text" required maxlength="${FIELD_LIMIT}" autocomplete="off" autocapitalize="off" spellcheck="false" value="${escape(value)}">`;
-  return `${TOP}<h1>Connect WG-Gesucht</h1><p class="lead">Log in on wg-gesucht.de yourself, for example with Google. Then copy the session values from your own browser developer tools and paste them here.</p>${notice}`
+  return `${TOP}<h1>Connect WG-Gesucht</h1><p class="lead">Sign in on wg-gesucht.de in a private window, then paste four session values from your browser tools.</p>${notice}`
     + `<details><summary>Where to find these</summary><ol>`
-    + `<li>Sign in on wg-gesucht.de in a private window and open the developer tools.</li>`
-    + `<li>Application, Cookies, <code>www.wg-gesucht.de</code>: copy <code>X-Access-Token</code>, <code>X-Refresh-Token</code> and <code>X-Dev-Ref-No</code>.</li>`
-    + `<li>Network, any request to <code>/api/</code> or <code>/ajax/</code>: copy the request header <code>X-User-Id</code>.</li>`
-    + `<li>Close the private window without logging out, so this session stays separate from your everyday one.</li></ol></details>`
+    + `<li>Private window: sign in on wg-gesucht.de, open developer tools.</li>`
+    + `<li>Application, Cookies, <code>www.wg-gesucht.de</code>: <code>X-Access-Token</code>, <code>X-Refresh-Token</code>, <code>X-Dev-Ref-No</code>.</li>`
+    + `<li>Network, any <code>/api/</code> request: the <code>X-User-Id</code> header.</li>`
+    + `<li>Close the private window without logging out.</li></ol></details>`
     + `<form method="post">`
     + field("access_token", "Access token", "access_token, cookie X-Access-Token")
     + field("refresh_token", "Refresh token", "refresh_token, cookie X-Refresh-Token")
     + field("dev_ref_no", "Device reference", "dev_ref_no, cookie X-Dev-Ref-No")
     + field("user_id", "User id", "user_id, request header X-User-Id")
-    + field("client_id", "Client id", "client_id, keep the default for a browser session", "wg_desktop_website")
+    + field("client_id", "Client id", "client_id, keep the default", "wg_desktop_website")
     + `<button type="submit">Connect</button></form>`
-    + `<p class="assure">You sign in on the real WG-Gesucht site. This page never asks for a password.</p>`;
+    + `<p class="assure">You sign in on WG-Gesucht. This page never asks for a password.</p>`;
 }
 
 async function readForm(request: Request): Promise<Record<string, string> | null> {
