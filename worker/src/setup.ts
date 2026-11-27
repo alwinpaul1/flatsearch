@@ -234,7 +234,7 @@ export async function handleSetup(request: Request, token: string, deps: SetupDe
       await deps.saveKa(kaStateFromImport({ access_token: access, refresh_token: jar.get("refresh_token"), user_id: userId }));
     } else {
       if (!cookiesText) throw new SiteError("Choose your EditThisCookie export file, then press Connect.");
-      await deps.saveWg(wgSessionFromCookies(cookiesFromExport(cookiesText, WG_HOST)));
+      await deps.saveWg(await wgSessionFromCookies(io, cookiesFromExport(cookiesText, WG_HOST)));
     }
   } catch (error) {
     const message = error instanceof SiteError ? error.message : "The values could not be stored.";

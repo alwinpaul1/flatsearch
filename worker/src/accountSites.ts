@@ -12,6 +12,7 @@ export const WG_APP_VERSION = "2.0.41";
 export const WG_APP_USER_AGENT = `WG-Gesucht-Android/${WG_APP_VERSION} (build 5084; okhttp/4.12.0)`;
 export const WG_APP_CLIENT_ID = "wg_mobile_app";
 export const WG_WEB_CLIENT_ID = "wg_desktop_website";
+export const WG_PAGE_USER_AGENT = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Safari/537.36";
 export const WG_CLIENT_IDS = [WG_WEB_CLIENT_ID, WG_APP_CLIENT_ID] as const;
 export const KA_HOST = "www.kleinanzeigen.de";
 export const KA_BASE = `https://${KA_HOST}`;
@@ -464,18 +465,37 @@ export async function kaFetchUserId(io: Io, version: string | undefined, jar: Co
   return id;
 }
 
-export function wgSessionFromCookies(jar: CookieJar): WgState {
+export function wgUserIdFromPage(html: string): string {
+  const body = html.slice(0, MAX_BODY_CHARS);
+  for (const pattern of [/\bvar\s+user_id\s*=\s*['"](\d{1,12})['"]/, /\buser_id\b\s*[:=]\s*['"]?(\d{1,12})/, /data-user-id=["'](\d{1,12})["']/, /"userId"\s*:\s*"?(\d{1,12})/]) {
+    const m = pattern.exec(body);
+    if (m && m[1] !== "0") return m[1];
+  }
+  return "";
+}
+
+export function wgLoginTokenUserId(jar: CookieJar): string {
+  const m = /^(\d{1,12})-/.exec(jar.get("login_token"));
+  return m && m[1] !== "0" ? m[1] : "";
+}
+
+export async function wgSessionFromCookies(io: Io, jar: CookieJar): Promise<WgState> {
   const absent = ["X-Access-Token", "X-Refresh-Token", "X-Dev-Ref-No"].filter((name) => !jar.get(name));
   if (absent.length) {
     throw new SiteError(`The file has no ${absent.join(", ")} cookie${absent.length > 1 ? "s" : ""} for www.wg-gesucht.de. Sign in and export again.`);
   }
   const access = tokenText(jar.get("X-Access-Token"), "X-Access-Token cookie");
-  const idCookie = jar.get("X-User-Id") || jar.pickBy((name) => name.replace(/[^a-z0-9]/g, "") === "userid" || name === "uid");
-  const userId = kaUserId(idCookie) || wgClaimedUserId(access);
+  let userId = kaUserId(jar.get("X-User-Id") || jar.pickBy((name) => name.replace(/[^a-z0-9]/g, "") === "userid" || name === "uid")) || wgClaimedUserId(access);
+  if (!userId) {
+    const reply = await exchange(io.fetcher, "GET", `${WG_BASE}/`,
+      { Cookie: jar.header, "User-Agent": WG_PAGE_USER_AGENT, Accept: "text/html" });
+    if (reply.status === 200) userId = wgUserIdFromPage(reply.text);
+    if (!userId) userId = wgLoginTokenUserId(jar);
+  }
   if (!userId) {
     const listed = jar.names.length ? jar.names.join(", ") : "none for www.wg-gesucht.de";
-    throw new SiteError(`The user id is not in the uploaded file and the token does not carry it. Cookies in your file: ${listed}. `
-      + "Export again with the cookie that holds your user id, or tell the maintainer which of these names it is.");
+    throw new SiteError("The uploaded WG-Gesucht session did not reveal the user id, or it has expired. Sign in again and export "
+      + `fresh cookies. Cookies in your file: ${listed}.`);
   }
   return {
     access_token: access, refresh_token: tokenText(jar.get("X-Refresh-Token"), "X-Refresh-Token cookie"),

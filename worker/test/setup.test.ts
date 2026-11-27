@@ -1,6 +1,7 @@
 import { expect, test } from "vitest";
 
 import { AccountService } from "../src/accounts";
+import { wgLoginTokenUserId, wgUserIdFromPage } from "../src/accountSites";
 import { LINK_TTL_SECONDS, MAX_ATTEMPTS, lookupLabel } from "../src/setup";
 import { unseal } from "../src/vault";
 import { fakeJwt, memoryIndex, memoryStorage, scriptedFetch } from "./helpers/memory";
@@ -170,17 +171,37 @@ test("wggesucht: an alternate user-id cookie name is matched case-insensitively"
   expect(await unseal(SECRET, "me", "wggesucht", (await storage.get<string>("vault:wggesucht"))!)).toMatchObject({ user_id: "9999" });
 });
 
-test("wggesucht: when the id is nowhere, the page lists the cookie names found and stores nothing", async () => {
-  const { service, storage, calls } = setup();
+const WG_NO_ID = [cookie("X-Access-Token", "ZZSECRETTOKENZZ", ".wg-gesucht.de"), cookie("X-Refresh-Token", "ref", ".wg-gesucht.de"), cookie("X-Dev-Ref-No", "dev", ".wg-gesucht.de")];
+const WG_PAGE = (id: string) => `<html><head><script>\n  var site_language = 'de';\n  var user_id = '${id}';\n</script></head><body>ok</body></html>`;
+
+test("wggesucht: the user id is scraped from the logged-in page when no cookie carries it", async () => {
+  const { service, storage, calls } = setup((call) => ({ status: 200, text: WG_PAGE("4242") }));
   const { url } = await service.login("wggesucht");
-  const distinctive = [cookie("X-Access-Token", "ZZSECRETTOKENZZ", ".wg-gesucht.de"), cookie("X-Refresh-Token", "ref", ".wg-gesucht.de"), cookie("X-Dev-Ref-No", "dev", ".wg-gesucht.de")];
-  const response = await service.setupPage(upload(url, distinctive), tokenOf(url));
+  const done = await service.setupPage(upload(url, WG_NO_ID), tokenOf(url));
+  expect(done.status).toBe(200);
+  expect(calls[0].url).toBe("https://www.wg-gesucht.de/");
+  expect(calls[0].headers.Cookie).toContain("X-Access-Token=ZZSECRETTOKENZZ");
+  expect(await unseal(SECRET, "me", "wggesucht", (await storage.get<string>("vault:wggesucht"))!)).toMatchObject({ user_id: "4242" });
+});
+
+test("wggesucht: the login_token cookie supplies the id when the page does not", async () => {
+  const { service, storage } = setup((call) => ({ status: 200, text: "<html>no id here</html>" }));
+  const { url } = await service.login("wggesucht");
+  const withToken = WG_NO_ID.concat(cookie("login_token", "5151-aaaaaaaaaaaaaaaa", ".wg-gesucht.de"));
+  const done = await service.setupPage(upload(url, withToken), tokenOf(url));
+  expect(done.status).toBe(200);
+  expect(await unseal(SECRET, "me", "wggesucht", (await storage.get<string>("vault:wggesucht"))!)).toMatchObject({ user_id: "5151" });
+});
+
+test("wggesucht: when nothing yields the id the page lists cookie names and stores nothing", async () => {
+  const { service, storage } = setup((call) => ({ status: 200, text: "<html>signed out</html>" }));
+  const { url } = await service.login("wggesucht");
+  const response = await service.setupPage(upload(url, WG_NO_ID), tokenOf(url));
   expect(response.status).toBe(400);
   const html = await response.text();
   expect(html).toContain("Cookies in your file:");
   expect(html).toContain("X-Access-Token");
   expect(html).not.toContain("ZZSECRETTOKENZZ");
-  expect(calls).toHaveLength(0);
   expect(await storage.get("vault:wggesucht")).toBeUndefined();
 });
 
@@ -212,4 +233,21 @@ test("an oversize upload is rejected", async () => {
   const huge = [cookie("X-Access-Token", "a".repeat(300 * 1024), ".wg-gesucht.de")];
   const response = await service.setupPage(upload(url, huge), tokenOf(url));
   expect(response.status).toBe(413);
+});
+
+test("wgUserIdFromPage reads the id from the page bootstrap in its common shapes", () => {
+  expect(wgUserIdFromPage("<script>\n  var user_id = '1234567';\n</script>")).toBe("1234567");
+  expect(wgUserIdFromPage('<div data-user-id="7654321"></div>')).toBe("7654321");
+  expect(wgUserIdFromPage('{"userId":42}')).toBe("42");
+  expect(wgUserIdFromPage("var user_id = '';")).toBe("");
+  expect(wgUserIdFromPage("var user_id = '0';")).toBe("");
+  expect(wgUserIdFromPage("<html>no id</html>")).toBe("");
+});
+
+test("wgLoginTokenUserId takes the leading digits of a <id>-<hash> login token only", () => {
+  const jar = (value: string) => ({ get: (n: string) => (n === "login_token" ? value : ""), pickBy: () => "", names: [], header: "" });
+  expect(wgLoginTokenUserId(jar("8899-deadbeef") as any)).toBe("8899");
+  expect(wgLoginTokenUserId(jar("deadbeef") as any)).toBe("");
+  expect(wgLoginTokenUserId(jar("0-deadbeef") as any)).toBe("");
+  expect(wgLoginTokenUserId(jar("") as any)).toBe("");
 });
