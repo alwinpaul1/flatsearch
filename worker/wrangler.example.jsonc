@@ -1,0 +1,22 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "flatsearch",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-11-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "workers_dev": true,
+  "preview_urls": false,
+  "observability": { "enabled": true },
+  "kv_namespaces": [{ "binding": "CACHE", "id": "<kv-namespace-id>" }],
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "flatsearch-db",
+      "database_id": "<d1-database-id>",
+      "migrations_dir": "migrations"
+    }
+  ],
+  "durable_objects": { "bindings": [{ "name": "SESSIONS", "class_name": "FlatsearchSession" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["FlatsearchSession"] }],
+  "vars": { "ALLOWED_HOSTS": "<worker-host>" }
+}

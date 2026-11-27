@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "flatsearch": {
+      "command": "uv",
+      "args": ["run", "flatsearch"]
+    }
+  }
+}

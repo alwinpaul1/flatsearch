@@ -1,0 +1,146 @@
+import { z } from "zod";
+
+export const SiteName = z.enum(["kleinanzeigen", "wggesucht"]);
+export const Furnished = z.enum(["furnished", "partly_furnished", "furnished_or_partly", "unfurnished"]);
+export const PropertyType = z.enum(["flat", "one_room_flat", "shared_room", "house"]);
+
+const int = () => z.number().int();
+const nullable = <T extends z.ZodType>(schema: T) => schema.nullable().default(null);
+
+export const TrackedStatus = z.object({
+  site: SiteName,
+  id: z.string(),
+  status: z.string().describe("Free-form label set by the caller, for example contacted or declined."),
+  note: z.string().default(""),
+  updated: z.string().describe("Time of the last change in Germany, ISO 8601."),
+});
+
+export const ListingCard = z.object({
+  site: SiteName,
+  id: z.string(),
+  url: z.string(),
+  title: z.string(),
+  location: z.string().default("").describe("District, postcode or street as printed on the result card."),
+  price_eur: nullable(int()).describe("Price printed on the card. The site decides whether that is cold or warm rent; get_listing has the breakdown."),
+  size_m2: nullable(z.number()),
+  rooms: nullable(z.number()),
+  property_type: z.string().default("").describe("Type label printed on the card, when the site shows one."),
+  available_from: nullable(z.string()).describe("ISO date, when the card shows one."),
+  available_until: nullable(z.string()).describe("ISO date. Set only for fixed-term offers."),
+  fixed_term: nullable(z.boolean()).describe("True when the card shows an end date, false when the site marks it open-ended, null when the card does not say."),
+  provider: z.string().default("").describe("Name of the advertiser as printed on the card."),
+  online_viewing: nullable(z.boolean()),
+  is_new: z.boolean().describe("True when no earlier search with this access key returned this ad."),
+  status: nullable(TrackedStatus).describe("Status recorded earlier with set_listing_status."),
+});
+
+export const SiteReport = z.object({
+  site: SiteName,
+  ok: z.boolean(),
+  search_url: nullable(z.string()).describe("First result page that was requested."),
+  pages_fetched: int().default(0),
+  found: int().default(0),
+  error_kind: nullable(z.enum(["captcha", "blocked", "rate_limited", "error"])),
+  error: nullable(z.string()),
+  notes: z.array(z.string()).default([]).describe("Requested filters this site cannot apply, and other caveats."),
+});
+
+export const SearchResult = z.object({
+  listings: z.array(ListingCard),
+  excluded_count: int().describe("Cards dropped by only_new or exclude_keywords."),
+  sites: z.array(SiteReport),
+});
+
+export const Costs = z.object({
+  headline_price_eur: nullable(int()).describe("Price shown at the top of the ad."),
+  cold_rent_eur: nullable(int()),
+  warm_rent_eur: nullable(int()).describe("Total monthly rent as stated by the advertiser."),
+  extra_costs_eur: nullable(int()).describe("Nebenkosten."),
+  heating_costs_eur: nullable(int()),
+  other_costs_eur: nullable(int()),
+  deposit_eur: nullable(int()),
+  buyout_eur: nullable(int()).describe("Abloese: one-off payment for furniture or fittings taken over."),
+});
+
+export const Seller = z.object({
+  name: z.string().default(""),
+  kind: nullable(z.enum(["private", "commercial"])),
+  member_since: nullable(z.string()).describe("When the account was created: YYYY-MM-DD or YYYY-MM."),
+  ads_online: nullable(int()).describe("Number of ads this account has online right now."),
+  badges: z.array(z.string()).default([]).describe("Rating badges the site shows for the account."),
+});
+
+export const Listing = z.object({
+  site: SiteName,
+  id: z.string(),
+  url: z.string(),
+  title: z.string(),
+  unavailable: z.boolean().describe("True when the ad is deleted, deactivated or already rented."),
+  address: z.string().default("").describe("Street and postcode as far as the ad shows them. Usable as a commute origin."),
+  costs: Costs,
+  size_m2: nullable(z.number()),
+  rooms: nullable(z.number()),
+  furnished: nullable(Furnished).describe("From the ad's structured fields only. Null when the ad has no such field; the description may still say."),
+  available_from: nullable(z.string()).describe("ISO date when the ad gives one, otherwise the ad's own wording."),
+  available_until: nullable(z.string()),
+  fixed_term: nullable(z.boolean()).describe("True when the ad has an end date. Null when the site has no such field."),
+  online_viewing: nullable(z.boolean()),
+  posted: nullable(z.string()).describe("ISO date the ad went online, when shown."),
+  features: z.array(z.string()).default([]),
+  details: z.record(z.string(), z.string()).default({}).describe("The ad's labelled fields as printed, in German."),
+  sections: z.record(z.string(), z.string()).default({}).describe("Raw text blocks of the ad that hold costs and property facts, for anything the normalised fields miss."),
+  description: z.string().describe("Full free-text description written by the advertiser."),
+  seller: Seller,
+  status: nullable(TrackedStatus),
+});
+
+export const Place = z.object({
+  query: z.string(),
+  name: z.string(),
+  latitude: z.number(),
+  longitude: z.number(),
+});
+
+export const Journey = z.object({
+  minutes: int().describe("Door to door, walking included."),
+  departure: z.string(),
+  arrival: z.string(),
+  transfers: int(),
+  walking_m: int(),
+  legs: z.array(z.string()),
+  walking_estimated: z.boolean().default(false).describe("True when the walks to and from the stops are straight-line estimates instead of routed paths."),
+  replacement_bus: z.boolean().nullable().describe("True when a leg is a bus running under a rail line name or marked as replacement service. Null when the provider gives no line data to judge from."),
+});
+
+export const DayJourney = z.object({
+  date: z.string(),
+  journey: nullable(Journey).describe("Fastest connection found for that date."),
+  error: nullable(z.string()),
+});
+
+export const CommuteResult = z.object({
+  origin: Place,
+  destination: Place,
+  time: z.string(),
+  time_is: z.enum(["departure", "arrival"]),
+  days: z.array(DayJourney),
+  fastest_minutes: nullable(int()).describe("Shortest duration over all dates, ignoring connections with replacement buses when another exists."),
+  source: z.string().describe("Name of the transit provider that answered."),
+  failed_providers: z.array(z.string()).default([]).describe("Providers tried before it, with the reason each failed."),
+  seconds: nullable(z.number()).describe("How long the provider took."),
+  attribution: z.string().describe("Data credit to show with the result."),
+  cached: z.boolean().describe("True when the answer came from the server's cache instead of the transit API."),
+});
+
+export const LocationMatch = z.object({ location_id: int(), name: z.string() });
+
+export const LocationResult = z.object({ query: z.string(), matches: z.array(LocationMatch) });
+
+export const StatusList = z.object({ entries: z.array(TrackedStatus) });
+
+export const StatusChange = z.object({
+  site: SiteName,
+  id: z.string(),
+  status: z.string().nullable().describe("Null after the status was cleared."),
+  changed: z.boolean(),
+});

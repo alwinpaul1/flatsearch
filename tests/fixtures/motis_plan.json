@@ -1,0 +1,191 @@
+{
+ "itineraries": [
+  {
+   "duration": 1140,
+   "startTime": "2027-01-12T07:06:00Z",
+   "endTime": "2027-01-12T07:25:00Z",
+   "transfers": 1,
+   "legs": [
+    {
+     "mode": "WALK",
+     "routeShortName": null,
+     "displayName": null,
+     "duration": 600,
+     "distance": 654.0,
+     "startTime": "2027-01-12T07:06:00Z",
+     "endTime": "2027-01-12T07:16:00Z",
+     "headsign": null,
+     "agencyName": null,
+     "from": {
+      "name": "START"
+     },
+     "to": {
+      "name": "Sternschanze (Messe)"
+     }
+    },
+    {
+     "mode": "SUBURBAN",
+     "routeShortName": "S5",
+     "displayName": "S5",
+     "duration": 300,
+     "distance": null,
+     "startTime": "2027-01-12T07:16:00Z",
+     "endTime": "2027-01-12T07:21:00Z",
+     "headsign": "Neugraben",
+     "agencyName": "S-Bahn Hamburg",
+     "from": {
+      "name": "Sternschanze (Messe)"
+     },
+     "to": {
+      "name": "Hamburg Hbf"
+     }
+    },
+    {
+     "mode": "WALK",
+     "routeShortName": null,
+     "displayName": null,
+     "duration": 60,
+     "distance": 0.0,
+     "startTime": "2027-01-12T07:21:00Z",
+     "endTime": "2027-01-12T07:22:00Z",
+     "headsign": null,
+     "agencyName": null,
+     "from": {
+      "name": "Hamburg Hbf"
+     },
+     "to": {
+      "name": "Hamburg Hbf"
+     }
+    },
+    {
+     "mode": "SUBURBAN",
+     "routeShortName": "S1",
+     "displayName": "S1",
+     "duration": 120,
+     "distance": null,
+     "startTime": "2027-01-12T07:22:00Z",
+     "endTime": "2027-01-12T07:24:00Z",
+     "headsign": "Blankenese",
+     "agencyName": "S-Bahn Hamburg",
+     "from": {
+      "name": "Hamburg Hbf"
+     },
+     "to": {
+      "name": "Jungfernstieg"
+     }
+    },
+    {
+     "mode": "WALK",
+     "routeShortName": null,
+     "displayName": null,
+     "duration": 60,
+     "distance": 61.0,
+     "startTime": "2027-01-12T07:24:00Z",
+     "endTime": "2027-01-12T07:25:00Z",
+     "headsign": null,
+     "agencyName": null,
+     "from": {
+      "name": "Jungfernstieg"
+     },
+     "to": {
+      "name": "END"
+     }
+    }
+   ]
+  },
+  {
+   "duration": 1260,
+   "startTime": "2027-01-12T07:08:00Z",
+   "endTime": "2027-01-12T07:29:00Z",
+   "transfers": 1,
+   "legs": [
+    {
+     "mode": "WALK",
+     "routeShortName": null,
+     "displayName": null,
+     "duration": 600,
+     "distance": 654.0,
+     "startTime": "2027-01-12T07:08:00Z",
+     "endTime": "2027-01-12T07:18:00Z",
+     "headsign": null,
+     "agencyName": null,
+     "from": {
+      "name": "START"
+     },
+     "to": {
+      "name": "Sternschanze (Messe)"
+     }
+    },
+    {
+     "mode": "SUBURBAN",
+     "routeShortName": "S2",
+     "displayName": "S2",
+     "duration": 300,
+     "distance": null,
+     "startTime": "2027-01-12T07:18:00Z",
+     "endTime": "2027-01-12T07:23:00Z",
+     "headsign": "Aumühle",
+     "agencyName": "S-Bahn Hamburg",
+     "from": {
+      "name": "Sternschanze (Messe)"
+     },
+     "to": {
+      "name": "Hamburg Hbf"
+     }
+    },
+    {
+     "mode": "WALK",
+     "routeShortName": null,
+     "displayName": null,
+     "duration": 60,
+     "distance": 0.0,
+     "startTime": "2027-01-12T07:23:00Z",
+     "endTime": "2027-01-12T07:24:00Z",
+     "headsign": null,
+     "agencyName": null,
+     "from": {
+      "name": "Hamburg Hbf"
+     },
+     "to": {
+      "name": "Hamburg Hbf"
+     }
+    },
+    {
+     "mode": "SUBURBAN",
+     "routeShortName": "S3",
+     "displayName": "S3",
+     "duration": 120,
+     "distance": null,
+     "startTime": "2027-01-12T07:26:00Z",
+     "endTime": "2027-01-12T07:28:00Z",
+     "headsign": "Pinneberg",
+     "agencyName": "S-Bahn Hamburg",
+     "from": {
+      "name": "Hamburg Hbf"
+     },
+     "to": {
+      "name": "Jungfernstieg"
+     }
+    },
+    {
+     "mode": "WALK",
+     "routeShortName": null,
+     "displayName": null,
+     "duration": 60,
+     "distance": 61.0,
+     "startTime": "2027-01-12T07:28:00Z",
+     "endTime": "2027-01-12T07:29:00Z",
+     "headsign": null,
+     "agencyName": null,
+     "from": {
+      "name": "Jungfernstieg"
+     },
+     "to": {
+      "name": "END"
+     }
+    }
+   ]
+  }
+ ],
+ "direct": []
+}

@@ -1,0 +1,21 @@
+[
+ {
+  "type": "ADDRESS",
+  "name": "Schanzenstraße 10",
+  "lat": 53.5596519,
+  "lon": 9.9646888,
+  "street": "Schanzenstraße",
+  "houseNumber": "10",
+  "zip": "20357",
+  "areas": [
+   {
+    "name": "Deutschland",
+    "default": false
+   },
+   {
+    "name": "Hamburg",
+    "default": true
+   }
+  ]
+ }
+]

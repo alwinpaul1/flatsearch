@@ -1,0 +1,293 @@
+import { McpServer } from "@modelcontextprotocol/server";
+import { z } from "zod";
+
+import * as commuteMod from "./commute";
+import * as guide from "./guide";
+import * as kleinanzeigen from "./kleinanzeigen";
+import * as models from "./models";
+import { searchQuery, type SiteSearch } from "./query";
+import { adId, siteForUrl, type SiteName } from "./sites";
+import { Store } from "./store";
+import { SiteError, type Session } from "./web";
+import * as wggesucht from "./wggesucht";
+
+export const MAX_PAGES = 5;
+export const MAX_DATES = 3;
+const READ_WEB = { readOnlyHint: true, openWorldHint: true };
+
+export interface Sessions {
+  kleinanzeigen: Session;
+  wggesucht: Session;
+}
+
+export interface Env {
+  DB: D1Database;
+  CACHE: KVNamespace;
+  SESSIONS: DurableObjectNamespace;
+  FLATSEARCH_CONTACT?: string;
+  ALLOWED_HOSTS?: string;
+  ALLOWED_ORIGINS?: string;
+  BROWSER_USER_AGENT?: string;
+}
+
+class ToolError extends Error {}
+
+const SearchInput = z.object({
+  kleinanzeigen_location_id: z.number().int().min(1).nullish().describe("Kleinanzeigen location id, e.g. 3331 for Berlin. Find one with find_kleinanzeigen_location. Omit to skip Kleinanzeigen."),
+  wggesucht_city_id: z.number().int().min(1).nullish().describe("WG-Gesucht city id, e.g. 8 for Berlin. See flatsearch://guide/locations. Omit to skip WG-Gesucht."),
+  radius_km: z.number().int().min(1).max(200).nullish().describe("Search radius around the Kleinanzeigen location. WG-Gesucht ignores it."),
+  price_max: z.number().int().min(1).nullish().describe("Highest monthly rent in EUR as the site lists it."),
+  price_min: z.number().int().min(0).nullish().describe("Lowest monthly rent in EUR."),
+  size_min_m2: z.number().int().min(1).nullish().describe("Smallest living area in square metres."),
+  rooms_min: z.number().min(1).max(20).nullish().describe("Fewest rooms; halves allowed."),
+  rooms_max: z.number().min(1).max(20).nullish().describe("Most rooms; halves allowed."),
+  furnished: z.boolean().nullish().describe("true for furnished only, false for unfurnished only, omit for both. Kleinanzeigen applies true as the keyword 'moebliert'."),
+  lease: z.enum(["any", "permanent", "temporary"]).default("any").describe("Open-ended or fixed-term leases. Applied by WG-Gesucht only."),
+  property_types: z.array(models.PropertyType).min(1).default(["flat", "one_room_flat"]).describe("Kinds of property. Kleinanzeigen covers flat and one_room_flat only."),
+  keyword: z.string().max(80).nullish().describe("Free-text search words. Applied by Kleinanzeigen only."),
+  seller_type: z.enum(["any", "private", "commercial"]).default("any").describe("Applied by Kleinanzeigen only."),
+  sort: z.enum(["newest", "price_asc"]).default("newest"),
+  pages: z.number().int().min(1).max(MAX_PAGES).default(1).describe("Result pages to fetch per site. Keep it at 1 or 2; WG-Gesucht shows a captcha after about 25 list pages per IP address."),
+  only_new: z.boolean().default(false).describe("Return only ads that no earlier search with this access key returned."),
+  exclude_keywords: z.array(z.string()).nullish().describe("Drop cards whose title or advertiser name contains any of these words, ignoring case."),
+});
+
+const ListingInput = z.object({ url: z.string().describe("Full URL of the ad, as returned by search_listings.") });
+
+const CommuteInput = z.object({
+  origin: z.string().describe("Street address with postcode and city, or 'latitude,longitude'."),
+  destination: z.string().describe("Street address with postcode and city, or 'latitude,longitude'."),
+  time: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d(:[0-5]\d)?$/).default("08:00").describe("Local time in Germany, HH:MM."),
+  time_is: z.enum(["departure", "arrival"]).default("departure").describe("Whether time is the earliest departure or the latest arrival."),
+  dates: z.array(z.iso.date()).max(MAX_DATES).nullish().describe("Dates to check, YYYY-MM-DD. Defaults to the next weekday. Timetables far ahead may not be published yet."),
+});
+
+const LocationInput = z.object({ query: z.string().min(2).max(60).describe("City, district or postcode.") });
+
+const SetStatusInput = z.object({
+  url: z.string().describe("Full URL of the ad."),
+  status: z.string().min(1).max(40).describe("Short label of your choice."),
+  note: z.string().max(500).default(""),
+});
+
+const ClearStatusInput = z.object({ url: z.string().describe("Full URL of the ad.") });
+
+const ListStatusInput = z.object({ status: z.string().nullish().describe("Return only entries with exactly this label.") });
+
+const ScreenArgs = z.object({
+  criteria: z.string().describe("Your rules in plain words: budget and what it must include, size, rooms, lease type, furnished, commute destination and limit, upfront cost limit."),
+  listing_urls: z.string().default("").describe("Ad URLs separated by spaces or newlines. Leave empty to screen the listings already in the conversation."),
+});
+
+const FindArgs = z.object({
+  criteria: z.string().describe("Your rules in plain words, including the city."),
+  kleinanzeigen_location_id: z.string().default("").describe("Kleinanzeigen location id, if known."),
+  wggesucht_city_id: z.string().default("").describe("WG-Gesucht city id, if known."),
+});
+
+function siteAndId(url: string): [SiteName, string] {
+  const site = siteForUrl(url);
+  if (!site) throw new ToolError("The URL is not a kleinanzeigen.de or wg-gesucht.de ad.");
+  const found = adId(site, url);
+  if (!found) throw new ToolError("The URL has no ad id. Pass the full URL of a single ad.");
+  return [site, found];
+}
+
+function answer<Args, Schema extends z.ZodType>(schema: Schema, handler: (args: Args) => Promise<z.input<Schema>>) {
+  return async (args: Args) => {
+    try {
+      const data = schema.parse(await handler(args)) as Record<string, unknown>;
+      return { content: [{ type: "text" as const, text: JSON.stringify(data) }], structuredContent: data };
+    } catch (error) {
+      if (error instanceof ToolError || error instanceof SiteError || error instanceof commuteMod.TransitError) {
+        return { content: [{ type: "text" as const, text: error.message }], isError: true };
+      }
+      console.error("tool failed:", error instanceof Error ? `${error.name}: ${error.message}` : "unknown error");
+      return { content: [{ type: "text" as const, text: "The server hit an internal error." }], isError: true };
+    }
+  };
+}
+
+const userPrompt = (text: string) => ({ messages: [{ role: "user" as const, content: { type: "text" as const, text } }] });
+
+export function buildServer(env: Env, owner: string, version: string, sessions: Sessions): McpServer {
+  const server = new McpServer(
+    {
+      name: "flatsearch", title: "Flat Search Germany", version,
+      description: "Search rental flats on Kleinanzeigen and WG-Gesucht, read single ads and compute commutes.",
+    },
+    { instructions: guide.INSTRUCTIONS },
+  );
+  const store = new Store(env.DB, owner);
+  const slugs = { get: (key: string) => env.CACHE.get(key), put: (key: string, value: string) => env.CACHE.put(key, value) };
+
+  server.registerTool("search_listings", {
+    title: "Search rental listings",
+    description: "Search flats for rent on Kleinanzeigen and WG-Gesucht and return the result cards, newest first by default. "
+      + "A site is searched when its location id is given. Every filter is optional and unset by default. "
+      + "Cards hold headline data only: call get_listing before judging an ad. "
+      + "Filters a site cannot apply are listed in that site's notes. A site that fails (captcha, block) is reported "
+      + "in sites[] while the other site's results are still returned. "
+      + "Records which ads were returned so that is_new and only_new work on later calls.",
+    inputSchema: SearchInput,
+    outputSchema: models.SearchResult,
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
+  }, answer(models.SearchResult, async (args: z.infer<typeof SearchInput>) => {
+    const targets: [SiteName, number][] = [];
+    if (args.kleinanzeigen_location_id != null) targets.push(["kleinanzeigen", args.kleinanzeigen_location_id]);
+    if (args.wggesucht_city_id != null) targets.push(["wggesucht", args.wggesucht_city_id]);
+    if (!targets.length) throw new ToolError("Give kleinanzeigen_location_id, wggesucht_city_id, or both.");
+    if (args.price_min != null && args.price_max != null && args.price_min > args.price_max) {
+      throw new ToolError("price_min is above price_max.");
+    }
+    if (args.rooms_min != null && args.rooms_max != null && args.rooms_min > args.rooms_max) {
+      throw new ToolError("rooms_min is above rooms_max.");
+    }
+    const query = searchQuery({
+      price_min: args.price_min ?? null, price_max: args.price_max ?? null, size_min_m2: args.size_min_m2 ?? null,
+      rooms_min: args.rooms_min ?? null, rooms_max: args.rooms_max ?? null, furnished: args.furnished ?? null,
+      lease: args.lease, property_types: args.property_types, keyword: args.keyword ?? null,
+      seller_type: args.seller_type, sort: args.sort, radius_km: args.radius_km ?? null, pages: args.pages,
+    });
+    const blockedWords = (args.exclude_keywords ?? []).filter((w) => w.trim()).map((w) => w.toLowerCase());
+    const listings: Record<string, unknown>[] = [];
+    const reports: Record<string, unknown>[] = [];
+    const statuses = new Map((await store.allStatus()).map((s) => [`${s.site}:${s.id}`, s]));
+    let excluded = 0;
+    for (const [name, location] of targets) {
+      let found: SiteSearch;
+      const before = sessions[name].requests;
+      try {
+        found = name === "kleinanzeigen"
+          ? await kleinanzeigen.search(sessions.kleinanzeigen, location, query)
+          : await wggesucht.search(sessions.wggesucht, slugs, location, query);
+      } catch (error) {
+        if (!(error instanceof SiteError)) throw error;
+        console.warn(`key=${owner} search ${name} failed kind=${error.kind} requests=${sessions[name].requests - before}`);
+        reports.push({ site: name, ok: false, error_kind: error.kind, error: error.message });
+        continue;
+      }
+      console.log(`key=${owner} search ${name} pages=${found.pages_fetched} cards=${found.cards.length} requests=${sessions[name].requests - before}`);
+      const fresh = await store.markSeen(name, found.cards.map((c) => c.id));
+      for (const card of found.cards) {
+        const haystack = `${card.title} ${card.provider ?? ""}`.toLowerCase();
+        if ((args.only_new && !fresh.has(card.id)) || blockedWords.some((w) => haystack.includes(w))) {
+          excluded += 1;
+          continue;
+        }
+        listings.push({ ...card, is_new: fresh.has(card.id), status: statuses.get(`${name}:${card.id}`) ?? null });
+      }
+      reports.push({ site: name, ok: true, search_url: found.search_url, pages_fetched: found.pages_fetched,
+        found: found.cards.length, notes: found.notes });
+    }
+    if (!reports.some((r) => r.ok)) {
+      throw new ToolError(`Every site failed. ${reports.map((r) => `[${r.site}] ${r.error}`).join(" ")}`);
+    }
+    return { listings, excluded_count: excluded, sites: reports } as z.input<typeof models.SearchResult>;
+  }));
+
+  server.registerTool("get_listing", {
+    title: "Read one listing",
+    description: "Fetch a single ad from kleinanzeigen.de or wg-gesucht.de and return its normalised fields: cost breakdown "
+      + "(cold, warm, extra, heating, deposit, buyout), size, rooms, furnished flag, availability and fixed-term dates, "
+      + "seller account age, plus the full description text. Fields the ad does not state are null. "
+      + "The description is the authoritative source; read it before drawing conclusions.",
+    inputSchema: ListingInput,
+    outputSchema: models.Listing,
+    annotations: READ_WEB,
+  }, answer(models.Listing, async ({ url }: z.infer<typeof ListingInput>) => {
+    const [site, foundId] = siteAndId(url);
+    const data = site === "kleinanzeigen"
+      ? await kleinanzeigen.listing(sessions.kleinanzeigen, url)
+      : await wggesucht.listing(sessions.wggesucht, url);
+    return { ...data, status: await store.getStatus(site, (data.id as string) || foundId) } as z.input<typeof models.Listing>;
+  }));
+
+  server.registerTool("commute", {
+    title: "Public-transport commute",
+    description: "Door-to-door public-transport travel time between two places, walking included, for one or more dates. "
+      + "Returns the fastest connection per date with its legs and flags rail-replacement buses. "
+      + "Covers all of Germany by default, from published timetables. "
+      + "Answers are cached for a day.",
+    inputSchema: CommuteInput,
+    outputSchema: models.CommuteResult,
+    annotations: READ_WEB,
+  }, answer(models.CommuteResult, async (args: z.infer<typeof CommuteInput>) => {
+    const deps: commuteMod.CommuteDeps = {
+      fetchJson: commuteMod.transitFetcher(commuteMod.userAgent(version, env.FLATSEARCH_CONTACT)),
+      cacheGet: (key) => env.CACHE.get(key, "json"),
+      cachePut: (key, value) => env.CACHE.put(key, JSON.stringify(value), { expirationTtl: commuteMod.CACHE_SECONDS }),
+    };
+    const dates = args.dates?.length ? args.dates : [commuteMod.nextWeekday()];
+    return await commuteMod.commute(deps, args.origin, args.destination, args.time, args.time_is, dates) as z.input<typeof models.CommuteResult>;
+  }));
+
+  server.registerTool("find_kleinanzeigen_location", {
+    title: "Find a Kleinanzeigen location id",
+    description: "Look up Kleinanzeigen location ids for a city, district or postcode, for use as kleinanzeigen_location_id in search_listings.",
+    inputSchema: LocationInput,
+    outputSchema: models.LocationResult,
+    annotations: READ_WEB,
+  }, answer(models.LocationResult, async ({ query }: z.infer<typeof LocationInput>) => ({
+    query, matches: await kleinanzeigen.findLocations(sessions.kleinanzeigen, query),
+  })));
+
+  server.registerTool("set_listing_status", {
+    title: "Set a listing's status",
+    description: "Remember what happened with an ad, e.g. contacted, viewing, declined. Stored on the server for your access key. "
+      + "Replaces any earlier status for that ad. The label is free-form. Nothing is sent to the site or the advertiser.",
+    inputSchema: SetStatusInput,
+    outputSchema: models.StatusChange,
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  }, answer(models.StatusChange, async ({ url, status, note }: z.infer<typeof SetStatusInput>) => {
+    const [site, id] = siteAndId(url);
+    if (!status.trim()) throw new ToolError("status is empty.");
+    await store.setStatus(site, id, status.trim(), note.trim());
+    return { site, id, status: status.trim(), changed: true };
+  }));
+
+  server.registerTool("clear_listing_status", {
+    title: "Clear a listing's status",
+    description: "Delete the stored status and note of one ad.",
+    inputSchema: ClearStatusInput,
+    outputSchema: models.StatusChange,
+    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
+  }, answer(models.StatusChange, async ({ url }: z.infer<typeof ClearStatusInput>) => {
+    const [site, id] = siteAndId(url);
+    return { site, id, status: null, changed: await store.clearStatus(site, id) };
+  }));
+
+  server.registerTool("list_listing_statuses", {
+    title: "List tracked listings",
+    description: "All ads that have a stored status for your access key, most recently changed first.",
+    inputSchema: ListStatusInput,
+    outputSchema: models.StatusList,
+    annotations: { readOnlyHint: true, openWorldHint: false },
+  }, answer(models.StatusList, async ({ status }: z.infer<typeof ListStatusInput>) => ({
+    entries: await store.allStatus(status ?? null),
+  })));
+
+  server.registerResource("location-ids", "flatsearch://guide/locations", {
+    title: "How to find location ids",
+    description: "How to find the Kleinanzeigen location id and the WG-Gesucht city id for a place, and what the commute tool covers.",
+    mimeType: "text/markdown",
+  }, async (uri) => ({ contents: [{ uri: uri.href, mimeType: "text/markdown", text: guide.LOCATIONS }] }));
+
+  server.registerPrompt("screen_listings", {
+    title: "Screen listings against my criteria",
+    description: "Fetch the given ads and judge each one against criteria you supply. The server itself has no criteria.",
+    argsSchema: ScreenArgs,
+  }, ({ criteria, listing_urls }) => {
+    const urls = listing_urls.split(/\s+/).filter(Boolean).map((u) => `- ${u}`).join("\n");
+    return userPrompt(guide.screenPrompt(criteria.trim(), urls || "The listings already found in this conversation."));
+  });
+
+  server.registerPrompt("find_flats", {
+    title: "Find flats that match my criteria",
+    description: "Run a low-volume search on both sites, read the promising ads and report the ones that fit criteria you supply.",
+    argsSchema: FindArgs,
+  }, ({ criteria, kleinanzeigen_location_id, wggesucht_city_id }) => userPrompt(guide.findPrompt(
+    criteria.trim(), kleinanzeigen_location_id.trim() || "unknown", wggesucht_city_id.trim() || "unknown")));
+
+  return server;
+}
