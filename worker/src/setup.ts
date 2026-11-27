@@ -90,13 +90,6 @@ export async function mintLink(deps: Pick<SetupDeps, "storage" | "index" | "labe
 
 const escape = (text: string): string => text.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
-const sameHost = (origin: string, requestUrl: string): boolean => {
-  try {
-    return new URL(origin).host === new URL(requestUrl).host;
-  } catch {
-    return false;
-  }
-};
 
 const STYLE = `
 :root{color-scheme:light dark;--bg:#f4f4f3;--card:#fff;--field:#fafaf9;--fg:#1a1a19;--soft:#4f4f4c;--muted:#70706c;--line:rgba(26,26,25,.12);--line-strong:rgba(26,26,25,.24);--accent:#1d4ed8;--solid:#1a1a19;--solid-fg:#fff;--bad:#a3261c;--bad-bg:rgba(163,38,28,.07);--good:#22744a;--shadow:0 1px 2px rgba(26,26,25,.05),0 8px 24px rgba(26,26,25,.05)}
@@ -257,8 +250,6 @@ export async function handleSetup(request: Request, token: string, deps: SetupDe
   }
   if (request.method === "GET") return page(200, TITLES[pending.site], form(pending.site, pending, ""));
   if (request.method !== "POST") return page(405, "Not allowed", outcome(false, "Method not allowed", "Open the link again in your browser."));
-  const origin = request.headers.get("Origin");
-  if (origin !== null && sameHost(origin, request.url) === false) return page(403, "Refused", outcome(false, "Request refused", "The form was sent from another site. Open the link again on flatsearch.alwinpaul.me and do not translate the page."));
   pending.attempts += 1;
   if (pending.attempts > MAX_ATTEMPTS) {
     await discard(deps, hash);

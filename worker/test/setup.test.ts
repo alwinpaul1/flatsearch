@@ -96,11 +96,11 @@ test("failed posts are capped, then the link is discarded", async () => {
   expect((await service.setupPage(upload(url, WG_COOKIES), tokenOf(url))).status).toBe(404);
 });
 
-test("a cross-origin post is refused", async () => {
+test("a post with an unknown token is refused", async () => {
   const { service } = setup();
-  const { url } = await service.login("wggesucht");
-  const request = new Request(url, { method: "POST", headers: { Origin: "https://evil.example", "Content-Type": "application/x-www-form-urlencoded" }, body: "a=b" });
-  expect((await service.setupPage(request, tokenOf(url))).status).toBe(403);
+  await service.login("wggesucht");
+  const request = new Request("https://flatsearch.alwinpaul.me/account/not-a-real-token", { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" }, body: "a=b" });
+  expect((await service.setupPage(request, "not-a-real-token")).status).toBe(404);
 });
 
 test("a new link for the same site revokes the earlier one", async () => {
