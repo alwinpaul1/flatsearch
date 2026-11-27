@@ -417,6 +417,20 @@ export function wgStateFromForm(fields: Record<string, string>): WgState {
   };
 }
 
+export function kaStateFromImport(fields: Record<string, string>): KaState {
+  const access = (fields.access_token ?? "").trim() ? tokenText(fields.access_token, "access_token") : "";
+  const refresh = (fields.refresh_token ?? "").trim() ? tokenText(fields.refresh_token, "refresh_token") : "";
+  if (!access) throw new SiteError("Paste the access token from www.kleinanzeigen.de.");
+  const givenId = (fields.user_id ?? "").trim();
+  if (givenId && !/^\d{1,20}$/.test(givenId)) throw new SiteError("user_id must be the numeric Kleinanzeigen user id.");
+  const userId = givenId || kaClaimedUserId(access);
+  if (!userId) throw new SiteError("The access token does not name the user. Add the user id from m-mein-profil.json.");
+  const exp = jwtClaims(access).exp;
+  const state: KaState = { access_token: access, user_id: userId, expires_at: typeof exp === "number" ? exp : null };
+  if (refresh) state.refresh_token = refresh;
+  return state;
+}
+
 const KA_CONVERSATION_KEYS = new Set([
   "id", "role", "buyerName", "sellerName", "adId", "adTitle", "unread", "unreadMessagesCount", "textShortTrimmed", "receivedDate",
 ]);

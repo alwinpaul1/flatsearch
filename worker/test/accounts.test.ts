@@ -207,3 +207,13 @@ test("the diagnostic is gated by the allowlist and probes with bogus tokens", as
   ]);
   expect(calls[2].body).toEqual({ refreshToken: "bogus" });
 });
+
+test("KA with an access token but no refresh token asks to connect again once it expires", async () => {
+  const storage = memoryStorage();
+  const expired = { access_token: fakeJwt({ exp: 1_000 }), user_id: "777", expires_at: 1_000 };
+  await storage.put("vault:kleinanzeigen", await seal(SECRET, "me", "kleinanzeigen", expired));
+  const { fetcher, calls } = scriptedFetch(() => ({ json: {} }));
+  const service = new AccountService({ storage, index: memoryIndex(), label: "me", secret: SECRET, fetcher, now: () => 5_000_000_000 });
+  await expect(service.listConversations("kleinanzeigen", 1, 25)).rejects.toThrow(/expired and no refresh token is stored/i);
+  expect(calls).toHaveLength(0);
+});

@@ -1,4 +1,4 @@
-import { kaAuthorizeUrl, kaCodeFromRedirect, kaExchangeCode, wgStateFromForm, type Fetcher, type KaState, type WgState } from "./accountSites";
+import { kaAuthorizeUrl, kaCodeFromRedirect, kaExchangeCode, kaStateFromImport, wgStateFromForm, type Fetcher, type KaState, type WgState } from "./accountSites";
 import type { SiteName } from "./sites";
 import { SiteError } from "./web";
 
@@ -127,6 +127,8 @@ button:hover{opacity:.88}
 details{margin:0 0 8px;border:1px solid var(--line);border-radius:10px;background:var(--field)}
 summary{padding:12px 16px;cursor:pointer;font-weight:500;border-radius:10px}
 details ol{margin:0;padding:0 16px 16px 36px;color:var(--soft);font-size:15px}
+details.alt{margin-top:24px}
+details.alt p{margin:12px 16px;color:var(--soft);font-size:15px}
 details li{margin-top:8px}
 .state{display:flex;align-items:center;gap:12px;margin:0 0 8px}
 .state h1{margin:0}
@@ -167,22 +169,33 @@ const gone = (): Promise<Response> => page(404, "Link not valid",
 
 const TITLES: Record<SiteName, string> = { kleinanzeigen: "Connect Kleinanzeigen", wggesucht: "Connect WG-Gesucht" };
 
-function form(site: SiteName, pending: Pending, error: string): string {
+const field = (name: string, label: string, source: string, required: boolean, value = ""): string =>
+  `<label for="${name}">${label}<span class="mono">${source}</span></label>`
+  + `<input id="${name}" name="${name}" type="text"${required ? " required" : ""} maxlength="${FIELD_LIMIT}" autocomplete="off" autocapitalize="off" spellcheck="false" value="${escape(value)}">`;
+
+function kaForm(pending: Pending, error: string): string {
   const notice = error ? `<p class="notice" role="alert">${escape(error)}</p>` : "";
-  if (site === "kleinanzeigen") {
-    return `${TOP}<h1>Connect Kleinanzeigen</h1>${notice}`
-      + `<form method="post"><ol class="steps">`
-      + `<li><strong>Sign in with Google</strong>`
-      + `<a class="button" href="${escape(pending.authorizeUrl ?? "")}" rel="noopener noreferrer" target="_blank">Open Kleinanzeigen sign-in</a></li>`
-      + `<li><strong>Copy the <code>ka-login://</code> address</strong><p>Your browser cannot open it. Copy it from the address bar.</p></li>`
-      + `<li><strong>Paste it</strong>`
-      + `<textarea id="callback_url" name="callback_url" rows="3" required maxlength="${FIELD_LIMIT}" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="ka-login address" placeholder="ka-login://"></textarea>`
-      + `<button type="submit">Connect</button></li></ol></form>`
-      + `<p class="assure">You sign in on Kleinanzeigen. This page never asks for a password.</p>`;
-  }
-  const field = (name: string, label: string, source: string, value = ""): string =>
-    `<label for="${name}">${label}<span class="mono">${source}</span></label>`
-    + `<input id="${name}" name="${name}" type="text" required maxlength="${FIELD_LIMIT}" autocomplete="off" autocapitalize="off" spellcheck="false" value="${escape(value)}">`;
+  return `${TOP}<h1>Connect Kleinanzeigen</h1><p class="lead">Sign in on kleinanzeigen.de in your browser, then paste two values from your browser tools.</p>${notice}`
+    + `<details><summary>Where to find these</summary><ol>`
+    + `<li>Sign in on <code>www.kleinanzeigen.de</code>, open developer tools.</li>`
+    + `<li>Application, Cookies, <code>www.kleinanzeigen.de</code>: the <code>access_token</code> value (a long token). Or open <code>/m-access-token.json</code> and copy the token it returns.</li>`
+    + `<li>User id: open <code>/m-mein-profil.json</code> and copy the <code>userId</code>.</li></ol></details>`
+    + `<form method="post">`
+    + field("access_token", "Access token", "access_token cookie, or /m-access-token.json", true)
+    + field("user_id", "User id", "userId from /m-mein-profil.json", true)
+    + field("refresh_token", "Refresh token", "optional, only if your browser shows one", false)
+    + `<button type="submit">Connect</button></form>`
+    + `<p class="assure">You sign in on Kleinanzeigen. This page never asks for a password.</p>`
+    + `<details class="alt"><summary>Other way: sign in with Google</summary>`
+    + `<p>Open the Kleinanzeigen sign-in, then copy the <code>ka-login://</code> address your browser cannot open and paste it here.</p>`
+    + `<a class="button" href="${escape(pending.authorizeUrl ?? "")}" rel="noopener noreferrer" target="_blank">Open Kleinanzeigen sign-in</a>`
+    + `<form method="post"><label for="callback_url">Address that starts with ka-login://</label>`
+    + `<textarea id="callback_url" name="callback_url" rows="3" maxlength="${FIELD_LIMIT}" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="ka-login://"></textarea>`
+    + `<button type="submit">Connect</button></form></details>`;
+}
+
+function wgForm(error: string): string {
+  const notice = error ? `<p class="notice" role="alert">${escape(error)}</p>` : "";
   return `${TOP}<h1>Connect WG-Gesucht</h1><p class="lead">Sign in on wg-gesucht.de in a private window, then paste four session values from your browser tools.</p>${notice}`
     + `<details><summary>Where to find these</summary><ol>`
     + `<li>Private window: sign in on wg-gesucht.de, open developer tools.</li>`
@@ -190,13 +203,17 @@ function form(site: SiteName, pending: Pending, error: string): string {
     + `<li>Network, any <code>/api/</code> request: the <code>X-User-Id</code> header.</li>`
     + `<li>Close the private window without logging out.</li></ol></details>`
     + `<form method="post">`
-    + field("access_token", "Access token", "access_token, cookie X-Access-Token")
-    + field("refresh_token", "Refresh token", "refresh_token, cookie X-Refresh-Token")
-    + field("dev_ref_no", "Device reference", "dev_ref_no, cookie X-Dev-Ref-No")
-    + field("user_id", "User id", "user_id, request header X-User-Id")
-    + field("client_id", "Client id", "client_id, keep the default", "wg_desktop_website")
+    + field("access_token", "Access token", "access_token, cookie X-Access-Token", true)
+    + field("refresh_token", "Refresh token", "refresh_token, cookie X-Refresh-Token", true)
+    + field("dev_ref_no", "Device reference", "dev_ref_no, cookie X-Dev-Ref-No", true)
+    + field("user_id", "User id", "user_id, request header X-User-Id", true)
+    + field("client_id", "Client id", "client_id, keep the default", true, "wg_desktop_website")
     + `<button type="submit">Connect</button></form>`
     + `<p class="assure">You sign in on WG-Gesucht. This page never asks for a password.</p>`;
+}
+
+function form(site: SiteName, pending: Pending, error: string): string {
+  return site === "kleinanzeigen" ? kaForm(pending, error) : wgForm(error);
 }
 
 async function readForm(request: Request): Promise<Record<string, string> | null> {
@@ -230,8 +247,12 @@ export async function handleSetup(request: Request, token: string, deps: SetupDe
   try {
     const io = { fetcher: deps.fetcher, now: deps.now };
     if (pending.site === "kleinanzeigen") {
-      const code = kaCodeFromRedirect(fields.callback_url ?? "", pending.state ?? "");
-      await deps.saveKa(await kaExchangeCode(io, deps.kaVersion, code, pending.verifier ?? ""));
+      if ((fields.callback_url ?? "").trim()) {
+        const code = kaCodeFromRedirect(fields.callback_url, pending.state ?? "");
+        await deps.saveKa(await kaExchangeCode(io, deps.kaVersion, code, pending.verifier ?? ""));
+      } else {
+        await deps.saveKa(kaStateFromImport(fields));
+      }
     } else {
       await deps.saveWg(wgStateFromForm(fields));
     }

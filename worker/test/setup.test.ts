@@ -128,3 +128,52 @@ test("kleinanzeigen: a refusal from the token endpoint is surfaced and nothing i
   expect(await response.text()).toContain("Nothing was stored");
   expect(await storage.get("vault:kleinanzeigen")).toBeUndefined();
 });
+
+test("kleinanzeigen: the page offers a token-import form with no password field and strict CSP", async () => {
+  const { service } = setup();
+  const { url } = await service.login("kleinanzeigen");
+  const response = await service.setupPage(new Request(url), tokenOf(url));
+  const html = await response.text();
+  expect(response.headers.get("Content-Security-Policy")).toMatch(/default-src 'none'/);
+  expect(html).not.toMatch(/<script|src=|type="password"|<link/i);
+  expect(html).toContain("prefers-color-scheme:dark");
+  expect(html).toContain('name="access_token"');
+  expect(html).toContain('name="user_id"');
+  expect(html).toContain("m-mein-profil.json");
+  expect(html).toContain("ka-login://");
+});
+
+test("kleinanzeigen: pasting an access token and user id seals the session without any network call", async () => {
+  const jwt = fakeJwt({ exp: 2_000_000_000 });
+  const { service, storage, calls } = setup();
+  const { url } = await service.login("kleinanzeigen");
+  const done = await service.setupPage(post(url, { access_token: jwt, user_id: "777" }), tokenOf(url));
+  expect(done.status).toBe(200);
+  expect(calls).toHaveLength(0);
+  const blob = await storage.get<string>("vault:kleinanzeigen");
+  expect(blob).not.toContain(jwt);
+  const state = await unseal(SECRET, "me", "kleinanzeigen", blob!) as Record<string, unknown>;
+  expect(state).toMatchObject({ access_token: jwt, user_id: "777", expires_at: 2_000_000_000 });
+  expect(state.refresh_token).toBeUndefined();
+});
+
+test("kleinanzeigen: the user id can come from the token, and a refresh token is kept when given", async () => {
+  const jwt = fakeJwt({ preferred_username: "555", exp: 2_000_000_000 });
+  const { service, storage } = setup();
+  const { url } = await service.login("kleinanzeigen");
+  const done = await service.setupPage(post(url, { access_token: jwt, refresh_token: "r9", user_id: "" }), tokenOf(url));
+  expect(done.status).toBe(200);
+  expect(await unseal(SECRET, "me", "kleinanzeigen", (await storage.get<string>("vault:kleinanzeigen"))!))
+    .toMatchObject({ user_id: "555", refresh_token: "r9" });
+});
+
+test("kleinanzeigen: import with no access token, or a token that names no user, is refused and stores nothing", async () => {
+  const { service, storage } = setup();
+  const first = await service.login("kleinanzeigen");
+  expect((await service.setupPage(post(first.url, { user_id: "777" }), tokenOf(first.url))).status).toBe(400);
+  const second = await service.login("kleinanzeigen");
+  const opaque = await service.setupPage(post(second.url, { access_token: "opaque-token-no-claims" }), tokenOf(second.url));
+  expect(opaque.status).toBe(400);
+  expect(await opaque.text()).toContain("user id");
+  expect(await storage.get("vault:kleinanzeigen")).toBeUndefined();
+});
