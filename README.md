@@ -4,7 +4,7 @@ An MCP server for finding rental flats in Germany. It searches Kleinanzeigen and
 
 The server holds no search criteria. Budget, size, commute and lease rules belong to the person searching: the MCP client (for example Claude) takes them from the user and applies them to the data the tools return.
 
-Searching and reading ads uses public pages only. Run on your own machine, it can also use your own WG-Gesucht account: read the inbox, read a conversation, reply and send a first message to an ad. See [Your own account](#your-own-account).
+Searching and reading ads uses public pages only. Run on your own machine with the companion Chrome extension, it can also use the accounts you are logged in to in Chrome: read both inboxes, read a conversation, reply, and send a first message to a WG-Gesucht ad. See [Your own account](#your-own-account).
 
 ## Install
 
@@ -55,12 +55,11 @@ All tools return structured output with a published output schema.
 | `set_listing_status` | Remember a label and note for an ad | local write, idempotent |
 | `clear_listing_status` | Delete that label | local, destructive, idempotent |
 | `list_listing_statuses` | All ads with a label | read-only, local |
-| `account_status` | Whether a session is stored for each site | read-only, local |
-| `list_conversations` | Inbox of your WG-Gesucht account with unread flags | read-only, open world |
-| `get_conversation` | All messages of one conversation, received and sent | may mark it read, open world |
-| `reply_to_conversation` | Send a reply; needs `confirm: true` | sends, not idempotent |
+| `account_status` | Whether the extension is connected and Chrome is logged in to each site | read-only, open world |
+| `list_conversations` | Inbox of your account on one site with unread flags | read-only, open world |
+| `get_conversation` | The messages of one conversation, received and sent | may mark it read, open world |
+| `reply_to_conversation` | Send a reply on either site; needs `confirm: true` | sends, not idempotent |
 | `contact_listing` | Send a first message to a WG-Gesucht ad; needs `confirm: true` | sends, not idempotent |
-| `account_logout` | End the session and delete it from the keychain | destructive, idempotent |
 
 ### `search_listings`
 
@@ -122,21 +121,34 @@ The default chain is Transitous alone. It covers all of Germany from the DELFI t
 
 ## Your own account
 
-The account tools work for WG-Gesucht and only when the server runs on your own machine over stdio. The hosted server and the Cloudflare Worker do not offer them.
+The account tools use the sessions of your own Chrome. You log in to WG-Gesucht and Kleinanzeigen in Chrome as usual; the server has no login tool, never sees a password and stores no session. They work only when the server runs on your own machine over stdio. The hosted server and the Cloudflare Worker do not offer them.
 
-Why local: a session that is created on your home connection and then used from a datacentre address looks like a stolen session to the site. Run locally, the requests come from the same address as your browser, at the pace of a person, and the session never leaves your machine.
+### How it works
 
-### Log in
-
-```sh
-uv run flatsearch-account login wggesucht      # asks for e-mail and password in the terminal
-uv run flatsearch-account status
-uv run flatsearch-account logout wggesucht
+```
+MCP client -> flatsearch (stdio) -> Unix socket -> bridge process <- Native Messaging -> extension -> tab of the site
 ```
 
-You type the credentials yourself. They go to wg-gesucht.de over HTTPS and are not stored, logged or shown to the model. If WG-Gesucht sends a code by e-mail, the command asks for it. Login is not an MCP tool, so a model can never be handed a password.
+- `extension/` is a Manifest V3 Chrome extension. It may touch three hosts only: `www.wg-gesucht.de`, `www.kleinanzeigen.de` and `gateway.kleinanzeigen.de`.
+- Chrome starts the bridge process (`flatsearch.native_host`) through Native Messaging, so no network port is opened. The bridge listens on a Unix socket in the state directory, and the MCP server connects to it for each call.
+- The extension accepts a fixed list of operations (list, read, unread count, reply, first contact), not URLs. It checks ids and text, builds the request itself and runs it inside a tab of the site as a same-origin `fetch`. Your browser sends the request with its own cookies, so the site's bot check runs as on any visit. Cookies and tokens stay in Chrome; only the JSON answers leave it.
+- If no tab of the site is open, the extension opens one inactive tab, reuses it and closes it after five idle minutes.
 
-What is stored: the session tokens and cookies WG-Gesucht returns, as one entry (`flatsearch-account` / `wggesucht`) in the system keychain, which encrypts it at rest. Without a keychain the login fails; nothing is ever written to a plain file. `account_logout` or the `logout` command ends the session and deletes the entry. macOS may ask once whether Python may use the keychain entry.
+### Set up
+
+```sh
+uv sync
+uv run flatsearch-extension install     # registers the bridge with Chrome for this one extension id
+```
+
+Then open `chrome://extensions`, switch on Developer mode, choose "Load unpacked" and pick the `extension/` folder. The id must read `doghpbnigdpjklepiojogpkmceokegmh`; it is fixed by the public key in `extension/manifest.json`. `uv run flatsearch-extension status` says whether the extension answers, and `uninstall` removes the registration.
+
+### Who can use the channel
+
+- Websites cannot: the extension has no content scripts, no `externally_connectable` entry and listens to its native port only.
+- Other extensions cannot: the host manifest allows this extension id only.
+- Other users of the Mac cannot: the socket has mode 0600 in a 0700 folder and the bridge checks the caller's user id.
+- A program that already runs as you can, as it could already script your browser. Even then it is limited to the fixed operations on the three hosts.
 
 ### Rules the tools enforce
 
@@ -144,25 +156,25 @@ What is stored: the session tokens and cookies WG-Gesucht returns, as one entry 
 - The same text is not sent twice to the same conversation or ad within 24 hours.
 - A message is 1 to 5,000 characters of plain text.
 - Names, ad titles and message text come from other people. They are returned with invisible characters removed and are marked as untrusted in the schemas and the server instructions.
-- Requests go to `https://www.wg-gesucht.de` only, one at a time, at least 1.5 seconds apart, and redirects are not followed. A captcha, a bot check or a rate limit stops the call with an error that asks you to act in a browser. The server never solves or bypasses one.
-- When the network fails during a send, the tool reports that the outcome is unknown instead of retrying.
+- Requests to one site are at least 1.5 seconds apart and redirects are not followed. A redirect, a captcha, a bot check or a rate limit stops the call with an error that asks you to act in Chrome. Nothing here solves or bypasses one.
+- When the browser or the network fails during a send, the tool reports that the outcome is unknown instead of retrying.
 
-The server uses the same endpoints as the WG-Gesucht website. The conversation fields are mapped from names seen in public clients; fields it does not know are listed by name in `unrecognised_fields`, so a missing value is easy to trace.
+### Limits
 
-### Kleinanzeigen
-
-Kleinanzeigen accounts are not supported. Its login runs on `login.kleinanzeigen.de` behind Akamai Bot Manager and a captcha, and the message pages need the cookies that login sets. Using them from a script would mean defeating that check or copying a browser's validated cookies, and this project does neither. Read and answer Kleinanzeigen messages in the browser or the app.
+- A first message to a Kleinanzeigen flat ad is an application form on the site (salutation, name, employment, income and more), not a text. `contact_listing` refuses Kleinanzeigen ads; send the first message in Chrome and continue with `reply_to_conversation`.
+- The WG-Gesucht conversation fields are mapped from names seen in public clients. Fields the server does not know are listed by name in `unrecognised_fields`.
+- Logging in with Google or Apple on the sites works as in any Chrome tab, since it is your Chrome.
 
 ### Check it by hand
 
-1. `uv run flatsearch-account login wggesucht`, then `status`: it prints your user id.
-2. Ask the client for `account_status`: WG-Gesucht is logged in, Kleinanzeigen is unsupported.
-3. `list_conversations`: compare titles, names, unread flags and `unread_total` with the website. Note any `unrecognised_fields` when a value is empty.
-4. `get_conversation` for one thread: the messages, their order and `from_me` match the website.
+1. `uv run flatsearch-extension install`, load `extension/` in Chrome, then `uv run flatsearch-extension status`: it prints the extension version.
+2. Log in to both sites in Chrome. Ask the client for `account_status`: the extension is connected and both sites show your user id.
+3. `list_conversations` for each site: compare titles, names, unread flags and `unread_total` with the website. Note any `unrecognised_fields` when a value is empty.
+4. `get_conversation` for one thread per site: the messages, their order and `from_me` match the website.
 5. `reply_to_conversation` with `confirm: false`: nothing is sent.
-6. Reply to a conversation you own on both sides, or to a friend, with `confirm: true`: the message appears once on the website. Send the same text again: it is refused.
-7. `contact_listing` on one ad you really want to contact, with a text you approved: a new conversation appears on the website.
-8. `account_logout`, then `list_conversations`: the tool says you are not logged in, and Keychain Access has no `flatsearch-account` entry.
+6. Reply on each site to a thread where it does no harm, with `confirm: true`: the message appears once on the website. Send the same text again: it is refused.
+7. `contact_listing` on one WG-Gesucht ad you really want to contact, with a text you approved: a new conversation appears on the website.
+8. Log out of one site in Chrome: `account_status` shows it as logged out. Quit Chrome: the tools say the extension is not connected.
 
 ## Prompts and resources
 
@@ -350,11 +362,12 @@ Layout:
 - `commute.py`: transit lookups
 - `web.py`: paced HTTP session with one cookie jar per site and profile
 - `store.py`: SQLite state, kept per key
-- `wgg_account.py`: logged-in WG-Gesucht session, inbox and sending
-- `vault.py`: session storage in the system keychain
-- `account_cli.py`: the `flatsearch-account` login command
+- `wgg_account.py`, `ka_account.py`: inbox, conversations and sending for each site
+- `bridge.py`, `native_host.py`: the socket client and the Native Messaging bridge process
+- `extension_cli.py`: the `flatsearch-extension` command
+- `extension/`: the Chrome extension; `policy.js` holds the allowed operations, `npm test` in that folder runs its tests
 - `keys.py`, `httpauth.py`, `limits.py`: access keys, bearer check and rate limits for the hosted mode
 - `Dockerfile`, `deploy/`: container image, Compose file and proxy example
 - `worker/`: the Cloudflare Workers version; `src/` mirrors the modules above, `migrations/` holds the D1 schema, `scripts/keys.mjs` manages keys
 
-Account tests use hand-written conversation fixtures with placeholder names, shaped after public clients of the site; they are not captures of a real inbox.
+Account tests use hand-written conversation fixtures with placeholder names, shaped after public clients of the sites; they are not captures of a real inbox.

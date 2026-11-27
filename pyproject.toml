@@ -6,14 +6,13 @@ readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
     "curl-cffi>=0.17.0",
-    "keyring>=25.7.0",
     "mcp[cli]>=2.3.0",
 ]
 
 [project.scripts]
 flatsearch = "flatsearch.server:main"
 flatsearch-keys = "flatsearch.keys:main"
-flatsearch-account = "flatsearch.account_cli:main"
+flatsearch-extension = "flatsearch.extension_cli:main"
 
 [build-system]
 requires = ["uv_build>=0.8.9,<0.9.0"]
