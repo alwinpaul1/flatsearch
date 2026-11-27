@@ -89,6 +89,14 @@ export async function mintLink(deps: Pick<SetupDeps, "storage" | "index" | "labe
 
 const escape = (text: string): string => text.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
+const sameHost = (origin: string, requestUrl: string): boolean => {
+  try {
+    return new URL(origin).host === new URL(requestUrl).host;
+  } catch {
+    return false;
+  }
+};
+
 const STYLE = `
 :root{color-scheme:light dark;--bg:#f4f4f3;--card:#fff;--field:#fafaf9;--fg:#1a1a19;--soft:#4f4f4c;--muted:#70706c;--line:rgba(26,26,25,.12);--line-strong:rgba(26,26,25,.24);--accent:#1d4ed8;--solid:#1a1a19;--solid-fg:#fff;--bad:#a3261c;--bad-bg:rgba(163,38,28,.07);--good:#22744a;--shadow:0 1px 2px rgba(26,26,25,.05),0 8px 24px rgba(26,26,25,.05)}
 @media (prefers-color-scheme:dark){:root{--bg:#131313;--card:#1c1c1b;--field:#161616;--fg:#ededeb;--soft:#b5b5b0;--muted:#8d8d88;--line:rgba(237,237,235,.1);--line-strong:rgba(237,237,235,.22);--accent:#8eb0ff;--solid:#ededeb;--solid-fg:#161616;--bad:#f1948a;--bad-bg:rgba(241,148,138,.09);--good:#6fc497;--shadow:none}}
@@ -235,7 +243,7 @@ export async function handleSetup(request: Request, token: string, deps: SetupDe
   if (request.method === "GET") return page(200, TITLES[pending.site], form(pending.site, pending, ""));
   if (request.method !== "POST") return page(405, "Not allowed", outcome(false, "Method not allowed", "Open the link again in your browser."));
   const origin = request.headers.get("Origin");
-  if (origin !== null && origin !== new URL(deps.baseUrl).origin) return page(403, "Refused", outcome(false, "Request refused", "The form was sent from another site. Open the link again and use the form on this page."));
+  if (origin !== null && sameHost(origin, request.url) === false) return page(403, "Refused", outcome(false, "Request refused", "The form was sent from another site. Open the link again on flatsearch.alwinpaul.me and do not translate the page."));
   pending.attempts += 1;
   if (pending.attempts > MAX_ATTEMPTS) {
     await discard(deps, hash);
