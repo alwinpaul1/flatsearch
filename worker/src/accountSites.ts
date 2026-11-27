@@ -16,10 +16,6 @@ export const WG_CLIENT_IDS = [WG_WEB_CLIENT_ID, WG_APP_CLIENT_ID] as const;
 export const KA_HOST = "www.kleinanzeigen.de";
 export const KA_BASE = `https://${KA_HOST}`;
 export const KA_GATEWAY = "https://gateway.kleinanzeigen.de";
-export const KA_LOGIN_HOST = "login.kleinanzeigen.de";
-export const KA_CLIENT_ID = "uV5j90myVPc2XzEOFuWUD2At17OACEGQ";
-export const KA_SCOPE = "openid email profile offline_access";
-export const KA_REDIRECT_URI = "ka-login://login.kleinanzeigen.de/android/com.ebay.kleinanzeigen/callback";
 export const KA_APP_BASIC = `Basic ${btoa("android:TaR60pEttY")}`;
 export const MAX_MESSAGE_CHARS = 5000;
 export const MAX_TOKEN_CHARS = 8192;
@@ -613,43 +609,6 @@ export function kaHeaders(version: string | undefined): Record<string, string> {
   };
 }
 
-export function kaCodeFromRedirect(pasted: string, state: string): string {
-  let target: URL;
-  let expected: URL;
-  try {
-    target = new URL(pasted.trim());
-    expected = new URL(KA_REDIRECT_URI);
-  } catch {
-    throw new SiteError("That is not the ka-login:// address the login ends on.");
-  }
-  if (target.protocol !== expected.protocol || target.host !== expected.host || target.pathname !== expected.pathname) {
-    throw new SiteError("That is not the ka-login:// address the login ends on.");
-  }
-  const error = target.searchParams.get("error");
-  if (error) throw new SiteError(`Kleinanzeigen refused the login: ${clean(error, 80)}`);
-  if (target.searchParams.get("state") !== state) throw new SiteError("The address belongs to a different login attempt. Start the login again.");
-  return tokenText(target.searchParams.get("code"), "code");
-}
-
-export async function kaAuthorizeUrl(): Promise<{ url: string; verifier: string; state: string }> {
-  const random = (size: number): string => {
-    let text = "";
-    for (const byte of crypto.getRandomValues(new Uint8Array(size))) text += String.fromCharCode(byte);
-    return btoa(text).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-  };
-  const verifier = random(48);
-  const state = random(24);
-  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier)));
-  let raw = "";
-  for (const byte of digest) raw += String.fromCharCode(byte);
-  const challenge = btoa(raw).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-  const query = new URLSearchParams({
-    client_id: KA_CLIENT_ID, response_type: "code", redirect_uri: KA_REDIRECT_URI, scope: KA_SCOPE,
-    code_challenge: challenge, code_challenge_method: "S256", state,
-  });
-  return { url: `https://${KA_LOGIN_HOST}/authorize?${query}`, verifier, state };
-}
-
 export class KaAccount implements Account<KaState> {
   constructor(public state: KaState, private readonly io: Io, private readonly persist: Persist<KaState>, private readonly version?: string) {}
 
@@ -747,19 +706,4 @@ export class KaAccount implements Account<KaState> {
   async logout(): Promise<void> {
     return;
   }
-}
-
-export async function kaExchangeCode(io: Io, version: string | undefined, code: string, verifier: string): Promise<KaState> {
-  const payload = { grant_type: "authorization_code", client_id: KA_CLIENT_ID, code_verifier: verifier, code, redirect_uri: KA_REDIRECT_URI };
-  const reply = await exchange(io.fetcher, "POST", `https://${KA_LOGIN_HOST}/oauth/token`, kaHeaders(version), payload);
-  if (reply.status >= 400 || !isObject(reply.json) || !reply.json.access_token) {
-    const kind = reply.json === undefined ? "a non-JSON answer, possibly a bot check" : `status ${reply.status}`;
-    throw new SiteError(`Kleinanzeigen returned no tokens for the code (${kind}). Nothing was stored. Start the login again.`);
-  }
-  const holder = new KaAccount({ user_id: "" }, io, async () => undefined, version);
-  holder.adopt(reply.json.access_token, reply.json.refresh_token, reply.json.expires_in, null);
-  if (!holder.state.refresh_token) throw new SiteError("Kleinanzeigen returned no refresh token. Nothing was stored.");
-  if (!holder.state.user_id) await holder.refresh();
-  if (!holder.state.user_id) throw new SiteError("The tokens do not name the user. Nothing was stored.");
-  return holder.state;
 }

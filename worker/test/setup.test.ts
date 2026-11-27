@@ -17,8 +17,6 @@ function setup(answers: Parameters<typeof scriptedFetch>[0] = () => ({ status: 5
 }
 
 const tokenOf = (url: string): string => url.split("/account/")[1];
-const post = (url: string, fields: Record<string, string>): Request =>
-  new Request(url, { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded", Origin: "https://flatsearch.alwinpaul.me" }, body: new URLSearchParams(fields) });
 
 
 const cookie = (name: string, value: string, domain: string) => ({ name, value, domain, path: "/" });
@@ -108,44 +106,6 @@ test("a new link for the same site revokes the earlier one", async () => {
   const first = await service.login("wggesucht");
   await service.login("wggesucht");
   expect((await service.setupPage(new Request(first.url), tokenOf(first.url))).status).toBe(404);
-});
-
-test("kleinanzeigen: the page links to the Auth0 PKCE authorize URL and the pasted callback is exchanged", async () => {
-  const jwt = fakeJwt({ preferred_username: "777" });
-  const { service, storage, calls } = setup(() => ({ json: { access_token: jwt, refresh_token: "r1", expires_in: 3600 } }));
-  const { url } = await service.login("kleinanzeigen");
-  const html = await (await service.setupPage(new Request(url), tokenOf(url))).text();
-  const href = html.match(/href="([^"]+)"/)![1].replace(/&#38;/g, "&");
-  const authorize = new URL(href);
-  expect(authorize.origin + authorize.pathname).toBe("https://login.kleinanzeigen.de/authorize");
-  expect(authorize.searchParams.get("client_id")).toBe("uV5j90myVPc2XzEOFuWUD2At17OACEGQ");
-  expect(authorize.searchParams.get("code_challenge_method")).toBe("S256");
-  expect(authorize.searchParams.get("scope")).toBe("openid email profile offline_access");
-  expect(authorize.searchParams.get("redirect_uri")).toBe("ka-login://login.kleinanzeigen.de/android/com.ebay.kleinanzeigen/callback");
-  const state = authorize.searchParams.get("state")!;
-
-  const wrong = await service.setupPage(post(url, { callback_url: "ka-login://login.kleinanzeigen.de/android/com.ebay.kleinanzeigen/callback?code=abc&state=other" }), tokenOf(url));
-  expect(wrong.status).toBe(400);
-  expect(calls).toHaveLength(0);
-
-  const callback = `ka-login://login.kleinanzeigen.de/android/com.ebay.kleinanzeigen/callback?code=thecode&state=${state}`;
-  const ok = await service.setupPage(post(url, { callback_url: callback }), tokenOf(url));
-  expect(ok.status).toBe(200);
-  expect(calls[0].url).toBe("https://login.kleinanzeigen.de/oauth/token");
-  expect(calls[0].body).toMatchObject({ grant_type: "authorization_code", code: "thecode", client_id: "uV5j90myVPc2XzEOFuWUD2At17OACEGQ" });
-  expect(calls[0].body.code_verifier).toBeTruthy();
-  expect(await unseal(SECRET, "me", "kleinanzeigen", (await storage.get<string>("vault:kleinanzeigen"))!)).toMatchObject({ user_id: "777", refresh_token: "r1" });
-});
-
-test("kleinanzeigen: a refusal from the token endpoint is surfaced and nothing is stored", async () => {
-  const { service, storage } = setup(() => ({ status: 403, text: "<html>Access Denied</html>" }));
-  const { url } = await service.login("kleinanzeigen");
-  const html = await (await service.setupPage(new Request(url), tokenOf(url))).text();
-  const state = new URL(html.match(/href="([^"]+)"/)![1].replace(/&#38;/g, "&")).searchParams.get("state")!;
-  const response = await service.setupPage(post(url, { callback_url: `ka-login://login.kleinanzeigen.de/android/com.ebay.kleinanzeigen/callback?code=c&state=${state}` }), tokenOf(url));
-  expect(response.status).toBe(400);
-  expect(await response.text()).toContain("Nothing was stored");
-  expect(await storage.get("vault:kleinanzeigen")).toBeUndefined();
 });
 
 test("kleinanzeigen: an uploaded cookie export is accepted and user_id is fetched from the profile endpoint", async () => {

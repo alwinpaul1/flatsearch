@@ -1,4 +1,4 @@
-import { cookiesFromExport, kaAuthorizeUrl, kaCodeFromRedirect, kaExchangeCode, kaFetchUserId, kaStateFromImport, wgSessionFromCookies, KA_HOST, WG_HOST, type Fetcher, type KaState, type WgState } from "./accountSites";
+import { cookiesFromExport, kaFetchUserId, kaStateFromImport, wgSessionFromCookies, KA_HOST, WG_HOST, type Fetcher, type KaState, type WgState } from "./accountSites";
 import type { SiteName } from "./sites";
 import { SiteError } from "./web";
 
@@ -26,9 +26,6 @@ export interface Pending {
   site: SiteName;
   expiresAt: number;
   attempts: number;
-  authorizeUrl?: string;
-  verifier?: string;
-  state?: string;
 }
 
 export interface Minted {
@@ -76,12 +73,6 @@ export async function mintLink(deps: Pick<SetupDeps, "storage" | "index" | "labe
   const token = newToken();
   const hash = await hashToken(token);
   const pending: Pending = { site, expiresAt: deps.now() + LINK_TTL_SECONDS * 1000, attempts: 0 };
-  if (site === "kleinanzeigen") {
-    const authorize = await kaAuthorizeUrl();
-    pending.authorizeUrl = authorize.url;
-    pending.verifier = authorize.verifier;
-    pending.state = authorize.state;
-  }
   await deps.storage.put(`pending:${hash}`, pending);
   await deps.storage.put(`pending-site:${site}`, hash);
   await deps.index.put(`setup:${hash}`, deps.label, { expirationTtl: LINK_TTL_SECONDS });
@@ -178,18 +169,12 @@ const fileField = (): string =>
   `<label for="cookies_file">Upload your EditThisCookie export (.json)<span class="mono">one file, nothing to copy</span></label>`
   + `<input id="cookies_file" name="cookies_file" type="file" accept="application/json,.json" required>`;
 
-function kaForm(pending: Pending, error: string): string {
+function kaForm(error: string): string {
   const notice = error ? `<p class="notice" role="alert">${escape(error)}</p>` : "";
   return `${TOP}<h1>Connect Kleinanzeigen</h1><p class="lead">Sign in on kleinanzeigen.de, export your cookies and upload the file.</p>${notice}`
     + `<form method="post" enctype="multipart/form-data">`
     + fileField()
-    + `<button type="submit">Connect</button></form>`
-    + `<details class="alt"><summary>Other way: sign in with Google</summary>`
-    + `<p>Open the Kleinanzeigen sign-in, then copy the <code>ka-login://</code> address your browser cannot open and paste it here.</p>`
-    + `<a class="button" href="${escape(pending.authorizeUrl ?? "")}" rel="noopener noreferrer" target="_blank">Open Kleinanzeigen sign-in</a>`
-    + `<form method="post"><label for="callback_url">Address that starts with ka-login://</label>`
-    + `<textarea id="callback_url" name="callback_url" rows="3" maxlength="${FIELD_LIMIT}" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="ka-login://"></textarea>`
-    + `<button type="submit">Connect</button></form></details>`;
+    + `<button type="submit">Connect</button></form>`;
 }
 
 function wgForm(error: string): string {
@@ -200,8 +185,8 @@ function wgForm(error: string): string {
     + `<button type="submit">Connect</button></form>`;
 }
 
-function form(site: SiteName, pending: Pending, error: string): string {
-  return site === "kleinanzeigen" ? kaForm(pending, error) : wgForm(error);
+function form(site: SiteName, error: string): string {
+  return site === "kleinanzeigen" ? kaForm(error) : wgForm(error);
 }
 
 interface FormBody {
@@ -248,7 +233,7 @@ export async function handleSetup(request: Request, token: string, deps: SetupDe
     if (pending) await discard(deps, hash);
     return gone();
   }
-  if (request.method === "GET") return page(200, TITLES[pending.site], form(pending.site, pending, ""));
+  if (request.method === "GET") return page(200, TITLES[pending.site], form(pending.site, ""));
   if (request.method !== "POST") return page(405, "Not allowed", outcome(false, "Method not allowed", "Open the link again in your browser."));
   pending.attempts += 1;
   if (pending.attempts > MAX_ATTEMPTS) {
@@ -257,29 +242,24 @@ export async function handleSetup(request: Request, token: string, deps: SetupDe
   }
   await deps.storage.put(`pending:${hash}`, pending);
   const body = await readForm(request);
-  if (!body) return page(413, "Too large", form(pending.site, pending, "The upload is too large."));
+  if (!body) return page(413, "Too large", form(pending.site, "The upload is too large."));
   const { fields, cookiesText } = body;
   try {
     const io = { fetcher: deps.fetcher, now: deps.now };
     if (pending.site === "kleinanzeigen") {
-      if ((fields.callback_url ?? "").trim()) {
-        const code = kaCodeFromRedirect(fields.callback_url, pending.state ?? "");
-        await deps.saveKa(await kaExchangeCode(io, deps.kaVersion, code, pending.verifier ?? ""));
-      } else {
-        if (!cookiesText) throw new SiteError("Choose your EditThisCookie export file, then press Connect.");
-        const jar = cookiesFromExport(cookiesText, KA_HOST);
-        const access = jar.get("access_token");
-        if (!access) throw new SiteError("The file has no access_token cookie for www.kleinanzeigen.de. Sign in and export again.");
-        const userId = await kaFetchUserId(io, deps.kaVersion, jar);
-        await deps.saveKa(kaStateFromImport({ access_token: access, refresh_token: jar.get("refresh_token"), user_id: userId }));
-      }
+      if (!cookiesText) throw new SiteError("Choose your EditThisCookie export file, then press Connect.");
+      const jar = cookiesFromExport(cookiesText, KA_HOST);
+      const access = jar.get("access_token");
+      if (!access) throw new SiteError("The file has no access_token cookie for www.kleinanzeigen.de. Sign in and export again.");
+      const userId = await kaFetchUserId(io, deps.kaVersion, jar);
+      await deps.saveKa(kaStateFromImport({ access_token: access, refresh_token: jar.get("refresh_token"), user_id: userId }));
     } else {
       if (!cookiesText) throw new SiteError("Choose your EditThisCookie export file, then press Connect.");
       await deps.saveWg(wgSessionFromCookies(cookiesFromExport(cookiesText, WG_HOST)));
     }
   } catch (error) {
     const message = error instanceof SiteError ? error.message : "The values could not be stored.";
-    return page(400, "Could not connect", form(pending.site, pending, message));
+    return page(400, "Could not connect", form(pending.site, message));
   }
   await discard(deps, hash);
   await deps.storage.delete(`pending-site:${pending.site}`);
