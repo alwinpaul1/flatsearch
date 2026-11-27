@@ -1,4 +1,4 @@
-import { kaAuthorizeUrl, kaCodeFromRedirect, kaExchangeCode, kaStateFromImport, wgStateFromForm, type Fetcher, type KaState, type WgState } from "./accountSites";
+import { cookiesFromExport, kaAuthorizeUrl, kaCodeFromRedirect, kaExchangeCode, kaFetchUserId, kaStateFromImport, wgSessionFromCookies, KA_HOST, WG_HOST, type Fetcher, type KaState, type WgState } from "./accountSites";
 import type { SiteName } from "./sites";
 import { SiteError } from "./web";
 
@@ -6,6 +6,7 @@ export const LINK_TTL_SECONDS = 600;
 export const MAX_ATTEMPTS = 5;
 export const TOKEN_PATTERN = /^[A-Za-z0-9_-]{43}$/;
 const MAX_FORM_BYTES = 32 * 1024;
+const MAX_UPLOAD_BYTES = 256 * 1024;
 const FIELD_LIMIT = 9000;
 
 export interface DurableStore {
@@ -135,6 +136,10 @@ button:hover{opacity:.88}
 details{margin:0 0 8px;border:1px solid var(--line);border-radius:10px;background:var(--field)}
 summary{padding:12px 16px;cursor:pointer;font-weight:500;border-radius:10px}
 details ol{margin:0;padding:0 16px 16px 36px;color:var(--soft);font-size:15px}
+input[type=file]{padding:10px 12px;font:400 14px/1.4 ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;cursor:pointer}
+input[type=file]::file-selector-button{margin-right:12px;padding:6px 12px;border:1px solid var(--line-strong);border-radius:8px;background:var(--field);color:var(--fg);font:inherit;cursor:pointer}
+.sep{display:flex;align-items:center;gap:12px;margin:24px 0 4px;color:var(--muted);font-size:13px}
+.sep::before,.sep::after{content:"";height:1px;flex:1;background:var(--line)}
 details.alt{margin-top:24px}
 details.alt p{margin:12px 16px;color:var(--soft);font-size:15px}
 details li{margin-top:8px}
@@ -177,21 +182,19 @@ const gone = (): Promise<Response> => page(404, "Link not valid",
 
 const TITLES: Record<SiteName, string> = { kleinanzeigen: "Connect Kleinanzeigen", wggesucht: "Connect WG-Gesucht" };
 
-const field = (name: string, label: string, source: string, required: boolean, value = ""): string =>
-  `<label for="${name}">${label}<span class="mono">${source}</span></label>`
-  + `<input id="${name}" name="${name}" type="text"${required ? " required" : ""} maxlength="${FIELD_LIMIT}" autocomplete="off" autocapitalize="off" spellcheck="false" value="${escape(value)}">`;
+const fileField = (): string =>
+  `<label for="cookies_file">Upload your EditThisCookie export (.json)<span class="mono">one file, nothing to copy</span></label>`
+  + `<input id="cookies_file" name="cookies_file" type="file" accept="application/json,.json" required>`;
 
 function kaForm(pending: Pending, error: string): string {
   const notice = error ? `<p class="notice" role="alert">${escape(error)}</p>` : "";
-  return `${TOP}<h1>Connect Kleinanzeigen</h1><p class="lead">Sign in on kleinanzeigen.de in your browser, then paste two values from your browser tools.</p>${notice}`
-    + `<details><summary>Where to find these</summary><ol>`
-    + `<li>Sign in on <code>www.kleinanzeigen.de</code>, open developer tools.</li>`
-    + `<li>Application, Cookies, <code>www.kleinanzeigen.de</code>: the <code>access_token</code> value (a long token). Or open <code>/m-access-token.json</code> and copy the token it returns.</li>`
-    + `<li>User id: open <code>/m-mein-profil.json</code> and copy the <code>userId</code>.</li></ol></details>`
-    + `<form method="post">`
-    + field("access_token", "Access token", "access_token cookie, or /m-access-token.json", true)
-    + field("user_id", "User id", "userId from /m-mein-profil.json", true)
-    + field("refresh_token", "Refresh token", "optional, only if your browser shows one", false)
+  return `${TOP}<h1>Connect Kleinanzeigen</h1><p class="lead">Sign in on kleinanzeigen.de in your browser, export your cookies and upload the file.</p>${notice}`
+    + `<details><summary>How to get the file</summary><ol>`
+    + `<li>Sign in on <code>www.kleinanzeigen.de</code> as you normally do, for example with Google.</li>`
+    + `<li>Open the EditThisCookie extension and export the cookies. It copies a JSON file.</li>`
+    + `<li>Upload that file below. This server reads the session from it and finds your user id for you.</li></ol></details>`
+    + `<form method="post" enctype="multipart/form-data">`
+    + fileField()
     + `<button type="submit">Connect</button></form>`
     + `<p class="assure">You sign in on Kleinanzeigen. This page never asks for a password.</p>`
     + `<details class="alt"><summary>Other way: sign in with Google</summary>`
@@ -204,18 +207,14 @@ function kaForm(pending: Pending, error: string): string {
 
 function wgForm(error: string): string {
   const notice = error ? `<p class="notice" role="alert">${escape(error)}</p>` : "";
-  return `${TOP}<h1>Connect WG-Gesucht</h1><p class="lead">Sign in on wg-gesucht.de in a private window, then paste four session values from your browser tools.</p>${notice}`
-    + `<details><summary>Where to find these</summary><ol>`
-    + `<li>Private window: sign in on wg-gesucht.de, open developer tools.</li>`
-    + `<li>Application, Cookies, <code>www.wg-gesucht.de</code>: <code>X-Access-Token</code>, <code>X-Refresh-Token</code>, <code>X-Dev-Ref-No</code>.</li>`
-    + `<li>Network, any <code>/api/</code> request: the <code>X-User-Id</code> header.</li>`
+  return `${TOP}<h1>Connect WG-Gesucht</h1><p class="lead">Sign in on wg-gesucht.de in a private window, export your cookies and upload the file.</p>${notice}`
+    + `<details><summary>How to get the file</summary><ol>`
+    + `<li>Open a private window and sign in on <code>www.wg-gesucht.de</code>, for example with Google.</li>`
+    + `<li>Open the EditThisCookie extension and export the cookies. It copies a JSON file.</li>`
+    + `<li>Upload that file below. This server reads the session from it and finds your user id for you.</li>`
     + `<li>Close the private window without logging out.</li></ol></details>`
-    + `<form method="post">`
-    + field("access_token", "Access token", "access_token, cookie X-Access-Token", true)
-    + field("refresh_token", "Refresh token", "refresh_token, cookie X-Refresh-Token", true)
-    + field("dev_ref_no", "Device reference", "dev_ref_no, cookie X-Dev-Ref-No", true)
-    + field("user_id", "User id", "user_id, request header X-User-Id", true)
-    + field("client_id", "Client id", "client_id, keep the default", true, "wg_desktop_website")
+    + `<form method="post" enctype="multipart/form-data">`
+    + fileField()
     + `<button type="submit">Connect</button></form>`
     + `<p class="assure">You sign in on WG-Gesucht. This page never asks for a password.</p>`;
 }
@@ -224,12 +223,40 @@ function form(site: SiteName, pending: Pending, error: string): string {
   return site === "kleinanzeigen" ? kaForm(pending, error) : wgForm(error);
 }
 
-async function readForm(request: Request): Promise<Record<string, string> | null> {
+interface FormBody {
+  fields: Record<string, string>;
+  cookiesText: string | null;
+}
+
+async function readForm(request: Request): Promise<FormBody | null> {
   const declared = Number(request.headers.get("Content-Length") ?? 0);
+  const type = request.headers.get("Content-Type") ?? "";
+  if (type.includes("multipart/form-data")) {
+    if (declared > MAX_UPLOAD_BYTES + MAX_FORM_BYTES) return null;
+    let data: FormData;
+    try {
+      data = await request.formData();
+    } catch {
+      return null;
+    }
+    const fields: Record<string, string> = {};
+    let cookiesText: string | null = null;
+    for (const [name, value] of data) {
+      if (typeof value === "string") {
+        if (value.length <= FIELD_LIMIT) fields[name] = value;
+      } else if (name === "cookies_file") {
+        if (value.size > MAX_UPLOAD_BYTES) return null;
+        const text = await value.text();
+        if (text.length > MAX_UPLOAD_BYTES) return null;
+        if (text.trim()) cookiesText = text;
+      }
+    }
+    return { fields, cookiesText };
+  }
   if (declared > MAX_FORM_BYTES) return null;
   const text = await request.text();
   if (text.length > MAX_FORM_BYTES) return null;
-  return Object.fromEntries(new URLSearchParams(text));
+  return { fields: Object.fromEntries(new URLSearchParams(text)), cookiesText: null };
 }
 
 export async function handleSetup(request: Request, token: string, deps: SetupDeps): Promise<Response> {
@@ -250,8 +277,9 @@ export async function handleSetup(request: Request, token: string, deps: SetupDe
     return page(429, "Too many attempts", outcome(false, "Too many attempts", "Ask your assistant for a new link with account_login."));
   }
   await deps.storage.put(`pending:${hash}`, pending);
-  const fields = await readForm(request);
-  if (!fields) return page(413, "Too large", form(pending.site, pending, "The form is too large."));
+  const body = await readForm(request);
+  if (!body) return page(413, "Too large", form(pending.site, pending, "The upload is too large."));
+  const { fields, cookiesText } = body;
   try {
     const io = { fetcher: deps.fetcher, now: deps.now };
     if (pending.site === "kleinanzeigen") {
@@ -259,10 +287,16 @@ export async function handleSetup(request: Request, token: string, deps: SetupDe
         const code = kaCodeFromRedirect(fields.callback_url, pending.state ?? "");
         await deps.saveKa(await kaExchangeCode(io, deps.kaVersion, code, pending.verifier ?? ""));
       } else {
-        await deps.saveKa(kaStateFromImport(fields));
+        if (!cookiesText) throw new SiteError("Choose your EditThisCookie export file, then press Connect.");
+        const jar = cookiesFromExport(cookiesText, KA_HOST);
+        const access = jar.get("access_token");
+        if (!access) throw new SiteError("The file has no access_token cookie for www.kleinanzeigen.de. Sign in and export again.");
+        const userId = await kaFetchUserId(io, deps.kaVersion, jar);
+        await deps.saveKa(kaStateFromImport({ access_token: access, refresh_token: jar.get("refresh_token"), user_id: userId }));
       }
     } else {
-      await deps.saveWg(wgStateFromForm(fields));
+      if (!cookiesText) throw new SiteError("Choose your EditThisCookie export file, then press Connect.");
+      await deps.saveWg(await wgSessionFromCookies(io, cookiesFromExport(cookiesText, WG_HOST)));
     }
   } catch (error) {
     const message = error instanceof SiteError ? error.message : "The values could not be stored.";

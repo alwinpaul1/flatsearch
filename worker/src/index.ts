@@ -16,6 +16,7 @@ const ROUTE = "/mcp";
 const ACCOUNT_PREFIX = "/account/";
 const OWNER_HEADER = "X-Flatsearch-Owner";
 const MAX_BODY_BYTES = 256 * 1024;
+const SETUP_MAX_BODY_BYTES = 384 * 1024;
 const SECURITY_HEADERS: Record<string, string> = {
   "Cache-Control": "no-store",
   "X-Content-Type-Options": "nosniff",
@@ -39,7 +40,7 @@ function reply(status: number, message: string, extra: Record<string, string> = 
 
 const failure = (error: unknown): string => (error instanceof Error ? `${error.name}: ${error.message}` : "unknown error");
 
-async function boundedBody(request: Request): Promise<Uint8Array | null> {
+async function boundedBody(request: Request, limit = MAX_BODY_BYTES): Promise<Uint8Array | null> {
   if (!request.body) return new Uint8Array(0);
   const reader = request.body.getReader();
   const chunks: Uint8Array[] = [];
@@ -48,7 +49,7 @@ async function boundedBody(request: Request): Promise<Uint8Array | null> {
     const { done, value } = await reader.read();
     if (done) break;
     size += value.byteLength;
-    if (size > MAX_BODY_BYTES) {
+    if (size > limit) {
       await reader.cancel();
       return null;
     }
@@ -112,7 +113,7 @@ async function setupRoute(request: Request, env: Env, url: URL): Promise<Respons
   if (type) headers.set("Content-Type", type);
   const origin = request.headers.get("Origin");
   if (origin) headers.set("Origin", origin);
-  const body = request.method === "POST" ? await boundedBody(request) : undefined;
+  const body = request.method === "POST" ? await boundedBody(request, SETUP_MAX_BODY_BYTES) : undefined;
   if (body === null) return reply(413, "request body too large");
   const session = env.SESSIONS.get(env.SESSIONS.idFromName(label));
   return session.fetch(new Request(request.url, { method: request.method, headers, body }));

@@ -13,7 +13,8 @@ export const WG_APP_USER_AGENT = `WG-Gesucht-Android/${WG_APP_VERSION} (build 50
 export const WG_APP_CLIENT_ID = "wg_mobile_app";
 export const WG_WEB_CLIENT_ID = "wg_desktop_website";
 export const WG_CLIENT_IDS = [WG_WEB_CLIENT_ID, WG_APP_CLIENT_ID] as const;
-export const KA_BASE = "https://www.kleinanzeigen.de";
+export const KA_HOST = "www.kleinanzeigen.de";
+export const KA_BASE = `https://${KA_HOST}`;
 export const KA_GATEWAY = "https://gateway.kleinanzeigen.de";
 export const KA_LOGIN_HOST = "login.kleinanzeigen.de";
 export const KA_CLIENT_ID = "uV5j90myVPc2XzEOFuWUD2At17OACEGQ";
@@ -404,6 +405,76 @@ export class WgAccount implements Account<WgState> {
       return;
     }
   }
+}
+
+export interface CookieJar {
+  get(name: string): string;
+  header: string;
+}
+
+export function cookiesFromExport(text: string, host: string): CookieJar {
+  let data: unknown;
+  try {
+    data = JSON.parse(text);
+  } catch {
+    throw new SiteError("The file is not valid JSON. Export your cookies again.");
+  }
+  if (!Array.isArray(data)) throw new SiteError("The file is not a cookie export. It should be a JSON array of cookies.");
+  const lower = new Map<string, string>();
+  const parts: string[] = [];
+  let shaped = false;
+  for (const item of data) {
+    if (!isObject(item) || typeof item.name !== "string" || typeof item.value !== "string") continue;
+    shaped = true;
+    const domain = typeof item.domain === "string" ? item.domain.replace(/^\./, "").toLowerCase() : "";
+    if (domain && host !== domain && !host.endsWith(`.${domain}`)) continue;
+    lower.set(item.name.toLowerCase(), item.value);
+    if (/^[A-Za-z0-9!#$%&'*+.^_`|~-]+$/.test(item.name) && /^[\x21-\x7e]*$/.test(item.value)) parts.push(`${item.name}=${item.value}`);
+  }
+  if (!shaped) throw new SiteError("The file is not a cookie export. Each entry needs a name and a value.");
+  return { get: (name) => lower.get(name.toLowerCase()) ?? "", header: parts.join("; ") };
+}
+
+export async function kaFetchUserId(io: Io, version: string | undefined, jar: CookieJar): Promise<string> {
+  const reply = await exchange(io.fetcher, "GET", `${KA_BASE}/m-mein-profil.json`, { ...kaHeaders(version), Cookie: jar.header });
+  if (reply.status === 401 || reply.status === 403) {
+    throw new SiteError("The uploaded Kleinanzeigen session is not valid, or has expired. Sign in again and export fresh cookies.");
+  }
+  const body = interpret(reply, "Kleinanzeigen");
+  const id = kaUserId(isObject(body) ? body.userId : null);
+  if (!id) throw new SiteError("The Kleinanzeigen profile did not return a user id. Sign in again and export fresh cookies.");
+  return id;
+}
+
+export async function wgSessionFromCookies(io: Io, jar: CookieJar): Promise<WgState> {
+  const absent = ["X-Access-Token", "X-Refresh-Token", "X-Dev-Ref-No"].filter((name) => !jar.get(name));
+  if (absent.length) {
+    throw new SiteError(`The file has no ${absent.join(", ")} cookie${absent.length > 1 ? "s" : ""} for www.wg-gesucht.de. Sign in and export again.`);
+  }
+  const access = tokenText(jar.get("X-Access-Token"), "X-Access-Token cookie");
+  const refresh = tokenText(jar.get("X-Refresh-Token"), "X-Refresh-Token cookie");
+  const devRefNo = tokenText(jar.get("X-Dev-Ref-No"), "X-Dev-Ref-No cookie");
+  const cookieUserId = kaUserId(jar.get("X-User-Id") || jar.get("user_id") || jar.get("userId"));
+  const base: WgState = { access_token: access, refresh_token: refresh, dev_ref_no: devRefNo, user_id: cookieUserId, client_id: WG_WEB_CLIENT_ID };
+  if (cookieUserId) return base;
+  const reply = await exchange(io.fetcher, "PUT", `${WG_BASE}/ajax/sessions.php?action=refresh_tokens`,
+    { "X-Client-Id": WG_WEB_CLIENT_ID, "X-Requested-With": "XMLHttpRequest", Cookie: jar.header });
+  if (reply.status === 401 || reply.status === 403) {
+    throw new SiteError("The uploaded WG-Gesucht session is not valid, or has expired. Sign in again and export fresh cookies.");
+  }
+  const body = interpret(reply, "WG-Gesucht");
+  const detail = isObject(body) && isObject(body.detail) ? body.detail : isObject(body) ? body : {};
+  const userId = kaUserId((detail as Json).user_id);
+  if (!userId) {
+    throw new SiteError("The WG-Gesucht session did not reveal the user id. The export must also include the X-User-Id cookie. "
+      + "Add it from a request header (X-User-Id) and export again.");
+  }
+  return {
+    access_token: tokenText((detail as Json).access_token, "access_token") || access,
+    refresh_token: tokenText((detail as Json).refresh_token, "refresh_token") || refresh,
+    dev_ref_no: tokenText((detail as Json).dev_ref_no, "dev_ref_no") || devRefNo,
+    user_id: userId, client_id: WG_WEB_CLIENT_ID,
+  };
 }
 
 export function wgStateFromForm(fields: Record<string, string>): WgState {
