@@ -187,11 +187,7 @@ const fileField = (): string =>
 
 function kaForm(pending: Pending, error: string): string {
   const notice = error ? `<p class="notice" role="alert">${escape(error)}</p>` : "";
-  return `${TOP}<h1>Connect Kleinanzeigen</h1><p class="lead">Sign in on kleinanzeigen.de in your browser, export your cookies and upload the file.</p>${notice}`
-    + `<details><summary>How to get the file</summary><ol>`
-    + `<li>Sign in on <code>www.kleinanzeigen.de</code> as you normally do, for example with Google.</li>`
-    + `<li>Open the EditThisCookie extension and export the cookies. It copies a JSON file.</li>`
-    + `<li>Upload that file below. This server reads the session from it and finds your user id for you.</li></ol></details>`
+  return `${TOP}<h1>Connect Kleinanzeigen</h1><p class="lead">Sign in on kleinanzeigen.de, export your cookies and upload the file.</p>${notice}`
     + `<form method="post" enctype="multipart/form-data">`
     + fileField()
     + `<button type="submit">Connect</button></form>`
@@ -206,11 +202,6 @@ function kaForm(pending: Pending, error: string): string {
 function wgForm(error: string): string {
   const notice = error ? `<p class="notice" role="alert">${escape(error)}</p>` : "";
   return `${TOP}<h1>Connect WG-Gesucht</h1><p class="lead">Sign in on wg-gesucht.de in a private window, export your cookies and upload the file.</p>${notice}`
-    + `<details><summary>How to get the file</summary><ol>`
-    + `<li>Open a private window and sign in on <code>www.wg-gesucht.de</code>, for example with Google.</li>`
-    + `<li>Open the EditThisCookie extension and export the cookies. It copies a JSON file.</li>`
-    + `<li>Upload that file below. This server reads the session from it and finds your user id for you.</li>`
-    + `<li>Close the private window without logging out.</li></ol></details>`
     + `<form method="post" enctype="multipart/form-data">`
     + fileField()
     + `<button type="submit">Connect</button></form>`;
