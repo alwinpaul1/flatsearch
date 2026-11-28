@@ -67,6 +67,13 @@ export class AccountService {
     return runWgSessionProbes(this.fetcher, state);
   }
 
+  async wgStructureProbe(): Promise<unknown[]> {
+    const state = await this.load<WgState>("wggesucht");
+    if (!state) throw new NotLoggedIn("WG-Gesucht is not connected. Call account_login for wggesucht.");
+    const { runWgStructureProbes } = await import("./diagnostic");
+    return runWgStructureProbes(this.fetcher, state);
+  }
+
   private async account(site: SiteName): Promise<AnyAccount> {
     const io = { fetcher: this.fetcher, now: this.now };
     if (site === "wggesucht") {

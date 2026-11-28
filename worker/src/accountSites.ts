@@ -323,13 +323,28 @@ export class WgAccount implements Account<WgState> {
     }
   }
 
+  private async csrf(): Promise<string> {
+    const reply = await exchange(this.io.fetcher, "GET", `${WG_BASE}/nachrichten.html`,
+      { Accept: "text/html", "User-Agent": WG_PAGE_USER_AGENT, Cookie: this.state.cookies ?? "" });
+    if (reply.status !== 200) throw new NotLoggedIn(`The WG-Gesucht session has expired. ${LOGIN_HINT}`);
+    const found = wgCsrfFromPage(reply.text);
+    if (!found) throw new SiteError("WG-Gesucht did not hand out a form token, so nothing was sent. Connect the account again.");
+    return found;
+  }
+
+  private async ajax(method: string, query: string, text: string, extra: Json = {}): Promise<unknown> {
+    const payload = { user_id: this.state.user_id, csrf_token: await this.csrf(), messages: [{ content: text, message_type: "text" }], ...extra };
+    try {
+      return interpret(await exchange(this.io.fetcher, method, `${WG_BASE}/ajax/conversations.php?${query}`, this.headers(), payload), "WG-Gesucht");
+    } catch (error) {
+      if (error instanceof Unauthorized) throw new NotLoggedIn(`The WG-Gesucht session has expired. ${LOGIN_HINT}`);
+      throw error;
+    }
+  }
+
   private thread(id: string): string {
     if (!WG_ID.test(id)) throw new SiteError("A WG-Gesucht conversation id is the numeric id returned by list_conversations.");
     return id;
-  }
-
-  private messages(text: string): Json {
-    return { user_id: this.state.user_id, messages: [{ content: text, message_type: "text" }] };
   }
 
   async conversations(page: number, limit: number): Promise<ConversationList> {
@@ -342,12 +357,15 @@ export class WgAccount implements Account<WgState> {
   }
 
   async reply(id: string, text: string): Promise<void> {
-    await this.call("PUT", `conversations/${this.thread(id)}`, this.messages(text));
+    const thread = await this.conversation(this.thread(id));
+    if (!thread.ad_id) throw new SiteError("The conversation does not name its ad, so the reply cannot be addressed. Nothing was sent.");
+    const query = new URLSearchParams({ action: "conversations", conversation_id: id, ad_id: thread.ad_id, conversation_ad_type: "0" });
+    await this.ajax("PUT", query.toString(), text);
   }
 
   async contact(adId: string, text: string): Promise<string | null> {
     if (!AD_ID.test(adId)) throw new SiteError("The ad has no WG-Gesucht ad id.");
-    const body = await this.call("POST", "conversations", { ad_id: Number(adId), ad_type: 0, ...this.messages(text) });
+    const body = await this.ajax("POST", "action=conversations", text, { ad_type: "0", ad_id: adId });
     const found = isObject(body) ? clean(body.conversation_id, 20) : "";
     return WG_ID.test(found) ? found : null;
   }
@@ -427,6 +445,15 @@ export function wgUserIdFromPage(html: string): string {
   for (const pattern of [/\bvar\s+user_id\s*=\s*['"](\d{1,12})['"]/, /\buser_id\b\s*[:=]\s*['"]?(\d{1,12})/, /data-user-id=["'](\d{1,12})["']/, /"userId"\s*:\s*"?(\d{1,12})/]) {
     const m = pattern.exec(body);
     if (m && m[1] !== "0") return m[1];
+  }
+  return "";
+}
+
+export function wgCsrfFromPage(html: string): string {
+  const body = html.slice(0, MAX_BODY_CHARS);
+  for (const pattern of [/data-csrf_token=["']([A-Za-z0-9_-]{8,200})["']/, /name=["']csrf_token["'][^>]{0,200}value=["']([A-Za-z0-9_-]{8,200})["']/, /value=["']([A-Za-z0-9_-]{8,200})["'][^>]{0,200}name=["']csrf_token["']/]) {
+    const m = pattern.exec(body);
+    if (m) return m[1];
   }
   return "";
 }

@@ -53,8 +53,7 @@ export interface WgRow {
 
 function classify(text: string, json: unknown): WgRow["kind"] {
   if (json !== undefined) return "json";
-  const head = text.slice(0, 20000);
-  if (/captcha|access denied|akamai|cloudflare|just a moment|attention required/i.test(head)) return "block";
+  if (text.length < 6000 && /captcha|access denied|akamai|just a moment|attention required/i.test(text)) return "block";
   if (/<html|<!doctype/i.test(text.slice(0, 2000))) return "html";
   if (!text.trim()) return "empty";
   return "other";
@@ -89,5 +88,92 @@ export async function runWgSessionProbes(fetcher: Fetcher, state: WgState): Prom
       rows.push({ label, status: null, contentType: "", kind: "network_error", bodySniff: "" });
     }
   }
+  return rows;
+}
+
+export interface StructureRow {
+  label: string;
+  status: number | null;
+  contentType: string;
+  length: number;
+  jsonShape: unknown;
+  markers: Record<string, number>;
+  classes: string[];
+  dataAttributes: string[];
+  skeleton: string;
+}
+
+const MARKERS: Record<string, RegExp> = {
+  "data-conversation_id": /data-conversation_id=/g, "data-conversation-id": /data-conversation-id=/g, "nachrichten-id=": /nachrichten-id=/g,
+  "data-csrf_token": /data-csrf_token=/g, "input csrf_token": /name=["']csrf_token["']/g, "data-ad_id": /data-ad_id=/g,
+  "data-ad_type": /data-ad_type=/g, "data-user_id": /data-user_id=/g, "data-message_id": /data-message_id=/g,
+};
+const INTEREST = /conversation|message|nachricht|unread|latest|sender|receiver/i;
+
+export function jsonShape(value: unknown, depth = 0): unknown {
+  if (Array.isArray(value)) return depth > 5 ? "array" : { array: value.length, of: value.length ? jsonShape(value[0], depth + 1) : null };
+  if (value !== null && typeof value === "object") {
+    if (depth > 5) return "object";
+    const out: Record<string, unknown> = {};
+    for (const key of Object.keys(value as object).slice(0, 60)) out[key.replace(/\d{5,}/g, "#").slice(0, 60)] = jsonShape((value as Record<string, unknown>)[key], depth + 1);
+    return out;
+  }
+  return value === null ? "null" : typeof value;
+}
+
+function skeletonOf(html: string): string {
+  const at = html.search(/<[a-z0-9]+[^>]*(?:data-conversation_id|data-conversation-id|nachrichten-id=|class=["'][^"']*(?:conversation|message)[^"']*["'])/i);
+  if (at < 0) return "";
+  const out: string[] = [];
+  for (const tag of html.slice(at, at + 6000).matchAll(/<(\/?)([a-zA-Z0-9]+)([^>]*)>/g)) {
+    if (/^(script|style|svg|path)$/i.test(tag[2])) continue;
+    if (tag[1]) {
+      out.push(`</${tag[2].toLowerCase()}>`);
+      continue;
+    }
+    const cls = /class=["']([^"']*)["']/.exec(tag[3]);
+    const names = [...tag[3].matchAll(/\s([a-zA-Z_:][-a-zA-Z0-9_:.]*)=/g)].map((m) => m[1]).filter((name) => name !== "class");
+    out.push(`<${tag[2].toLowerCase()}${cls ? ` .${cls[1].trim().split(/\s+/).join(".")}` : ""}${names.length ? ` [${names.join(",")}]` : ""}>`);
+  }
+  return out.join("").replace(/\d{5,}/g, "#").slice(0, 1800);
+}
+
+export function htmlStructure(html: string): Pick<StructureRow, "markers" | "classes" | "dataAttributes" | "skeleton"> {
+  const markers: Record<string, number> = {};
+  for (const [name, pattern] of Object.entries(MARKERS)) markers[name] = (html.match(pattern) ?? []).length;
+  const classes = new Set<string>();
+  for (const m of html.matchAll(/class=["']([^"']{1,300})["']/g)) {
+    for (const token of m[1].split(/\s+/)) if (INTEREST.test(token) && classes.size < 60) classes.add(token.replace(/\d{5,}/g, "#").slice(0, 60));
+  }
+  const attributes = new Set<string>();
+  for (const m of html.matchAll(/\s(data-[a-zA-Z0-9_-]{1,40})=/g)) if (attributes.size < 80) attributes.add(m[1]);
+  return { markers, classes: [...classes].sort(), dataAttributes: [...attributes].sort(), skeleton: skeletonOf(html) };
+}
+
+export async function runWgStructureProbes(fetcher: Fetcher, state: WgState): Promise<StructureRow[]> {
+  const page = { Accept: "text/html", "User-Agent": WG_PAGE_USER_AGENT, Cookie: state.cookies ?? "" };
+  const api = {
+    Accept: "application/json", "User-Agent": WG_PAGE_USER_AGENT, "X-Client-Id": WG_WEB_CLIENT_ID, "X-Smp-Client": "WG-Gesucht",
+    "X-User-Id": state.user_id, "X-Authorization": `Bearer ${state.access_token}`, "X-Dev-Ref-No": state.dev_ref_no,
+    "X-Requested-With": "XMLHttpRequest", Cookie: state.cookies ?? "",
+  };
+  const rows: StructureRow[] = [];
+  let threadId = "";
+  const probe = async (label: string, url: string, headers: Record<string, string>): Promise<void> => {
+    try {
+      const reply = await exchange(fetcher, "GET", url, headers);
+      threadId ||= (/nachrichten-id=(\d{1,12})/.exec(reply.text) ?? /data-conversation_id=["'](\d{1,12})["']/.exec(reply.text) ?? [])[1] ?? "";
+      const empty = { markers: {}, classes: [], dataAttributes: [], skeleton: "" };
+      rows.push({
+        label, status: reply.status, contentType: reply.contentType, length: reply.text.length,
+        jsonShape: reply.json === undefined ? null : jsonShape(reply.json), ...(reply.json === undefined ? htmlStructure(reply.text) : empty),
+      });
+    } catch {
+      rows.push({ label, status: null, contentType: "", length: 0, jsonShape: null, markers: {}, classes: [], dataAttributes: [], skeleton: "" });
+    }
+  };
+  await probe("nachrichten.html", `${WG_BASE}/nachrichten.html`, page);
+  await probe("conversations_list.php", `${WG_BASE}/conversations_list.php?conversations_list=1`, api);
+  if (threadId) await probe("nachricht.html thread", `${WG_BASE}/nachricht.html?nachrichten-id=${threadId}`, page);
   return rows;
 }

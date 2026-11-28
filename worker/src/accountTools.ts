@@ -121,5 +121,13 @@ export function registerAccountTools(server: McpServer, service: AccountService,
       inputSchema: accountInputs.probe,
       annotations: { readOnlyHint: true, openWorldHint: true },
     }, () => respond(async () => ({ rows: await service.wgSessionProbe() })));
+
+    server.registerTool("diagnostic_wg_structure", {
+      title: "Owner diagnostic: WG message page structure",
+      description: "Owner only. Fetches the stored WG-Gesucht session's message list and one thread and reports only their structure: status, "
+        + "length, JSON key shape, marker counts, class and data-attribute names and a tag skeleton with all text and attribute values removed.",
+      inputSchema: accountInputs.probe,
+      annotations: { readOnlyHint: true, openWorldHint: true },
+    }, () => respond(async () => ({ rows: await service.wgStructureProbe() })));
   }
 }
