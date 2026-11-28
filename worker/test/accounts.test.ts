@@ -377,6 +377,32 @@ test("KA website renewal without a token in the answer asks to connect again", a
   expect(calls.some((c) => c.url.includes("gateway.kleinanzeigen.de"))).toBe(false);
 });
 
+test("KA with an expired website token loads the home page for a new access_token cookie, then takes the token", async () => {
+  const fresh = fakeJwt({ exp: 5_003_600 });
+  const { service, storage, calls } = await kaWebsiteSession((call) => {
+    if (call.url.endsWith("/m-access-token.json")) {
+      return call.headers.Cookie.includes("access_token=new")
+        ? { json: { expiration: 5_003_600_000 }, headers: { authorization: `Bearer ${fresh}` } }
+        : { status: 403, text: "" };
+    }
+    if (call.url === "https://www.kleinanzeigen.de/") {
+      return { status: 302, text: "", headers: { location: "/stadt/berlin/" }, setCookies: ["access_token=new; Path=/; HttpOnly"] };
+    }
+    if (call.url === "https://www.kleinanzeigen.de/stadt/berlin/") return { text: "<html></html>" };
+    return { json: { conversations: [] } };
+  });
+  await service.listConversations("kleinanzeigen", 1, 25);
+  expect(calls.slice(0, 4).map((c) => c.url)).toEqual([
+    "https://www.kleinanzeigen.de/m-access-token.json",
+    "https://www.kleinanzeigen.de/",
+    "https://www.kleinanzeigen.de/stadt/berlin/",
+    "https://www.kleinanzeigen.de/m-access-token.json",
+  ]);
+  expect(calls[4].headers.Authorization).toBe(`Bearer ${fresh}`);
+  const saved = await unseal<Record<string, unknown>>(SECRET, "me", "kleinanzeigen", (await storage.get<string>("vault:kleinanzeigen"))!);
+  expect(saved).toMatchObject({ access_token: fresh, expires_at: 5_003_600, cookies: "ekSession=s1; access_token=new" });
+});
+
 test("WG keeps the cookies the website sets, so the stored session stays current", async () => {
   let page = 0;
   const { service, calls, storage } = await connected((call) => {

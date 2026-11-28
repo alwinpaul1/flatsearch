@@ -1,4 +1,4 @@
-import { exchange, kaHeaders, KA_GATEWAY, WG_API, WG_APP_USER_AGENT, WG_APP_VERSION, WG_BASE, WG_PAGE_USER_AGENT, WG_WEB_CLIENT_ID, type Fetcher, type WgState } from "./accountSites";
+import { exchange, kaHeaders, mergeCookies, KA_BASE, KA_GATEWAY, KA_HOST, WG_API, WG_APP_USER_AGENT, WG_APP_VERSION, WG_BASE, WG_PAGE_USER_AGENT, WG_WEB_CLIENT_ID, type Fetcher, type WgState } from "./accountSites";
 
 export interface ProbeResult {
   probe: string;
@@ -220,3 +220,64 @@ export async function runWgStructureProbes(fetcher: Fetcher, state: WgState): Pr
   if (threadId) await probe("nachricht.html thread", `${WG_BASE}/nachricht.html?nachrichten-id=${threadId}`, page);
   return rows;
 }
+
+export interface KaSessionRow {
+  label: string;
+  status: number | null;
+  location: string;
+  setCookieNames: string[];
+  authorization: boolean;
+  expiresInMinutes: number | null;
+}
+
+const cookieNames = (header: string): string[] =>
+  header.split(";").map((part) => part.split("=")[0].trim()).filter(Boolean);
+
+const setCookieName = (line: string): string => line.split("=")[0].trim();
+
+function safeLocation(value: string | null, base: string): string {
+  if (!value) return "";
+  try {
+    const url = new URL(value, base);
+    return `${url.host}${url.pathname}${url.search ? " ?" + [...url.searchParams.keys()].join(",") : ""}`;
+  } catch {
+    return "unparseable";
+  }
+}
+
+export async function runKaSessionProbes(fetcher: Fetcher, cookies: string, now: number): Promise<{ storedCookieNames: string[]; rows: KaSessionRow[] }> {
+  let jar = cookies;
+  const rows: KaSessionRow[] = [];
+  const step = async (label: string, url: string, accept: string): Promise<string> => {
+    try {
+      const reply = await exchange(fetcher, "GET", url, { Accept: accept, "User-Agent": WG_PAGE_USER_AGENT, Cookie: url.includes(KA_HOST) ? jar : "" });
+      if (url.includes(KA_HOST)) jar = mergeCookies(jar, reply.setCookies);
+      const expiration = isRecord(reply.json) && typeof reply.json.expiration === "number" ? reply.json.expiration : null;
+      const location = reply.headers.get("location");
+      rows.push({
+        label, status: reply.status, location: safeLocation(location, url), setCookieNames: reply.setCookies.map(setCookieName),
+        authorization: Boolean(reply.headers.get("authorization")), expiresInMinutes: expiration === null ? null : Math.round((expiration - now) / 60000),
+      });
+      return location ? new URL(location, url).toString() : "";
+    } catch {
+      rows.push({ label, status: null, location: "", setCookieNames: [], authorization: false, expiresInMinutes: null });
+      return "";
+    }
+  };
+  const follow = async (label: string, start: string): Promise<void> => {
+    let next = start;
+    for (let hop = 0; next && hop < 6; hop++) {
+      const host = new URL(next).host;
+      if (!host.endsWith("kleinanzeigen.de")) break;
+      next = await step(hop === 0 ? label : `${label} hop ${hop}`, next, "text/html");
+    }
+  };
+  await step("token before", `${KA_BASE}/m-access-token.json`, "application/json");
+  await follow("home page", `${KA_BASE}/`);
+  await step("token after home", `${KA_BASE}/m-access-token.json`, "application/json");
+  await follow("meine-anzeigen page", `${KA_BASE}/m-meine-anzeigen.html`);
+  await step("token after meine-anzeigen", `${KA_BASE}/m-access-token.json`, "application/json");
+  return { storedCookieNames: cookieNames(cookies), rows };
+}
+
+const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);

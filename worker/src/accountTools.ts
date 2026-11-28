@@ -131,6 +131,14 @@ export function registerAccountTools(server: McpServer, service: AccountService,
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
     }, () => respond(async () => ({ ...(await service.renewKleinanzeigenNow()) })));
 
+    server.registerTool("diagnostic_ka_session", {
+      title: "Owner diagnostic: Kleinanzeigen website session",
+      description: "Owner only. Replays the stored Kleinanzeigen cookies against the token endpoint and two site pages, following redirects on "
+        + "kleinanzeigen.de, and reports status, redirect target, the names of cookies the site sets and whether a token came back. Returns no values.",
+      inputSchema: accountInputs.probe,
+      annotations: { readOnlyHint: true, openWorldHint: true },
+    }, () => respond(async () => ({ ...(await service.kaSessionProbe() as Record<string, unknown>) })));
+
     server.registerTool("diagnostic_wg_structure", {
       title: "Owner diagnostic: WG message page structure",
       description: "Owner only. Fetches the stored WG-Gesucht session's message list and one thread and reports only their structure: status, "

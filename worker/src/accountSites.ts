@@ -16,6 +16,7 @@ export const WG_PAGE_USER_AGENT = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_
 export const WG_CLIENT_IDS = [WG_WEB_CLIENT_ID, WG_APP_CLIENT_ID] as const;
 export const KA_HOST = "www.kleinanzeigen.de";
 export const KA_BASE = `https://${KA_HOST}`;
+const KA_PAGE_HOPS = 3;
 export const KA_GATEWAY = "https://gateway.kleinanzeigen.de";
 export const KA_APP_BASIC = `Basic ${btoa("android:TaR60pEttY")}`;
 export const MAX_MESSAGE_CHARS = 5000;
@@ -668,11 +669,32 @@ export class KaAccount implements Account<KaState> {
     this.state = next;
   }
 
-  private async renewFromWebsite(): Promise<void> {
-    const cookies = this.state.cookies ?? "";
+  private async websiteToken(cookies: string): Promise<{ reply: Reply; header: string }> {
     const reply = await exchange(this.io.fetcher, "GET", `${KA_BASE}/m-access-token.json`,
       { Accept: "application/json", "User-Agent": WG_PAGE_USER_AGENT, Cookie: cookies });
-    const header = reply.status === 200 ? (reply.headers.get("authorization") ?? "") : "";
+    return { reply, header: reply.status === 200 ? (reply.headers.get("authorization") ?? "") : "" };
+  }
+
+  private async loadHomePage(cookies: string): Promise<string> {
+    let jar = cookies;
+    let next = `${KA_BASE}/`;
+    for (let hop = 0; hop < KA_PAGE_HOPS && next; hop++) {
+      const reply = await exchange(this.io.fetcher, "GET", next, { Accept: "text/html", "User-Agent": WG_PAGE_USER_AGENT, Cookie: jar });
+      jar = mergeCookies(jar, reply.setCookies);
+      const location = reply.status >= 300 && reply.status < 400 ? reply.headers.get("location") : null;
+      const target = location ? new URL(location, next) : null;
+      next = target && target.host === KA_HOST ? target.toString() : "";
+    }
+    return jar;
+  }
+
+  private async renewFromWebsite(): Promise<void> {
+    let cookies = this.state.cookies ?? "";
+    let { reply, header } = await this.websiteToken(cookies);
+    if (!header && reply.status !== 429 && reply.status < 500) {
+      cookies = await this.loadHomePage(mergeCookies(cookies, reply.setCookies));
+      ({ reply, header } = await this.websiteToken(cookies));
+    }
     if (!header) {
       if (reply.status === 429) throw new SiteError("Kleinanzeigen is rate limiting this server. Wait before trying again.");
       if (reply.status >= 500) throw new ServerFailure(`Kleinanzeigen answered with status ${reply.status}.`);

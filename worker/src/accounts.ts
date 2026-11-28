@@ -2,6 +2,7 @@ import {
   checkText, KaAccount, WgAccount, NotLoggedIn, ServerFailure, TransportFailure,
   type Account, type ConversationDetail, type ConversationList, type Fetcher, type KaState, type WgState,
 } from "./accountSites";
+import { runKaSessionProbes } from "./diagnostic";
 import { adRef, type SiteName } from "./sites";
 import { handleSetup, mintLink, type DurableStore, type LinkIndex, type Minted } from "./setup";
 import { seal, unseal, VaultError } from "./vault";
@@ -74,6 +75,12 @@ export class AccountService {
     if (!state) throw new NotLoggedIn("WG-Gesucht is not connected. Call account_login for wggesucht.");
     const { runWgStructureProbes } = await import("./diagnostic");
     return runWgStructureProbes(this.fetcher, state);
+  }
+
+  async kaSessionProbe(): Promise<unknown> {
+    const state = await this.load<KaState>("kleinanzeigen");
+    if (!state?.cookies) throw new NotLoggedIn("Kleinanzeigen has no stored website cookies. Call account_login for kleinanzeigen.");
+    return runKaSessionProbes(this.fetcher, state.cookies, this.now());
   }
 
   private async account(site: SiteName): Promise<AnyAccount> {
