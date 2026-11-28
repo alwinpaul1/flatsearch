@@ -66,8 +66,9 @@ export function registerAccountTools(server: McpServer, service: AccountService,
 
   server.registerTool("account_login", {
     title: "Connect an account",
-    description: "Create a single-use setup link (valid 10 minutes) for the user to open in his own browser. He signs in on the real site "
-      + "and only the resulting session reaches this server. Give the link to the user. Never ask for or accept a password, token or code in chat.",
+    description: "Create a single-use setup link, valid for 10 minutes, for the user to open in their own browser. The user signs in on the real "
+      + "site, exports its cookies with EditThisCookie and uploads the file there, so only the session reaches this server. Give the link "
+      + "and the returned instructions to the user. Never ask for or accept a password, token or code in chat.",
     inputSchema: accountInputs.login,
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
   }, ({ site }) => respond(async () => ({ ...(await service.login(site)) })));

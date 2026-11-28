@@ -114,9 +114,9 @@ export class AccountService {
       throw new AccountToolError("The server has no ACCOUNT_ENC_KEY secret, so it cannot store account tokens yet.");
     }
     const minted = await mintLink({ storage: this.deps.storage, index: this.deps.index, label: this.deps.label, baseUrl: this.baseUrl, now: this.now }, site);
-    const instructions = site === "kleinanzeigen"
-      ? "Open the link yourself, press the sign-in button, log in on the real Kleinanzeigen page, then paste the ka-login:// address you end on into the field. The link works once for 10 minutes."
-      : "Log in on wg-gesucht.de yourself, copy the session values from your browser developer tools, open the link and paste them into the form. The link works once for 10 minutes.";
+    const host = site === "kleinanzeigen" ? "kleinanzeigen.de" : "wg-gesucht.de";
+    const instructions = `Sign in on ${host} in your own browser, export that site's cookies with the EditThisCookie extension, `
+      + "open the link, upload the JSON file and press Connect. The link works once for 10 minutes.";
     return { site, ...minted, instructions: `${instructions} Never paste a password, token or code into this chat.` };
   }
 

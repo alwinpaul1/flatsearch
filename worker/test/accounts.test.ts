@@ -327,3 +327,14 @@ test("wgCsrfFromPage reads the form token from the attribute and both input orde
   expect(wgCsrfFromPage('<input value="abcDEF123456" type="hidden" name="csrf_token">')).toBe("abcDEF123456");
   expect(wgCsrfFromPage('<a data-csrf_token="">x</a><p>none</p>')).toBe("");
 });
+
+test("account_login tells the user to upload a cookie export for both sites", async () => {
+  const { service } = await connected(() => ({ json: {} }));
+  for (const [site, host] of [["kleinanzeigen", "kleinanzeigen.de"], ["wggesucht", "wg-gesucht.de"]] as const) {
+    const { instructions } = await service.login(site);
+    expect(instructions).toContain(`Sign in on ${host}`);
+    expect(instructions).toMatch(/EditThisCookie.*upload the JSON file/);
+    expect(instructions).not.toMatch(/ka-login|developer tools|paste them/);
+    expect(instructions).toMatch(/Never paste a password, token or code into this chat\.$/);
+  }
+});
