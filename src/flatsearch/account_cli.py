@@ -2,6 +2,7 @@ import argparse
 import getpass
 import sys
 import webbrowser
+from pathlib import Path
 
 from . import ka_account, ka_handler, vault, wgg_account
 from .web import SiteError
@@ -48,8 +49,17 @@ def login_wggesucht() -> int:
 
 
 def import_wggesucht() -> int:
-    print("Paste the values of a WG-Gesucht session you signed in to yourself. Nothing is shown or logged.")
     account = wgg_account.Account()
+    export = input("Path to a cookie export of www.wg-gesucht.de (EditThisCookie JSON), or Enter to paste tokens: ").strip()
+    if export:
+        try:
+            text = Path(export).expanduser().read_text(encoding="utf-8")
+        except OSError as exc:
+            raise SiteError(f"Could not read {export}: {exc.strerror}.") from None
+        account.import_cookies(text)
+        print(f"Stored the website session of user {account.user_id} in the system keychain.")
+        return 0
+    print("Paste the values of a WG-Gesucht session you signed in to yourself. Nothing is shown or logged.")
     client_id = input(f"Client id [{wgg_account.WEB_CLIENT_ID}]: ").strip() or wgg_account.WEB_CLIENT_ID
     account.import_tokens(secret("Access token (cookie X-Access-Token)"), secret("Refresh token (cookie X-Refresh-Token)"),
                           secret("Dev ref no (cookie X-Dev-Ref-No)"), input("User id (request header X-User-Id): ").strip(),
