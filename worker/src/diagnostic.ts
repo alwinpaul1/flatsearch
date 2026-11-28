@@ -101,6 +101,7 @@ export interface StructureRow {
   classes: string[];
   dataAttributes: string[];
   skeleton: string;
+  anchors?: Record<string, string>;
 }
 
 const MARKERS: Record<string, RegExp> = {
@@ -138,6 +139,47 @@ function skeletonOf(html: string): string {
   return out.join("").replace(/\d{5,}/g, "#").slice(0, 1800);
 }
 
+const ANCHORS: Record<string, RegExp> = {
+  list_item: /<[a-z0-9]+[^>]*class=["'][^"']*\bconversation_list_item\b/i,
+  ad_card: /<[a-z0-9]+[^>]*class=["'][^"']*\bconversation_ad_card\b/i,
+  first_message: /<[a-z0-9]+[^>]*class=["'][^"']*\bmessage_content\b/i,
+  my_message: /<[a-z0-9]+[^>]*class=["'][^"']*\bmy_message\b/i,
+  message_id: /<[a-z0-9]+[^>]*data-message_id=/i,
+};
+
+function valueShape(value: string): string {
+  return value.replace(/\d+/g, "#").replace(/[A-Za-zÄÖÜäöüß]+/g, "a").slice(0, 60);
+}
+
+export function anchoredSkeleton(html: string, anchor: RegExp, span = 5000): string {
+  const at = html.search(anchor);
+  if (at < 0) return "";
+  const out: string[] = [];
+  const chunk = html.slice(at, at + span).replace(/<(script|style|svg)\b[\s\S]*?<\/\1>/gi, "");
+  for (const part of chunk.matchAll(/<(\/?)([a-zA-Z0-9]+)([^>]*)>|([^<]+)/g)) {
+    if (part[4] !== undefined) {
+      const text = part[4].replace(/\s+/g, " ").trim();
+      if (text) out.push(`{t${text.length}}`);
+      continue;
+    }
+    if (part[1]) {
+      out.push(`</${part[2].toLowerCase()}>`);
+      continue;
+    }
+    const cls = /class=["']([^"']*)["']/.exec(part[3]);
+    const attrs = [...part[3].matchAll(/\s([a-zA-Z_:][-a-zA-Z0-9_:.]*)(?:=["']([^"']*)["'])?/g)]
+      .filter((m) => m[1] !== "class").map((m) => (m[2] !== undefined && /^(href|data-|id$|src$)/.test(m[1]) ? `${m[1]}=${valueShape(m[2])}` : m[1]));
+    out.push(`<${part[2].toLowerCase()}${cls ? ` .${cls[1].trim().split(/\s+/).join(".")}` : ""}${attrs.length ? ` [${attrs.join(",")}]` : ""}>`);
+  }
+  return out.join("").replace(/\d{5,}/g, "#").slice(0, 3500);
+}
+
+export function htmlAnchors(html: string): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const [name, pattern] of Object.entries(ANCHORS)) out[name] = anchoredSkeleton(html, pattern);
+  return out;
+}
+
 export function htmlStructure(html: string): Pick<StructureRow, "markers" | "classes" | "dataAttributes" | "skeleton"> {
   const markers: Record<string, number> = {};
   for (const [name, pattern] of Object.entries(MARKERS)) markers[name] = (html.match(pattern) ?? []).length;
@@ -164,9 +206,10 @@ export async function runWgStructureProbes(fetcher: Fetcher, state: WgState): Pr
       const reply = await exchange(fetcher, "GET", url, headers);
       threadId ||= (/nachrichten-id=(\d{1,12})/.exec(reply.text) ?? /data-conversation_id=["'](\d{1,12})["']/.exec(reply.text) ?? [])[1] ?? "";
       const empty = { markers: {}, classes: [], dataAttributes: [], skeleton: "" };
+      const html = reply.json === undefined ? reply.text : typeof reply.json === "string" ? reply.json : "";
       rows.push({
         label, status: reply.status, contentType: reply.contentType, length: reply.text.length,
-        jsonShape: reply.json === undefined ? null : jsonShape(reply.json), ...(reply.json === undefined ? htmlStructure(reply.text) : empty),
+        jsonShape: reply.json === undefined ? null : jsonShape(reply.json), ...(html ? htmlStructure(html) : empty), anchors: html ? htmlAnchors(html) : {},
       });
     } catch {
       rows.push({ label, status: null, contentType: "", length: 0, jsonShape: null, markers: {}, classes: [], dataAttributes: [], skeleton: "" });

@@ -12,7 +12,7 @@ The Worker is the product. The Python server is the older copy of the same logic
 
 `src/flatsearch/` (Python, `uv run flatsearch`, stdio) is the original server, registered by the repo's `.mcp.json`. It has the same tools. The account logic was ported from here to the Worker, so the Python files are the reference for endpoint behaviour. Use `uv`, never `pip`.
 
-Both must stay in sync when a parser or endpoint changes. Tests: `cd worker && npm test` (vitest, 162 passing) and `uv run pytest`.
+Both must stay in sync when a parser or endpoint changes. Tests: `cd worker && npm test` (vitest, 170 passing) and `uv run pytest`.
 
 ## Tools
 

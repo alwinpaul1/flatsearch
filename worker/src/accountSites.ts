@@ -1,5 +1,5 @@
 import { DEFAULT_APP_VERSION } from "./kaApi";
-import { visible } from "./textutil";
+import { dropElements, unescape, visible } from "./textutil";
 import { SiteBlocked, SiteError } from "./web";
 
 export type Fetcher = typeof fetch;
@@ -209,97 +209,77 @@ export interface Account<S> {
   logout(): Promise<void>;
 }
 
-const WG_CONVERSATION_KEYS = {
-  id: ["conversation_id", "id"],
-  ad_id: ["ad_id", "offer_id", "request_id"],
-  title: ["ad_title", "offer_title", "title", "subject"],
-  counterpart: ["contacted_user_public_name", "other_user_public_name", "contact_public_name", "public_name", "user_public_name", "name"],
-  last_message: ["last_message_content", "last_message", "last_message_text", "message_preview", "preview"],
-  last_message_at: ["last_message_timestamp", "last_message_creation_date", "last_message_date", "date_last_message", "last_modified", "updated_at"],
-  unread: ["unread", "has_unread_messages", "unread_messages", "new_messages", "unread_count", "unread_messages_count", "new_messages_count"],
-} as const;
-const WG_MESSAGE_KEYS = {
-  id: ["message_id", "conversation_message_id", "id"],
-  sender_id: ["user_id", "sender_id", "from_user_id", "sender_user_id"],
-  sender: ["public_name", "sender_public_name", "sender_name", "user_public_name", "name"],
-  text: ["content", "message", "text", "body"],
-  sent_at: ["creation_date", "message_timestamp", "timestamp", "date_created", "created_at", "sent_at"],
-  kind: ["message_type", "type"],
-} as const;
-const WG_PEOPLE = ["contacted_user", "other_user", "contact", "user", "sender"];
+const WG_LIST_ITEM = /<div[^>]*class=["'][^"']*\bpanel-body\b[^"']*["'][^>]*>/gi;
+const WG_SEGMENT = /class=["'][^"']*\blast_message_selector\b/gi;
+const WG_THREAD_END = /\bsend_message|\bmessage_input_wrapper|<script\b|<form\b/i;
 
-function wgPerson(item: Json): string {
-  const direct = pick(item, WG_CONVERSATION_KEYS.counterpart);
-  if (typeof direct === "string") return clean(direct, 200);
-  for (const key of WG_PEOPLE) {
-    const nested = item[key];
-    if (isObject(nested)) {
-      const name = pick(nested, ["public_name", "name", "first_name"]);
-      if (typeof name === "string") return clean(name, 200);
-    }
-  }
-  return "";
+function attribute(tag: string, name: string): string {
+  const m = new RegExp(`\\s${name}=["']([^"']*)["']`, "i").exec(tag);
+  return m ? m[1] : "";
 }
 
-function wgFlag(value: unknown): boolean | null {
-  if (value === undefined || value === null) return null;
-  if (typeof value === "boolean") return value;
-  const text = String(value).trim().toLowerCase();
-  if (["0", "", "false", "no"].includes(text)) return false;
-  return text === "true" || text === "yes" || /^\d+$/.test(text) ? true : null;
+function htmlText(html: string, limit: number): string {
+  const text = unescape(dropElements(html, ["script", "style"]).replace(/<br\s*\/?>/gi, "\n").replace(/<[^>]*>/g, ""));
+  return clean(text.split("\n").map((line) => line.replace(/[ \t\r\f\v]+/g, " ").trim()).join("\n").replace(/\n{3,}/g, "\n\n"), limit);
 }
 
-function wgCount(value: unknown): number | null {
-  if (typeof value === "boolean" || value === undefined || value === null) return null;
-  const text = String(value).trim();
-  return /^\d+$/.test(text) ? Number(text) : null;
+function inner(html: string, classPattern: string, tail = "</div>"): string {
+  const open = new RegExp(`<([a-z0-9]+)[^>]*class=["'][^"']*\\b${classPattern}\\b[^"']*["'][^>]*>`, "i").exec(html);
+  if (!open) return "";
+  const from = open.index + open[0].length;
+  const end = html.indexOf(tail === "</div>" ? `</${open[1].toLowerCase()}>` : tail, from);
+  return end < 0 ? "" : html.slice(from, end);
 }
 
-function wgEmbedded(body: unknown, name: string): Json[] {
-  if (Array.isArray(body)) return list(body);
-  if (!isObject(body)) return [];
-  for (const holder of [body._embedded, body, body.detail]) {
-    if (isObject(holder) && Array.isArray(holder[name])) return list(holder[name]);
-  }
-  return [];
-}
-
-export function parseWgConversations(body: unknown): ConversationList {
+export function parseWgConversationsPage(html: string): ConversationList {
+  const body = html.slice(0, MAX_BODY_CHARS);
+  const heads: { at: number; tag: string }[] = [];
+  for (const m of body.matchAll(WG_LIST_ITEM)) if (/data-conversation_id=/.test(m[0])) heads.push({ at: m.index, tag: m[0] });
   const found: ConversationHead[] = [];
-  for (const item of wgEmbedded(body, "conversations")) {
-    let last = pick(item, WG_CONVERSATION_KEYS.last_message);
-    if (isObject(last)) last = pick(last, WG_MESSAGE_KEYS.text);
-    const unread = pick(item, WG_CONVERSATION_KEYS.unread);
-    const adId = clean(pick(item, WG_CONVERSATION_KEYS.ad_id), 20);
+  for (const [index, head] of heads.slice(0, MAX_ITEMS).entries()) {
+    const block = body.slice(head.at, heads[index + 1]?.at ?? head.at + 20000);
+    const titleBlock = inner(block, "conversations_list_ad_title");
     found.push({
-      site: "wggesucht", id: clean(pick(item, WG_CONVERSATION_KEYS.id), 20),
-      ad_id: /^\d+$/.test(adId) ? adId : null, ad_url: /^\d+$/.test(adId) ? `${WG_BASE}/${adId}.html` : null,
-      title: clean(pick(item, WG_CONVERSATION_KEYS.title), 300), counterpart: wgPerson(item),
-      last_message: clean(last, 500), last_message_at: clean(pick(item, WG_CONVERSATION_KEYS.last_message_at), 40) || null,
-      unread: wgFlag(unread), unread_count: wgCount(unread),
+      site: "wggesucht", id: attribute(head.tag, "data-conversation_id"), ad_id: null, ad_url: null,
+      title: htmlText(/<h3[^>]*>([\s\S]*?)<\/h3>/i.exec(titleBlock)?.[1] ?? titleBlock, 300),
+      counterpart: htmlText(inner(block, "list_item_public_name", "</span>"), 200),
+      last_message: htmlText(inner(block, "latest_message", "</a>"), 500),
+      last_message_at: htmlText(inner(block, "latest_message_timestamp_list"), 40) || null,
+      unread: /\bconversation_unread\b/.test(head.tag), unread_count: null,
     });
   }
-  return { conversations: found.filter((c) => WG_ID.test(c.id)), unread_total: null };
+  const conversations = found.filter((c) => WG_ID.test(c.id));
+  return { conversations, unread_total: conversations.filter((c) => c.unread).length };
 }
 
-export function parseWgConversation(body: unknown, id: string, ownUserId: string): ConversationDetail {
-  let head: Json = isObject(body) ? body : {};
-  for (const holder of [head._embedded, head.detail]) {
-    if (isObject(holder) && isObject(holder.conversation)) head = { ...head, ...holder.conversation };
+export function parseWgConversationPage(html: string, id: string, ownUserId: string): ConversationDetail {
+  const body = html.slice(0, MAX_BODY_CHARS);
+  const card = inner(body, "conversation_ad_card", "conversation_ad_card_rating") || inner(body, "conversation_ad_card", "last_message_selector");
+  const adId = /href=["'][^"']*?\.(\d{6,12})\.html["']/.exec(card)?.[1] ?? null;
+  const counterpart = htmlText(/<div[^>]*class=["']ml10["'][^>]*>\s*<b>([\s\S]*?)<\/b>/i.exec(card)?.[1] ?? "", 200);
+  const starts = [...body.matchAll(WG_SEGMENT)].map((m) => m.index);
+  const messages: Message[] = [];
+  for (const [index, at] of starts.slice(0, MAX_ITEMS).entries()) {
+    let segment = body.slice(at, starts[index + 1] ?? at + 20000);
+    if (index === starts.length - 1) {
+      const stop = segment.slice(1).search(WG_THREAD_END);
+      if (stop >= 0) segment = segment.slice(0, stop + 1);
+    }
+    const shell = /<div[^>]*class=["']([^"']*\bmessage\b[^"']*)["'][^>]*>/i.exec(segment);
+    const content = /<div[^>]*class=["'][^"']*\bmessage_content\b[^"']*["'][^>]*>/i.exec(segment);
+    const stamp = htmlText(inner(segment, "latest_message_timestamp"), 40) || null;
+    if (!shell || !content) continue;
+    const senderId = attribute(content[0], "data-user_id");
+    const mine = /\bmy_message\b/.test(shell[1]) || (!!senderId && senderId === ownUserId);
+    messages.push({
+      id: /(\d{1,20})$/.exec(attribute(shell[0], "id"))?.[1] ?? "",
+      from_me: mine, sender: mine ? "" : counterpart, text: htmlText(inner(segment, "message_content"), 20000),
+      sent_at: stamp, kind: "text",
+    });
   }
-  const messages: Message[] = wgEmbedded(body, "messages").map((item) => {
-    const senderId = clean(pick(item, WG_MESSAGE_KEYS.sender_id), 20);
-    return {
-      id: clean(pick(item, WG_MESSAGE_KEYS.id), 20),
-      from_me: senderId && ownUserId ? senderId === ownUserId : null,
-      sender: clean(pick(item, WG_MESSAGE_KEYS.sender), 200), text: clean(pick(item, WG_MESSAGE_KEYS.text)),
-      sent_at: clean(pick(item, WG_MESSAGE_KEYS.sent_at), 40) || null, kind: clean(pick(item, WG_MESSAGE_KEYS.kind), 40) || "text",
-    };
-  });
-  const adId = clean(pick(head, WG_CONVERSATION_KEYS.ad_id), 20);
   return {
-    site: "wggesucht", id, ad_id: /^\d+$/.test(adId) ? adId : null, ad_url: /^\d+$/.test(adId) ? `${WG_BASE}/${adId}.html` : null,
-    title: clean(pick(head, WG_CONVERSATION_KEYS.title), 300), counterpart: wgPerson(head), messages,
+    site: "wggesucht", id, ad_id: adId, ad_url: adId ? `${WG_BASE}/${adId}.html` : null,
+    title: htmlText(inner(card, "conversation_ad_card_title", "</span>"), 300), counterpart, messages,
   };
 }
 
@@ -312,15 +292,6 @@ export class WgAccount implements Account<WgState> {
       "X-Smp-Client": "WG-Gesucht", "X-User-Id": this.state.user_id, "X-Authorization": `Bearer ${this.state.access_token}`,
       "X-Dev-Ref-No": this.state.dev_ref_no, "X-Requested-With": "XMLHttpRequest", Cookie: this.state.cookies ?? "",
     };
-  }
-
-  private async call(method: string, path: string, payload?: unknown): Promise<unknown> {
-    try {
-      return interpret(await exchange(this.io.fetcher, method, `${WG_API}/${path}`, this.headers(), payload), "WG-Gesucht");
-    } catch (error) {
-      if (error instanceof Unauthorized) throw new NotLoggedIn(`The WG-Gesucht session has expired. ${LOGIN_HINT}`);
-      throw error;
-    }
   }
 
   private async csrf(): Promise<string> {
@@ -347,13 +318,27 @@ export class WgAccount implements Account<WgState> {
     return id;
   }
 
+  private async page(path: string): Promise<string> {
+    const reply = await exchange(this.io.fetcher, "GET", `${WG_BASE}/${path}`,
+      { Accept: "text/html", "User-Agent": WG_PAGE_USER_AGENT, Cookie: this.state.cookies ?? "" });
+    if (reply.status !== 200) {
+      if (reply.status === 429) throw new SiteError("WG-Gesucht is rate limiting this server. Wait before trying again.");
+      if (reply.status === 403) throw new SiteBlocked("WG-Gesucht answered with a block page. Do not retry; this server never bypasses it.");
+      if (reply.status >= 500) throw new ServerFailure(`WG-Gesucht answered with status ${reply.status}.`);
+      throw new NotLoggedIn(`The WG-Gesucht session has expired. ${LOGIN_HINT}`);
+    }
+    if (!/data-csrf_token=|name=["']csrf_token["']/.test(reply.text)) throw new NotLoggedIn(`The WG-Gesucht session has expired. ${LOGIN_HINT}`);
+    return reply.text;
+  }
+
   async conversations(page: number, limit: number): Promise<ConversationList> {
-    return parseWgConversations(await this.call("GET", `conversations/user/${this.state.user_id}?${new URLSearchParams({ page: String(page), limit: String(limit) })}`));
+    const all = parseWgConversationsPage(await this.page("nachrichten.html"));
+    return { ...all, conversations: all.conversations.slice((page - 1) * limit, page * limit) };
   }
 
   async conversation(id: string): Promise<ConversationDetail> {
-    const body = await this.call("GET", `conversations/${this.thread(id)}/user/${this.state.user_id}?language=de`);
-    return parseWgConversation(body, id, this.state.user_id);
+    const html = await this.page(`nachricht.html?${new URLSearchParams({ "nachrichten-id": this.thread(id) })}`);
+    return parseWgConversationPage(html, id, this.state.user_id);
   }
 
   async reply(id: string, text: string): Promise<void> {
