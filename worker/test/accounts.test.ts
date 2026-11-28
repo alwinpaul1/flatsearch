@@ -8,7 +8,7 @@ import { fakeJwt, memoryIndex, memoryStorage, scriptedFetch, type Call } from ".
 import { seal } from "../src/vault";
 
 const SECRET = "k".repeat(40);
-const WG = { access_token: "wg-acc", refresh_token: "wg-ref", dev_ref_no: "dev1", user_id: "4242", client_id: "wg_desktop_website" };
+const WG = { access_token: "wg-acc", refresh_token: "wg-ref", dev_ref_no: "dev1", user_id: "4242", client_id: "wg_desktop_website", cookies: "PHPSESSID=abc; X-Access-Token=wg-acc" };
 const KA = { access_token: fakeJwt({ exp: 9_999_999_999 }), refresh_token: "ka-ref", user_id: "777", expires_at: 9_999_999_999 };
 
 async function connected(answers: (call: Call) => any) {
@@ -89,9 +89,10 @@ test("WG endpoint mapping: list, read, reply, first contact", async () => {
   expect(list.conversations[0]).toMatchObject({ id: "55", ad_url: "https://www.wg-gesucht.de/12345678.html", unread_count: 2 });
   expect(calls[0]).toMatchObject({ method: "GET", url: "https://www.wg-gesucht.de/api/conversations/user/4242?page=1&limit=25" });
   expect(calls[0].headers).toMatchObject({
-    "X-Authorization": "Bearer wg-acc", "X-Dev-Ref-No": "dev1", "X-Client-Id": "wg_desktop_website", "X-App-Version": "2.0.41",
-    "X-App-OS": "android_native", "User-Agent": "WG-Gesucht-Android/2.0.41 (build 5084; okhttp/4.12.0)",
+    "X-Authorization": "Bearer wg-acc", "X-Dev-Ref-No": "dev1", "X-Client-Id": "wg_desktop_website", "X-Smp-Client": "WG-Gesucht",
+    "X-User-Id": "4242", "X-Requested-With": "XMLHttpRequest", Cookie: "PHPSESSID=abc; X-Access-Token=wg-acc",
   });
+  expect(calls[0].headers["X-App-Version"]).toBeUndefined();
   const thread = await service.getConversation("wggesucht", "55");
   expect(calls[1].url).toBe("https://www.wg-gesucht.de/api/conversations/55/user/4242?language=de");
   expect(thread.messages.map((m) => m.from_me)).toEqual([true, false]);
@@ -101,26 +102,11 @@ test("WG endpoint mapping: list, read, reply, first contact", async () => {
   expect(calls[3]).toMatchObject({ method: "POST", url: "https://www.wg-gesucht.de/api/conversations", body: { ad_id: 12345678, ad_type: 0, user_id: "4242", messages: [{ content: "Servus", message_type: "text" }] } });
 });
 
-test("WG refreshes once on 401, rotates and re-stores the tokens", async () => {
-  let rotated = false;
-  const { service, calls, storage } = await connected((call) => {
-    if (call.method === "PUT" && call.url.includes("/sessions/users/4242")) {
-      rotated = true;
-      return { json: { detail: { access_token: "wg-acc2", refresh_token: "wg-ref2", dev_ref_no: "dev1", user_id: "4242" } } };
-    }
-    return call.headers["X-Authorization"] === "Bearer wg-acc2" ? { json: { _embedded: { conversations: [] } } } : { status: 401, json: {} };
-  });
-  await service.listConversations("wggesucht", 1, 5);
-  expect(rotated).toBe(true);
-  expect(calls.find((c) => c.method === "PUT")!.body).toMatchObject({ grant_type: "refresh_token", refresh_token: "wg-ref", client_id: "wg_desktop_website" });
-  expect((await service.status() as any).sites.wggesucht.connected).toBe(true);
-  expect(await storage.get<string>("vault:wggesucht")).not.toContain("wg-acc2");
-});
-
-test("WG falls back to the web refresh endpoint, and a dead session asks for a new login", async () => {
-  const { service, calls } = await connected((call) => (call.url.includes("/api/") ? { status: 401, json: {} } : { status: 401, json: {} }));
-  await expect(service.listConversations("wggesucht", 1, 5)).rejects.toThrow(/account_login/);
-  expect(calls.some((c) => c.url === "https://www.wg-gesucht.de/ajax/sessions.php?action=refresh_tokens")).toBe(true);
+test("WG does not refresh: a 401 asks for a new upload and no refresh call is made", async () => {
+  const { service, calls } = await connected(() => ({ status: 401, json: {} }));
+  await expect(service.listConversations("wggesucht", 1, 5)).rejects.toThrow(/expired|account_login/);
+  expect(calls).toHaveLength(1);
+  expect(calls.some((c) => c.method === "PUT" || c.url.includes("sessions"))).toBe(false);
 });
 
 test("KA endpoint mapping: inbox, read, reply, first contact with contact fields", async () => {

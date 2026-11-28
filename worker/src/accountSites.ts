@@ -187,6 +187,7 @@ export interface WgState {
   dev_ref_no: string;
   user_id: string;
   client_id: string;
+  cookies?: string;
   saved_at?: string;
 }
 
@@ -305,65 +306,21 @@ export function parseWgConversation(body: unknown, id: string, ownUserId: string
 export class WgAccount implements Account<WgState> {
   constructor(public state: WgState, private readonly io: Io, private readonly persist: Persist<WgState>) {}
 
-  private headers(signed: boolean): Record<string, string> {
-    const headers: Record<string, string> = {
-      Accept: "application/json", "User-Agent": WG_APP_USER_AGENT, "X-Client-Id": this.state.client_id || WG_WEB_CLIENT_ID,
-      "X-App-Version": WG_APP_VERSION, "X-App-OS": "android_native",
+  private headers(): Record<string, string> {
+    return {
+      Accept: "application/json", "User-Agent": WG_PAGE_USER_AGENT, "X-Client-Id": WG_WEB_CLIENT_ID,
+      "X-Smp-Client": "WG-Gesucht", "X-User-Id": this.state.user_id, "X-Authorization": `Bearer ${this.state.access_token}`,
+      "X-Dev-Ref-No": this.state.dev_ref_no, "X-Requested-With": "XMLHttpRequest", Cookie: this.state.cookies ?? "",
     };
-    if (signed) {
-      headers["X-Authorization"] = `Bearer ${this.state.access_token}`;
-      headers["X-Dev-Ref-No"] = this.state.dev_ref_no;
-    }
-    return headers;
-  }
-
-  private async save(): Promise<void> {
-    this.state = { ...this.state, saved_at: new Date(this.io.now()).toISOString() };
-    await this.persist(this.state);
-  }
-
-  async refresh(): Promise<void> {
-    const payload = {
-      access_token: this.state.access_token, refresh_token: this.state.refresh_token, dev_ref_no: this.state.dev_ref_no,
-      client_id: this.state.client_id || WG_WEB_CLIENT_ID, grant_type: "refresh_token",
-    };
-    let reply = await exchange(this.io.fetcher, "PUT", `${WG_API}/sessions/users/${this.state.user_id}`, this.headers(false), payload);
-    if ([400, 401, 403].includes(reply.status) && payload.client_id === WG_WEB_CLIENT_ID) {
-      const cookies = {
-        "X-Client-Id": WG_WEB_CLIENT_ID, "X-Access-Token": this.state.access_token,
-        "X-Refresh-Token": this.state.refresh_token, "X-Dev-Ref-No": this.state.dev_ref_no,
-      };
-      reply = await exchange(this.io.fetcher, "PUT", `${WG_BASE}/ajax/sessions.php?action=refresh_tokens`, {
-        ...this.headers(true), "X-User-Id": this.state.user_id, "X-Requested-With": "XMLHttpRequest",
-        Cookie: Object.entries(cookies).map(([name, value]) => `${name}=${value}`).join("; "),
-      });
-    }
-    if ([400, 401, 403].includes(reply.status)) throw new NotLoggedIn(`WG-Gesucht did not renew the session. ${LOGIN_HINT}`);
-    const body = interpret(reply, "WG-Gesucht");
-    const detail = isObject(body) && isObject(body.detail) ? body.detail : body;
-    const next = { ...this.state };
-    if (isObject(detail)) {
-      for (const field of ["access_token", "refresh_token", "dev_ref_no", "user_id"] as const) {
-        const value = detail[field];
-        if (typeof value === "string" || typeof value === "number") next[field] = String(value);
-      }
-    }
-    if (next.access_token === this.state.access_token) throw new NotLoggedIn(`WG-Gesucht did not renew the session. ${LOGIN_HINT}`);
-    this.state = next;
-    await this.save();
   }
 
   private async call(method: string, path: string, payload?: unknown): Promise<unknown> {
-    for (const attempt of [0, 1]) {
-      try {
-        return interpret(await exchange(this.io.fetcher, method, `${WG_API}/${path}`, this.headers(true), payload), "WG-Gesucht");
-      } catch (error) {
-        if (!(error instanceof Unauthorized)) throw error;
-        if (attempt) throw new NotLoggedIn(`WG-Gesucht rejected the renewed session. ${LOGIN_HINT}`);
-        await this.refresh();
-      }
+    try {
+      return interpret(await exchange(this.io.fetcher, method, `${WG_API}/${path}`, this.headers(), payload), "WG-Gesucht");
+    } catch (error) {
+      if (error instanceof Unauthorized) throw new NotLoggedIn(`The WG-Gesucht session has expired. ${LOGIN_HINT}`);
+      throw error;
     }
-    return undefined;
   }
 
   private thread(id: string): string {
@@ -397,7 +354,7 @@ export class WgAccount implements Account<WgState> {
 
   async logout(): Promise<void> {
     try {
-      await exchange(this.io.fetcher, "DELETE", `${WG_API}/sessions/users/${this.state.user_id}`, this.headers(true));
+      await exchange(this.io.fetcher, "DELETE", `${WG_API}/sessions/users/${this.state.user_id}`, this.headers());
     } catch {
       return;
     }
@@ -500,6 +457,7 @@ export async function wgSessionFromCookies(io: Io, jar: CookieJar): Promise<WgSt
   return {
     access_token: access, refresh_token: tokenText(jar.get("X-Refresh-Token"), "X-Refresh-Token cookie"),
     dev_ref_no: tokenText(jar.get("X-Dev-Ref-No"), "X-Dev-Ref-No cookie"), user_id: userId, client_id: WG_WEB_CLIENT_ID,
+    cookies: jar.header,
   };
 }
 
