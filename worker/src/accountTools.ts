@@ -114,5 +114,12 @@ export function registerAccountTools(server: McpServer, service: AccountService,
       inputSchema: accountInputs.probe,
       annotations: { readOnlyHint: true, openWorldHint: true },
     }, () => respond(async () => ({ results: await runProbes(options.fetcher ?? ((i, n) => fetch(i, n)), options.kaVersion) })));
+
+    server.registerTool("diagnostic_wg_session", {
+      title: "Owner diagnostic: WG session routes",
+      description: "Owner only. Using the stored WG-Gesucht session, reports status, content type, kind and a masked 120-char body sniff for five candidate messaging routes. Returns no tokens or ids.",
+      inputSchema: accountInputs.probe,
+      annotations: { readOnlyHint: true, openWorldHint: true },
+    }, () => respond(async () => ({ rows: await service.wgSessionProbe() })));
   }
 }

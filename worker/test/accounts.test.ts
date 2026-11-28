@@ -203,3 +203,37 @@ test("KA with an access token but no refresh token asks to connect again once it
   await expect(service.listConversations("kleinanzeigen", 1, 25)).rejects.toThrow(/expired and no refresh token is stored/i);
   expect(calls).toHaveLength(0);
 });
+
+test("the WG session diagnostic probes five routes and masks ids, returning no tokens", async () => {
+  const { runWgSessionProbes } = await import("../src/diagnostic");
+  const { fetcher, calls } = scriptedFetch((call) => {
+    if (call.url.includes("/api/conversations/user/")) return { status: 401, json: { detail: "Unauthorized access for user 16898725" } };
+    if (call.url.includes("nachrichten.html")) return { status: 200, text: "<html><script>var conversations = {\"id\":55123456};</script></html>" };
+    if (call.url.includes("all-conversations-notifications")) return { status: 200, json: { counter: 3 } };
+    return { status: 200, text: "<html>mein konto user 16898725</html>" };
+  });
+  const rows = await runWgSessionProbes(fetcher, { access_token: "wg-acc", refresh_token: "r", dev_ref_no: "d", user_id: "16898725", client_id: "wg_desktop_website", cookies: "PHPSESSID=abc; X-Access-Token=wg-acc" });
+  expect(rows.map((r) => r.label)).toEqual([
+    "api conversations (cookies+bearer)", "nachrichten.html page", "ajax all-conversations", "api conversations (cookies, no bearer)", "mein-wg-gesucht.html page",
+  ]);
+  expect(calls.map((c) => c.url)).toEqual([
+    "https://www.wg-gesucht.de/api/conversations/user/16898725?page=0&limit=1",
+    "https://www.wg-gesucht.de/nachrichten.html",
+    "https://www.wg-gesucht.de/ajax/conversations.php?action=all-conversations-notifications",
+    "https://www.wg-gesucht.de/api/conversations/user/16898725?page=0&limit=1",
+    "https://www.wg-gesucht.de/mein-wg-gesucht.html",
+  ]);
+  expect(calls[0].headers["X-Authorization"]).toBe("Bearer wg-acc");
+  expect(calls[0].headers.Cookie).toBe("PHPSESSID=abc; X-Access-Token=wg-acc");
+  expect(calls[0].headers["X-Smp-Client"]).toBe("WG-Gesucht");
+  expect(calls[3].headers["X-Authorization"]).toBeUndefined();
+  expect(calls[3].headers.Cookie).toBe("PHPSESSID=abc; X-Access-Token=wg-acc");
+  expect(rows[0]).toMatchObject({ status: 401, kind: "json" });
+  expect(rows[0].bodySniff).toContain("Unauthorized access for user #");
+  expect(rows[0].bodySniff).not.toContain("16898725");
+  expect(rows[1].bodySniff).not.toContain("55123456");
+  expect(rows[2]).toMatchObject({ status: 200, kind: "json" });
+  const combined = JSON.stringify(rows);
+  expect(combined).not.toContain("wg-acc");
+  expect(combined).not.toContain("16898725");
+});

@@ -1,4 +1,4 @@
-import { exchange, kaHeaders, KA_GATEWAY, WG_API, WG_APP_USER_AGENT, WG_APP_VERSION, WG_WEB_CLIENT_ID, type Fetcher } from "./accountSites";
+import { exchange, kaHeaders, KA_GATEWAY, WG_API, WG_APP_USER_AGENT, WG_APP_VERSION, WG_BASE, WG_PAGE_USER_AGENT, WG_WEB_CLIENT_ID, type Fetcher, type WgState } from "./accountSites";
 
 export interface ProbeResult {
   probe: string;
@@ -41,4 +41,53 @@ export async function runProbes(fetcher: Fetcher, kaVersion?: string): Promise<P
     }
   }
   return results;
+}
+
+export interface WgRow {
+  label: string;
+  status: number | null;
+  contentType: string;
+  kind: "json" | "html" | "block" | "empty" | "other" | "network_error";
+  bodySniff: string;
+}
+
+function classify(text: string, json: unknown): WgRow["kind"] {
+  if (json !== undefined) return "json";
+  const head = text.slice(0, 20000);
+  if (/captcha|access denied|akamai|cloudflare|just a moment|attention required/i.test(head)) return "block";
+  if (/<html|<!doctype/i.test(text.slice(0, 2000))) return "html";
+  if (!text.trim()) return "empty";
+  return "other";
+}
+
+function sniff(text: string): string {
+  return text.replace(/\s+/g, " ").trim().slice(0, 120).replace(/\d{5,}/g, "#");
+}
+
+export async function runWgSessionProbes(fetcher: Fetcher, state: WgState): Promise<WgRow[]> {
+  const api = {
+    Accept: "application/json", "User-Agent": WG_PAGE_USER_AGENT, "X-Client-Id": WG_WEB_CLIENT_ID, "X-Smp-Client": "WG-Gesucht",
+    "X-User-Id": state.user_id, "X-Authorization": `Bearer ${state.access_token}`, "X-Dev-Ref-No": state.dev_ref_no,
+    "X-Requested-With": "XMLHttpRequest", Cookie: state.cookies ?? "",
+  };
+  const { ["X-Authorization"]: _drop, ...apiNoBearer } = api;
+  const page = { Accept: "text/html", "User-Agent": WG_PAGE_USER_AGENT, Cookie: state.cookies ?? "" };
+  const inbox = `${WG_API}/conversations/user/${state.user_id}?page=0&limit=1`;
+  const plan: [string, string, Record<string, string>][] = [
+    ["api conversations (cookies+bearer)", inbox, api],
+    ["nachrichten.html page", `${WG_BASE}/nachrichten.html`, page],
+    ["ajax all-conversations", `${WG_BASE}/ajax/conversations.php?action=all-conversations-notifications`, api],
+    ["api conversations (cookies, no bearer)", inbox, apiNoBearer],
+    ["mein-wg-gesucht.html page", `${WG_BASE}/mein-wg-gesucht.html`, page],
+  ];
+  const rows: WgRow[] = [];
+  for (const [label, url, headers] of plan) {
+    try {
+      const reply = await exchange(fetcher, "GET", url, headers);
+      rows.push({ label, status: reply.status, contentType: reply.contentType, kind: classify(reply.text, reply.json), bodySniff: sniff(reply.text) });
+    } catch {
+      rows.push({ label, status: null, contentType: "", kind: "network_error", bodySniff: "" });
+    }
+  }
+  return rows;
 }
