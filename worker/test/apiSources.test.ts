@@ -10,7 +10,7 @@ import { searchQuery } from "../src/query";
 import { SiteBlocked } from "../src/web";
 import * as wggesucht from "../src/wggesucht";
 
-const FIXTURES = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "tests", "fixtures");
+const FIXTURES = join(dirname(fileURLToPath(import.meta.url)), "fixtures");
 const fixture = (name: string): string => readFileSync(join(FIXTURES, name), "utf8");
 const json = (name: string) => JSON.parse(fixture(name));
 const AD_URL = "https://www.kleinanzeigen.de/s-anzeige/x/3572361130-203-3396";

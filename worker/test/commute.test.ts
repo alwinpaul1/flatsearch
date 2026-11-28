@@ -5,7 +5,7 @@ import { expect, test } from "vitest";
 
 import * as commute from "../src/commute";
 
-const FIXTURES = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "tests", "fixtures");
+const FIXTURES = join(dirname(fileURLToPath(import.meta.url)), "fixtures");
 const fixture = (name: string) =>
   JSON.parse(readFileSync(join(FIXTURES, name), "utf8"));
 const DAY = "2027-01-12";

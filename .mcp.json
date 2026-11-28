@@ -1,8 +1,11 @@
 {
   "mcpServers": {
     "flatsearch": {
-      "command": "uv",
-      "args": ["run", "flatsearch"]
+      "type": "http",
+      "url": "https://flatsearch.alwinpaul.me/mcp",
+      "headers": {
+        "Authorization": "Bearer ${FLATSEARCH_MCP_KEY}"
+      }
     }
   }
 }

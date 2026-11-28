@@ -9,7 +9,7 @@ import { searchQuery } from "../src/query";
 import { adId, siteForUrl } from "../src/sites";
 import * as wggesucht from "../src/wggesucht";
 
-const FIXTURES = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "tests", "fixtures");
+const FIXTURES = join(dirname(fileURLToPath(import.meta.url)), "fixtures");
 const fixture = (name: string): string =>
   readFileSync(join(FIXTURES, name), "utf8");
 
