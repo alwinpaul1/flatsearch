@@ -191,6 +191,17 @@ test("WG does not refresh: a 401 asks for a new upload and no refresh call is ma
   expect(calls.some((c) => c.method === "PUT" || c.url.includes("sessions"))).toBe(false);
 });
 
+test("KA reading a conversation falls back to GET when the gateway refuses PATCH with 405", async () => {
+  const { service, calls } = await connected((call) => {
+    if (call.method === "PATCH") return { status: 405, json: { error: "Method Not Allowed" } };
+    return { json: { id: "abc:1", messages: [{ messageId: "m1", text: "Hallo", boundness: "INBOUND" }] } };
+  });
+  const thread = await service.getConversation("kleinanzeigen", "abc:1");
+  expect(thread.messages[0].text).toBe("Hallo");
+  expect(calls.map((c) => c.method)).toEqual(["PATCH", "GET"]);
+  expect(calls[1].url).toBe("https://gateway.kleinanzeigen.de/messagebox/api/users/777/conversations/abc%3A1?contentWarnings=true");
+});
+
 test("KA endpoint mapping: inbox, read, reply, first contact with contact fields", async () => {
   const { service, calls } = await connected((call) => {
     if (call.url.includes("contact-fields-v2")) return { json: { contactFields: [{ name: "phone", required: true, label: "Telefon" }, { name: "message", required: true }] } };

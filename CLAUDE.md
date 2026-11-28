@@ -12,7 +12,7 @@ There is no local server. The Python version was deleted on 2026-11-28. Commit d
 
 The repo's `.mcp.json` connects Claude Code to the Worker. It reads the key from `FLATSEARCH_MCP_KEY`, which `~/.zshrc` exports from the Keychain entry `flatsearch-mcp-key`.
 
-Run the tests with `cd worker && npm test` (vitest, 180 passing) and `npm run typecheck`. Test fixtures are in `worker/test/fixtures`.
+Run the tests with `cd worker && npm test` (vitest, 181 passing) and `npm run typecheck`. Test fixtures are in `worker/test/fixtures`.
 
 ## Tools
 

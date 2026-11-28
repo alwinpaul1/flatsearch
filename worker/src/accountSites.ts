@@ -37,6 +37,7 @@ export class TransportFailure extends SiteError {}
 export class Unauthorized extends SiteError {}
 export class NotLoggedIn extends SiteError {}
 export class ServerFailure extends SiteError {}
+export class MethodRejected extends SiteError {}
 
 export interface Reply {
   status: number;
@@ -106,6 +107,7 @@ export function interpret(reply: Reply, label: string): unknown {
   }
   if (reply.status === 429) throw new SiteError(`${label} is rate limiting this server. Wait before trying again.`);
   if (reply.status >= 500) throw new ServerFailure(`${label} answered with status ${reply.status}.`);
+  if (reply.status === 405) throw new MethodRejected(`${label} refused the request with status 405${errorHint(reply.json)}.`);
   if (reply.status >= 400) throw new SiteError(`${label} refused the request with status ${reply.status}${errorHint(reply.json)}.`);
   return reply.json;
 }
@@ -757,7 +759,13 @@ export class KaAccount implements Account<KaState> {
   }
 
   async conversation(id: string): Promise<ConversationDetail> {
-    return parseKaConversation(await this.call("PATCH", `${this.thread(id)}?contentWarnings=true`), id);
+    const path = `${this.thread(id)}?contentWarnings=true`;
+    try {
+      return parseKaConversation(await this.call("PATCH", path), id);
+    } catch (error) {
+      if (!(error instanceof MethodRejected)) throw error;
+      return parseKaConversation(await this.call("GET", path), id);
+    }
   }
 
   async reply(id: string, text: string): Promise<void> {
