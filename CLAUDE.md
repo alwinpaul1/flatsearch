@@ -10,7 +10,7 @@ All code is in `worker/`, a TypeScript Cloudflare Worker that runs at https://fl
 
 There is no local server. The Python version was deleted on 2026-11-28. Commit d91a907 is its last state, and its `src/flatsearch/wgg_account.py`, `ka_account.py` and `ka_api.py` still document the reverse-engineered endpoints.
 
-The repo's `.mcp.json` connects Claude Code to the Worker. It reads the key from `FLATSEARCH_MCP_KEY`, which `~/.zshrc` exports from the Keychain entry `flatsearch-mcp-key`.
+The repo's `.mcp.json` connects Claude Code to the Worker. Its `headersHelper` reads the key from the Keychain entry `flatsearch-mcp-key` on each connect, so it works however Claude Code was started. An `${FLATSEARCH_MCP_KEY}` header failed when Claude Code was launched outside an interactive zsh, because `~/.zshrc` never ran and the firewall answered 403.
 
 Run the tests with `cd worker && npm test` (vitest, 181 passing) and `npm run typecheck`. Test fixtures are in `worker/test/fixtures`.
 
