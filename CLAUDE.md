@@ -12,7 +12,7 @@ There is no local server. The Python version was deleted on 2026-11-28. Commit d
 
 The repo's `.mcp.json` connects Claude Code to the Worker. It reads the key from `FLATSEARCH_MCP_KEY`, which `~/.zshrc` exports from the Keychain entry `flatsearch-mcp-key`.
 
-Run the tests with `cd worker && npm test` (vitest, 170 passing) and `npm run typecheck`. Test fixtures are in `worker/test/fixtures`.
+Run the tests with `cd worker && npm test` (vitest, 179 passing) and `npm run typecheck`. Test fixtures are in `worker/test/fixtures`.
 
 ## Tools
 
@@ -44,7 +44,7 @@ The owner signs in to both sites with Google, so there is no password to automat
 
 The setup page handles session tokens, so it runs no JavaScript, loads no external assets and sends a strict hash-based CSP. Keep it that way. Do not add a React component library or any script to it.
 
-The Worker stores tokens per MCP key in that key's Durable Object. It seals them with AES-GCM under a key derived by HKDF from the Worker secret `ACCOUNT_ENC_KEY`, with `<key label>:<site>` as the additional data. The Kleinanzeigen website exposes no refresh token, so the Worker keeps the whole uploaded cookie set. Its access token lasts about an hour. When it runs out, the Worker calls `www.kleinanzeigen.de/m-access-token.json` with those cookies, the same call the website makes, and takes the new token from the `authorization` response header and its expiry from the `expiration` field. A session that does carry a refresh token renews with `POST gateway.kleinanzeigen.de/auth/refresh` instead. The owner uploads again only when Kleinanzeigen ends the website session itself.
+The Worker stores tokens per MCP key in that key's Durable Object. It seals them with AES-GCM under a key derived by HKDF from the Worker secret `ACCOUNT_ENC_KEY`, with `<key label>:<site>` as the additional data. The Kleinanzeigen website exposes no refresh token, so the Worker keeps the whole uploaded cookie set. Its access token lasts about an hour. When it runs out, the Worker calls `www.kleinanzeigen.de/m-access-token.json` with those cookies, the same call the website makes, and takes the new token from the `authorization` response header and its expiry from the `expiration` field. This website renewal always runs first when cookies are stored. An export can also carry a `refresh_token` cookie, but the app's `POST gateway.kleinanzeigen.de/auth/refresh` rejects it, so the Worker uses that call only for a session with a refresh token and no cookies. `account_status` reports each session's renewal method and the Kleinanzeigen token's minutes to expiry. The owner uploads again only when Kleinanzeigen ends the website session itself.
 
 WG-Gesucht has no renewal call. Its uploaded cookies include `login_token`, the site's long-lived remember-me cookie, and the Worker saves every cookie the site sets on a page fetch, so the stored session stays current until WG-Gesucht logs the owner out.
 
@@ -72,7 +72,7 @@ Deploy the Worker from the VPS, not from the Mac. `worker/wrangler.jsonc` is git
 
 After a deploy, call the changed tool once and check that it returns the new behaviour. On 2026-11-28 the Worker kept serving the old code after a deploy that reported success. An identical second deploy fixed it.
 
-Manage MCP keys on the VPS with `node scripts/keys.mjs add|revoke|list <label>`. The owner's key has the label `alwin`. The var `DIAGNOSTIC_KEYS` lists the key labels allowed to call the diagnostic tools. `diagnostic_probe` checks whether the Worker's Cloudflare egress reaches the site APIs, and `diagnostic_wg_session` and `diagnostic_wg_structure` check the stored WG-Gesucht session.
+Manage MCP keys on the VPS with `node scripts/keys.mjs add|revoke|list <label>`. The owner's key has the label `alwin`. The var `DIAGNOSTIC_KEYS` lists the key labels allowed to call the diagnostic tools. `diagnostic_probe` checks whether the Worker's Cloudflare egress reaches the site APIs, `diagnostic_wg_session` and `diagnostic_wg_structure` check the stored WG-Gesucht session, and `diagnostic_ka_renew` forces a Kleinanzeigen renewal and reports only the outcome.
 
 ## Cloudflare resources
 

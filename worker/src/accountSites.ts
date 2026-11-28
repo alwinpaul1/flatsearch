@@ -688,7 +688,7 @@ export class KaAccount implements Account<KaState> {
   }
 
   async refresh(): Promise<void> {
-    if (!this.state.refresh_token && this.state.cookies) return this.renewFromWebsite();
+    if (this.state.cookies) return this.renewFromWebsite();
     if (!this.state.refresh_token) throw new NotLoggedIn(`The Kleinanzeigen session has expired and no refresh token is stored. ${LOGIN_HINT}`);
     const reply = await exchange(this.io.fetcher, "POST", `${KA_GATEWAY}/auth/refresh`, this.headers(null), { refreshToken: this.state.refresh_token });
     if (reply.text.slice(0, 20000).includes("invalid_grant") || [400, 401, 403].includes(reply.status)) {

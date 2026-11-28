@@ -123,6 +123,14 @@ export function registerAccountTools(server: McpServer, service: AccountService,
       annotations: { readOnlyHint: true, openWorldHint: true },
     }, () => respond(async () => ({ rows: await service.wgSessionProbe() })));
 
+    server.registerTool("diagnostic_ka_renew", {
+      title: "Owner diagnostic: renew Kleinanzeigen now",
+      description: "Owner only. Renews the stored Kleinanzeigen session immediately, the same way the 30-minute background job does, and "
+        + "reports whether it worked, which way it renewed and the new expiry in minutes. Returns no token.",
+      inputSchema: accountInputs.probe,
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
+    }, () => respond(async () => ({ ...(await service.renewKleinanzeigenNow()) })));
+
     server.registerTool("diagnostic_wg_structure", {
       title: "Owner diagnostic: WG message page structure",
       description: "Owner only. Fetches the stored WG-Gesucht session's message list and one thread and reports only their structure: status, "

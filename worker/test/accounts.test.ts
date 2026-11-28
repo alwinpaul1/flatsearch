@@ -420,3 +420,23 @@ test("keepAlive reports an ended session and skips sites that are not connected"
   expect(await empty.keepAlive()).toEqual({});
   expect(calls).toHaveLength(0);
 });
+
+test("renewKleinanzeigenNow forces a website renewal and reports only the outcome", async () => {
+  const fresh = fakeJwt({ exp: 5_003_600 });
+  const { service, calls } = await kaWebsiteSession(() => ({ json: { expiration: 5_003_600_000 }, headers: { authorization: `Bearer ${fresh}` } }));
+  const result = await service.renewKleinanzeigenNow();
+  expect(result).toEqual({ renewed: true, source: "website", expires_in_minutes: 60 });
+  expect(JSON.stringify(result)).not.toContain(fresh);
+  expect(calls.map((c) => c.url)).toEqual(["https://www.kleinanzeigen.de/m-access-token.json"]);
+});
+
+test("KA renews from the website first when cookies are stored, even if a refresh token came with them", async () => {
+  const storage = memoryStorage();
+  await storage.put("vault:kleinanzeigen", await seal(SECRET, "me", "kleinanzeigen",
+    { access_token: fakeJwt({ exp: 100 }), refresh_token: "web-refresh", user_id: "777", expires_at: 100, cookies: "ekSession=s1" }));
+  const fresh = fakeJwt({ exp: 5_003_600 });
+  const { fetcher, calls } = scriptedFetch(() => ({ json: { expiration: 5_003_600_000 }, headers: { authorization: `Bearer ${fresh}` } }));
+  const service = new AccountService({ storage, index: memoryIndex(), label: "me", secret: SECRET, fetcher, now: () => 5_000_000_000 });
+  expect(await service.renewKleinanzeigenNow()).toMatchObject({ renewed: true, source: "website" });
+  expect(calls.map((c) => c.url)).toEqual(["https://www.kleinanzeigen.de/m-access-token.json"]);
+});

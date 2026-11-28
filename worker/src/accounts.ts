@@ -88,6 +88,17 @@ export class AccountService {
     return new KaAccount(state, io, (next) => this.store(site, next), this.deps.kaVersion);
   }
 
+  renewKleinanzeigenNow(): Promise<{ renewed: true; source: "website" | "refresh_token"; expires_in_minutes: number | null }> {
+    return this.serial("kleinanzeigen", async () => {
+      const account = await this.account("kleinanzeigen");
+      if (!(account instanceof KaAccount)) throw new AccountToolError("Kleinanzeigen is not connected.");
+      const source = account.state.cookies ? "website" : "refresh_token";
+      await account.refresh();
+      const expires = account.state.expires_at;
+      return { renewed: true, source, expires_in_minutes: expires ? Math.round((expires - this.now() / 1000) / 60) : null };
+    });
+  }
+
   keepAlive(): Promise<Partial<Record<SiteName, KeepAliveResult>>> {
     return Promise.all(SITES.map(async (site): Promise<[SiteName, KeepAliveResult | null]> => {
       if ((await this.deps.storage.get(`vault:${site}`)) === undefined) return [site, null];
@@ -115,7 +126,10 @@ export class AccountService {
       }
       try {
         const state = await this.load<WgState | KaState>(site);
-        sites[site] = { connected: true, user_id: state?.user_id ?? null, saved_at: state?.saved_at ?? null };
+        const ka = site === "kleinanzeigen" ? (state as KaState | null) : null;
+        const renewal = ka ? (ka.cookies ? "website" : ka.refresh_token ? "refresh_token" : "none") : "website_cookies";
+        const expires = ka?.expires_at ? Math.round((ka.expires_at - this.now() / 1000) / 60) : null;
+        sites[site] = { connected: true, user_id: state?.user_id ?? null, saved_at: state?.saved_at ?? null, renewal, ...(ka ? { expires_in_minutes: expires } : {}) };
       } catch (error) {
         sites[site] = { connected: false, problem: error instanceof VaultError ? error.message : "unreadable" };
       }
