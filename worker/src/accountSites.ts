@@ -25,6 +25,7 @@ const MAX_BODY_CHARS = 3 * 1024 * 1024;
 const MAX_CONTACT_FIELDS = 40;
 const TIMEOUT_MS = 30_000;
 const EXPIRY_MARGIN_SECONDS = 60;
+export const KEEPALIVE_RENEW_SECONDS = 35 * 60;
 const KA_ID = /^[A-Za-z0-9:_.-]{1,120}$/;
 const WG_ID = /^\d{1,20}$/;
 const AD_ID = /^\d{6,12}$/;
@@ -42,6 +43,8 @@ export interface Reply {
   server: string;
   text: string;
   json: unknown;
+  headers: Headers;
+  setCookies: string[];
 }
 
 export async function exchange(fetcher: Fetcher, method: string, url: string, headers: Record<string, string>, payload?: unknown): Promise<Reply> {
@@ -65,7 +68,29 @@ export async function exchange(fetcher: Fetcher, method: string, url: string, he
   } catch {
     json = undefined;
   }
-  return { status: response.status, contentType: response.headers.get("content-type") ?? "", server: response.headers.get("server") ?? "", text, json };
+  const setCookies = typeof response.headers.getSetCookie === "function" ? response.headers.getSetCookie() : [];
+  return {
+    status: response.status, contentType: response.headers.get("content-type") ?? "", server: response.headers.get("server") ?? "", text, json,
+    headers: response.headers, setCookies,
+  };
+}
+
+const COOKIE_PAIR = /^\s*([A-Za-z0-9!#$%&'*+.^_`|~-]+)=([\x21-\x7e]*?)\s*(?:;|$)/;
+
+export function mergeCookies(header: string, setCookies: string[]): string {
+  const jar = new Map<string, string>();
+  for (const part of header.split(";")) {
+    const at = part.indexOf("=");
+    if (at > 0) jar.set(part.slice(0, at).trim(), part.slice(at + 1).trim());
+  }
+  for (const line of setCookies) {
+    const pair = COOKIE_PAIR.exec(line);
+    if (!pair) continue;
+    const expired = /max-age=0\b/i.test(line) || /expires=[^;]*19[0-6]\d/i.test(line) || pair[2] === "";
+    if (expired) jar.delete(pair[1]);
+    else jar.set(pair[1], pair[2].replace(/^"|"$/g, ""));
+  }
+  return [...jar].map(([name, value]) => `${name}=${value}`).join("; ");
 }
 
 const BLOCK_WORDS = /captcha|access denied|akamai|cloudflare|bot/i;
@@ -193,6 +218,7 @@ export interface WgState {
 
 export interface KaState {
   access_token?: string;
+  cookies?: string;
   refresh_token?: string;
   user_id: string;
   expires_at?: number | null;
@@ -206,6 +232,7 @@ export interface Account<S> {
   conversation(id: string): Promise<ConversationDetail>;
   reply(id: string, text: string): Promise<void>;
   contact(adId: string, text: string, fields: Record<string, string>): Promise<string | null>;
+  keepAlive(): Promise<void>;
   logout(): Promise<void>;
 }
 
@@ -294,9 +321,18 @@ export class WgAccount implements Account<WgState> {
     };
   }
 
+  private async absorb(reply: Reply): Promise<void> {
+    if (!reply.setCookies.length || !this.state.cookies) return;
+    const merged = mergeCookies(this.state.cookies, reply.setCookies);
+    if (merged === this.state.cookies) return;
+    this.state = { ...this.state, cookies: merged, saved_at: new Date(this.io.now()).toISOString() };
+    await this.persist(this.state);
+  }
+
   private async csrf(): Promise<string> {
     const reply = await exchange(this.io.fetcher, "GET", `${WG_BASE}/nachrichten.html`,
       { Accept: "text/html", "User-Agent": WG_PAGE_USER_AGENT, Cookie: this.state.cookies ?? "" });
+    if (reply.status === 200) await this.absorb(reply);
     if (reply.status !== 200) throw new NotLoggedIn(`The WG-Gesucht session has expired. ${LOGIN_HINT}`);
     const found = wgCsrfFromPage(reply.text);
     if (!found) throw new SiteError("WG-Gesucht did not hand out a form token, so nothing was sent. Connect the account again.");
@@ -321,6 +357,7 @@ export class WgAccount implements Account<WgState> {
   private async page(path: string): Promise<string> {
     const reply = await exchange(this.io.fetcher, "GET", `${WG_BASE}/${path}`,
       { Accept: "text/html", "User-Agent": WG_PAGE_USER_AGENT, Cookie: this.state.cookies ?? "" });
+    if (reply.status === 200) await this.absorb(reply);
     if (reply.status !== 200) {
       if (reply.status === 429) throw new SiteError("WG-Gesucht is rate limiting this server. Wait before trying again.");
       if (reply.status === 403) throw new SiteBlocked("WG-Gesucht answered with a block page. Do not retry; this server never bypasses it.");
@@ -329,6 +366,10 @@ export class WgAccount implements Account<WgState> {
     }
     if (!/data-csrf_token=|name=["']csrf_token["']/.test(reply.text)) throw new NotLoggedIn(`The WG-Gesucht session has expired. ${LOGIN_HINT}`);
     return reply.text;
+  }
+
+  async keepAlive(): Promise<void> {
+    await this.page("nachrichten.html");
   }
 
   async conversations(page: number, limit: number): Promise<ConversationList> {
@@ -627,7 +668,27 @@ export class KaAccount implements Account<KaState> {
     this.state = next;
   }
 
+  private async renewFromWebsite(): Promise<void> {
+    const cookies = this.state.cookies ?? "";
+    const reply = await exchange(this.io.fetcher, "GET", `${KA_BASE}/m-access-token.json`,
+      { Accept: "application/json", "User-Agent": WG_PAGE_USER_AGENT, Cookie: cookies });
+    const header = reply.status === 200 ? (reply.headers.get("authorization") ?? "") : "";
+    if (!header) {
+      if (reply.status === 429) throw new SiteError("Kleinanzeigen is rate limiting this server. Wait before trying again.");
+      if (reply.status >= 500) throw new ServerFailure(`Kleinanzeigen answered with status ${reply.status}.`);
+      throw new NotLoggedIn(`Kleinanzeigen ended the website session. ${LOGIN_HINT}`);
+    }
+    const access = tokenText(header, "access token");
+    const expiration = isObject(reply.json) && typeof reply.json.expiration === "number" ? reply.json.expiration / 1000 : jwtClaims(access).exp;
+    this.state = {
+      ...this.state, access_token: access, cookies: mergeCookies(cookies, reply.setCookies),
+      expires_at: typeof expiration === "number" ? expiration : null,
+    };
+    await this.save();
+  }
+
   async refresh(): Promise<void> {
+    if (!this.state.refresh_token && this.state.cookies) return this.renewFromWebsite();
     if (!this.state.refresh_token) throw new NotLoggedIn(`The Kleinanzeigen session has expired and no refresh token is stored. ${LOGIN_HINT}`);
     const reply = await exchange(this.io.fetcher, "POST", `${KA_GATEWAY}/auth/refresh`, this.headers(null), { refreshToken: this.state.refresh_token });
     if (reply.text.slice(0, 20000).includes("invalid_grant") || [400, 401, 403].includes(reply.status)) {
@@ -646,7 +707,7 @@ export class KaAccount implements Account<KaState> {
     const steps: [("bearer" | "belen"), boolean][] = [[first, false], [first, true], [first === "bearer" ? "belen" : "bearer", false]];
     for (const [mode, renew] of steps) {
       if (renew) {
-        if (!this.state.refresh_token) continue;
+        if (!this.state.refresh_token && !this.state.cookies) continue;
         await this.refresh();
       }
       try {
@@ -691,6 +752,11 @@ export class KaAccount implements Account<KaState> {
     const body = await this.call("POST", `/api/users/${this.state.user_id}/conversations`, payload,
       { "X-EBAYK-WENKSE-SESSION-ID": crypto.randomUUID() });
     return isObject(body) ? clean(body.id ?? body.conversationId, 120) || null : null;
+  }
+
+  async keepAlive(): Promise<void> {
+    const expires = this.state.expires_at;
+    if (!this.state.access_token || !expires || expires - this.io.now() / 1000 < KEEPALIVE_RENEW_SECONDS) await this.refresh();
   }
 
   async logout(): Promise<void> {

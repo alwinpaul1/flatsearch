@@ -5,7 +5,7 @@ import { accountInputs, markUntrusted } from "../src/accountTools";
 import { AccountService, DUPLICATE_WINDOW_MS } from "../src/accounts";
 import { allowed, runProbes } from "../src/diagnostic";
 import { fakeJwt, memoryIndex, memoryStorage, scriptedFetch, type Call } from "./helpers/memory";
-import { seal } from "../src/vault";
+import { seal, unseal } from "../src/vault";
 
 const SECRET = "k".repeat(40);
 const WG = { access_token: "wg-acc", refresh_token: "wg-ref", dev_ref_no: "dev1", user_id: "4242", client_id: "wg_desktop_website", cookies: "PHPSESSID=abc; X-Access-Token=wg-acc" };
@@ -337,4 +337,86 @@ test("account_login tells the user to upload a cookie export for both sites", as
     expect(instructions).not.toMatch(/ka-login|developer tools|paste them/);
     expect(instructions).toMatch(/Never paste a password, token or code into this chat\.$/);
   }
+});
+
+test("mergeCookies replaces, adds and deletes from Set-Cookie lines", async () => {
+  const { mergeCookies } = await import("../src/accountSites");
+  expect(mergeCookies("a=1; b=2; c=3", ["b=20; Path=/; HttpOnly", "d=4; Secure", "c=; Max-Age=0", "bad line"])).toBe("a=1; b=20; d=4");
+  expect(mergeCookies("a=1", [])).toBe("a=1");
+});
+
+async function kaWebsiteSession(answers: (call: Call) => any) {
+  const storage = memoryStorage();
+  const expired = { access_token: fakeJwt({ exp: 100 }), user_id: "777", expires_at: 100, cookies: "ekSession=s1; access_token=old" };
+  await storage.put("vault:kleinanzeigen", await seal(SECRET, "me", "kleinanzeigen", expired));
+  const { fetcher, calls } = scriptedFetch(answers);
+  const service = new AccountService({ storage, index: memoryIndex(), label: "me", secret: SECRET, fetcher, now: () => 5_000_000_000 });
+  return { service, storage, calls };
+}
+
+test("KA without a refresh token renews from m-access-token.json with the stored website cookies", async () => {
+  const fresh = fakeJwt({ exp: 5_003_600 });
+  const { service, storage, calls } = await kaWebsiteSession((call) => {
+    if (call.url.endsWith("/m-access-token.json")) {
+      return { json: { expiration: 5_003_600_000 }, headers: { authorization: `Bearer ${fresh}` }, setCookies: ["ekSession=s2; Path=/; HttpOnly"] };
+    }
+    return { json: { conversations: [] } };
+  });
+  await service.listConversations("kleinanzeigen", 1, 25);
+  expect(calls[0]).toMatchObject({ method: "GET", url: "https://www.kleinanzeigen.de/m-access-token.json" });
+  expect(calls[0].headers.Cookie).toBe("ekSession=s1; access_token=old");
+  expect(calls[1].url).toContain("https://gateway.kleinanzeigen.de/messagebox/api/users/777/conversations");
+  expect(calls[1].headers.Authorization).toBe(`Bearer ${fresh}`);
+  const saved = await unseal<Record<string, unknown>>(SECRET, "me", "kleinanzeigen", (await storage.get<string>("vault:kleinanzeigen"))!);
+  expect(saved).toMatchObject({ access_token: fresh, expires_at: 5_003_600, cookies: "ekSession=s2; access_token=old" });
+});
+
+test("KA website renewal without a token in the answer asks to connect again", async () => {
+  const { service, calls } = await kaWebsiteSession((call) => (call.url.endsWith("/m-access-token.json") ? { status: 401, text: "" } : { json: {} }));
+  await expect(service.listConversations("kleinanzeigen", 1, 25)).rejects.toThrow(/ended the website session|account_login/);
+  expect(calls.some((c) => c.url.includes("gateway.kleinanzeigen.de"))).toBe(false);
+});
+
+test("WG keeps the cookies the website sets, so the stored session stays current", async () => {
+  let page = 0;
+  const { service, calls, storage } = await connected((call) => {
+    if (call.url.endsWith("/nachrichten.html")) {
+      page += 1;
+      return { text: WG_LIST_PAGE, setCookies: page === 1 ? ["PHPSESSID=fresh; Path=/; HttpOnly"] : [] };
+    }
+    return { json: {} };
+  });
+  await service.listConversations("wggesucht", 1, 25);
+  await service.listConversations("wggesucht", 1, 25);
+  expect(calls[1].headers.Cookie).toBe("PHPSESSID=fresh; X-Access-Token=wg-acc");
+  const saved = await unseal<Record<string, unknown>>(SECRET, "me", "wggesucht", (await storage.get<string>("vault:wggesucht"))!);
+  expect(saved.cookies).toBe("PHPSESSID=fresh; X-Access-Token=wg-acc");
+});
+
+test("keepAlive renews Kleinanzeigen only when the token is close to expiry and loads the WG inbox", async () => {
+  const fresh = fakeJwt({ exp: 5_003_600 });
+  const ka = await kaWebsiteSession((call) => {
+    if (call.url.endsWith("/m-access-token.json")) return { json: { expiration: 5_003_600_000 }, headers: { authorization: `Bearer ${fresh}` } };
+    return { json: {} };
+  });
+  expect(await ka.service.keepAlive()).toEqual({ kleinanzeigen: "alive" });
+  expect(ka.calls.map((c) => c.url)).toEqual(["https://www.kleinanzeigen.de/m-access-token.json"]);
+  ka.calls.length = 0;
+  expect(await ka.service.keepAlive()).toEqual({ kleinanzeigen: "alive" });
+  expect(ka.calls).toHaveLength(0);
+
+  const both = await connected((call) => (call.url.endsWith("/nachrichten.html") ? { text: WG_LIST_PAGE } : { json: {} }));
+  expect(await both.service.keepAlive()).toEqual({ kleinanzeigen: "alive", wggesucht: "alive" });
+  expect(both.calls.map((c) => c.url)).toEqual(["https://www.wg-gesucht.de/nachrichten.html"]);
+});
+
+test("keepAlive reports an ended session and skips sites that are not connected", async () => {
+  const gone = await kaWebsiteSession(() => ({ status: 401, text: "" }));
+  expect(await gone.service.keepAlive()).toEqual({ kleinanzeigen: "ended" });
+  const down = await kaWebsiteSession(() => new Error("offline"));
+  expect(await down.service.keepAlive()).toEqual({ kleinanzeigen: "failed" });
+  const { fetcher, calls } = scriptedFetch(() => ({ json: {} }));
+  const empty = new AccountService({ storage: memoryStorage(), index: memoryIndex(), label: "me", secret: SECRET, fetcher });
+  expect(await empty.keepAlive()).toEqual({});
+  expect(calls).toHaveLength(0);
 });

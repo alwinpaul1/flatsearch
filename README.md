@@ -107,7 +107,7 @@ Both sites are signed in to with Google, which cannot be scripted, so connecting
 
 Sessions are stored per key, sealed with AES-GCM under the Worker secret `ACCOUNT_ENC_KEY`, in that key's Durable Object. Changing that secret makes every stored session unreadable. The server holds a copy of your site sessions, so it could act as your accounts if it were ever compromised.
 
-WG-Gesucht is read and written the way its website does it: the inbox from `nachrichten.html`, a thread from `nachricht.html?nachrichten-id=<id>`, and sends through `/ajax/conversations.php` with the form token the site embeds in its pages. Times are the site's relative text ("vor 4 Stunden"). Kleinanzeigen uses the app's messaging gateway (`gateway.kleinanzeigen.de`); a session with only an access token lasts about an hour, then upload again.
+WG-Gesucht is read and written the way its website does it: the inbox from `nachrichten.html`, a thread from `nachricht.html?nachrichten-id=<id>`, and sends through `/ajax/conversations.php` with the form token the site embeds in its pages. Times are the site's relative text ("vor 4 Stunden"). Kleinanzeigen uses the app's messaging gateway (`gateway.kleinanzeigen.de`). Its access token lasts about an hour, and the Worker renews it from `www.kleinanzeigen.de/m-access-token.json` with the uploaded cookies, as the website does. A background job runs every 30 minutes for each key with a stored session: it renews the Kleinanzeigen token before it expires and loads the WG-Gesucht inbox, so neither session sits idle. Both sites need a new upload only when the site itself ends the session.
 
 ### Rules the tools enforce
 

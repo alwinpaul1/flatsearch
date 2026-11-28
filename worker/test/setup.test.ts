@@ -123,7 +123,7 @@ test("kleinanzeigen: an uploaded cookie export is accepted and user_id is fetche
   expect(calls[0].headers.Cookie).toContain(`access_token=${jwtAccess}`);
   const blob = await storage.get<string>("vault:kleinanzeigen");
   expect(blob).not.toContain(jwtAccess);
-  expect(await unseal(SECRET, "me", "kleinanzeigen", blob!)).toMatchObject({ access_token: jwtAccess, user_id: "777", expires_at: 2_000_000_000 });
+  expect(await unseal(SECRET, "me", "kleinanzeigen", blob!)).toMatchObject({ access_token: jwtAccess, user_id: "777", expires_at: 2_000_000_000, cookies: `access_token=${jwtAccess}` });
 });
 
 test("kleinanzeigen: an invalid or expired uploaded session is refused and nothing is stored", async () => {

@@ -44,7 +44,11 @@ The owner signs in to both sites with Google, so there is no password to automat
 
 The setup page handles session tokens, so it runs no JavaScript, loads no external assets and sends a strict hash-based CSP. Keep it that way. Do not add a React component library or any script to it.
 
-The Worker stores tokens per MCP key in that key's Durable Object. It seals them with AES-GCM under a key derived by HKDF from the Worker secret `ACCOUNT_ENC_KEY`, with `<key label>:<site>` as the additional data. WG-Gesucht refreshes with `PUT /api/sessions/users/{id}` and Kleinanzeigen with `POST gateway.kleinanzeigen.de/auth/refresh`. The Kleinanzeigen website exposes no refresh token, so a session uploaded from it holds only an access token. That session lasts about an hour, and then the owner uploads again.
+The Worker stores tokens per MCP key in that key's Durable Object. It seals them with AES-GCM under a key derived by HKDF from the Worker secret `ACCOUNT_ENC_KEY`, with `<key label>:<site>` as the additional data. The Kleinanzeigen website exposes no refresh token, so the Worker keeps the whole uploaded cookie set. Its access token lasts about an hour. When it runs out, the Worker calls `www.kleinanzeigen.de/m-access-token.json` with those cookies, the same call the website makes, and takes the new token from the `authorization` response header and its expiry from the `expiration` field. A session that does carry a refresh token renews with `POST gateway.kleinanzeigen.de/auth/refresh` instead. The owner uploads again only when Kleinanzeigen ends the website session itself.
+
+WG-Gesucht has no renewal call. Its uploaded cookies include `login_token`, the site's long-lived remember-me cookie, and the Worker saves every cookie the site sets on a page fetch, so the stored session stays current until WG-Gesucht logs the owner out.
+
+A Durable Object alarm keeps both sessions in use. Each key's object arms it on the first request or upload while a session is stored, and it fires every 30 minutes. A run renews the Kleinanzeigen token once it has under 35 minutes left and loads the WG-Gesucht inbox page, then logs `keepalive key=<label> kleinanzeigen=<alive|ended|failed> wggesucht=<...>`. The alarm stops once every stored session has ended, and the next request or upload arms it again.
 
 The owner accepted one trade-off. The server holds a copy of the site sessions, so anyone who compromised it could act as those accounts. In exchange, any laptop works with only the MCP key.
 

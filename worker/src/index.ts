@@ -29,6 +29,8 @@ const SECURITY_HEADERS: Record<string, string> = {
 const FORWARDED_HEADERS = ["Content-Type", "Accept", "Mcp-Session-Id", "Mcp-Protocol-Version", "Mcp-Method", "Mcp-Name", "Last-Event-ID"];
 const LOCAL_HOSTS = ["localhost", "127.0.0.1", "[::1]"];
 const throttle = new FailedAuthThrottle();
+const KEEPALIVE_MS = 30 * 60 * 1000;
+const OWNER_KEY = "keepalive-owner";
 
 const csv = (value: string | undefined): string[] => (value ?? "").split(",").map((v) => v.trim().toLowerCase()).filter(Boolean);
 
@@ -83,12 +85,31 @@ export class FlatsearchSession extends DurableObject<Env> {
     });
   }
 
+  private async armKeepAlive(owner: string): Promise<void> {
+    if ((await this.ctx.storage.get(OWNER_KEY)) !== owner) await this.ctx.storage.put(OWNER_KEY, owner);
+    const stored = await this.ctx.storage.list({ prefix: "vault:", limit: 1 });
+    if (stored.size && (await this.ctx.storage.getAlarm()) === null) await this.ctx.storage.setAlarm(Date.now() + KEEPALIVE_MS);
+  }
+
+  override async alarm(): Promise<void> {
+    const owner = await this.ctx.storage.get<string>(OWNER_KEY);
+    if (!owner || !LABEL_PATTERN.test(owner)) return;
+    const results = await this.accounts(owner).keepAlive();
+    console.log(`keepalive key=${owner} ${Object.entries(results).map(([site, result]) => `${site}=${result}`).join(" ") || "no sessions"}`);
+    if (Object.values(results).some((result) => result !== "ended")) await this.ctx.storage.setAlarm(Date.now() + KEEPALIVE_MS);
+  }
+
   override async fetch(request: Request): Promise<Response> {
     try {
       const owner = request.headers.get(OWNER_HEADER) ?? "";
       if (!LABEL_PATTERN.test(owner)) return reply(500, "internal error");
       const path = new URL(request.url).pathname;
-      if (path.startsWith(ACCOUNT_PREFIX)) return await this.accounts(owner).setupPage(request, path.slice(ACCOUNT_PREFIX.length));
+      if (path.startsWith(ACCOUNT_PREFIX)) {
+        const page = await this.accounts(owner).setupPage(request, path.slice(ACCOUNT_PREFIX.length));
+        await this.armKeepAlive(owner);
+        return page;
+      }
+      this.ctx.waitUntil(this.armKeepAlive(owner).catch(() => undefined));
       const handler = createMcpHandler(() => buildServer(this.env, owner, manifest.version, this.sessions, this.accounts(owner)), {
         route: ROUTE, corsOptions: false, allowedOriginHostnames: "*",
         onerror: (error) => console.error(`mcp error: ${failure(error)}`),

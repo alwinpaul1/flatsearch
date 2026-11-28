@@ -28,7 +28,15 @@ export interface Call {
   body: any;
 }
 
-export function scriptedFetch(answers: (call: Call) => { status?: number; json?: unknown; text?: string } | Error): { fetcher: typeof fetch; calls: Call[] } {
+export interface Answer {
+  status?: number;
+  json?: unknown;
+  text?: string;
+  headers?: Record<string, string>;
+  setCookies?: string[];
+}
+
+export function scriptedFetch(answers: (call: Call) => Answer | Error): { fetcher: typeof fetch; calls: Call[] } {
   const calls: Call[] = [];
   const fetcher = (async (input: any, init: any = {}) => {
     const call: Call = {
@@ -39,7 +47,9 @@ export function scriptedFetch(answers: (call: Call) => { status?: number; json?:
     const answer = answers(call);
     if (answer instanceof Error) throw answer;
     const text = answer.text ?? (answer.json === undefined ? "" : JSON.stringify(answer.json));
-    return new Response(text, { status: answer.status ?? 200, headers: { "content-type": answer.json === undefined ? "text/html" : "application/json" } });
+    const headers = new Headers({ "content-type": answer.json === undefined ? "text/html" : "application/json", ...(answer.headers ?? {}) });
+    for (const line of answer.setCookies ?? []) headers.append("set-cookie", line);
+    return new Response(text, { status: answer.status ?? 200, headers });
   }) as typeof fetch;
   return { fetcher, calls };
 }

@@ -231,7 +231,7 @@ export async function handleSetup(request: Request, token: string, deps: SetupDe
       const access = jar.get("access_token");
       if (!access) throw new SiteError("The file has no access_token cookie for www.kleinanzeigen.de. Sign in and export again.");
       const userId = await kaFetchUserId(io, deps.kaVersion, jar);
-      await deps.saveKa(kaStateFromImport({ access_token: access, refresh_token: jar.get("refresh_token"), user_id: userId }));
+      await deps.saveKa({ ...kaStateFromImport({ access_token: access, refresh_token: jar.get("refresh_token"), user_id: userId }), cookies: jar.header });
     } else {
       if (!cookiesText) throw new SiteError("Choose your EditThisCookie export file, then press Connect.");
       await deps.saveWg(await wgSessionFromCookies(io, cookiesFromExport(cookiesText, WG_HOST)));
