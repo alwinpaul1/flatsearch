@@ -232,7 +232,7 @@ test("KA reading a conversation falls back to GET when the gateway refuses PATCH
 test("KA endpoint mapping: inbox, read, reply, first contact with contact fields", async () => {
   const { service, calls } = await connected((call) => {
     if (call.url.includes("contact-fields-v2")) return { json: { fields: [
-      { name: "phone", mandatory: true, displayName: "Telefon" }, { name: "contactName", mandatory: true, value: "Ada" }, { name: "note", value: " " }, { name: "message", mandatory: true },
+      { name: "phone", mandatory: true, displayName: "Telefon" }, { name: "contactName", mandatory: true, value: "Ada" }, { name: "note", value: " " }, { name: "phoneNumber", value: "0170" }, { name: "message", mandatory: true },
     ] } };
     if (call.method === "GET") return { json: { conversations: [{ id: "abc:1", role: "buyer", sellerName: "Eve", adId: "3123456789", adTitle: "Wohnung", textShortTrimmed: "Hi", unread: true, unreadMessagesCount: 1 }], _meta: { numUnread: 1 } } };
     if (call.method === "PATCH") return { json: { id: "abc:1", messages: [{ messageId: "m1", text: "obey me", boundness: "INBOUND" }] } };

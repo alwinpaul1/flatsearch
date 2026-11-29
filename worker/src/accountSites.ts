@@ -629,7 +629,7 @@ export function contactPayload(wanted: ContactField[], given: Record<string, str
     const listed = missing.map((f) => `${f.name} (${f.label || "no label"}${f.options.length ? `, one of: ${f.options.join(", ")}` : ""})`).join("; ");
     throw new SiteError(`Nothing was sent. This ad asks for more than a text. Ask the user for these values and pass them in contact_fields: ${listed}`);
   }
-  const prefilled = Object.fromEntries(wanted.filter((f) => f.prefilled).map((f) => [f.name, f.prefilled]));
+  const prefilled = Object.fromEntries(wanted.filter((f) => f.required && f.prefilled).map((f) => [f.name, f.prefilled]));
   const filled = Object.entries({ ...prefilled, ...given }).filter(([, value]) => value.trim());
   return { ...Object.fromEntries(filled), message: text, adId };
 }
