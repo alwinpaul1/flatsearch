@@ -32,6 +32,7 @@ export const accountInputs = {
       .describe("Extra fields the ad asks for, only values the user gave. Kleinanzeigen lists the required ones when they are missing."),
   }),
   probe: z.object({}),
+  adProbe: z.object({ ad: z.string().min(1).max(2048).describe("Kleinanzeigen ad URL or numeric ad id.") }),
 };
 
 const SEND_HINT = " Sends a real message: requires confirm=true after the user approved the exact text and recipient. "
@@ -138,6 +139,14 @@ export function registerAccountTools(server: McpServer, service: AccountService,
       inputSchema: accountInputs.probe,
       annotations: { readOnlyHint: true, openWorldHint: true },
     }, () => respond(async () => ({ ...(await service.kaSessionProbe() as Record<string, unknown>) })));
+
+    server.registerTool("diagnostic_ka_contact_fields", {
+      title: "Owner diagnostic: Kleinanzeigen contact fields",
+      description: "Owner only. Reads the contact form fields of one Kleinanzeigen ad with the stored session, the read-only request that "
+        + "precedes a first contact, and reports each field's name, whether it is required and whether a value is prefilled. Sends nothing and returns no values.",
+      inputSchema: accountInputs.adProbe,
+      annotations: { readOnlyHint: true, openWorldHint: true },
+    }, ({ ad }) => respond(() => service.kaContactFieldsProbe(ad)));
 
     server.registerTool("diagnostic_wg_structure", {
       title: "Owner diagnostic: WG message page structure",

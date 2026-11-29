@@ -784,12 +784,12 @@ export class KaAccount implements Account<KaState> {
 
   async contactFields(adId: string): Promise<ContactField[]> {
     if (!AD_ID.test(adId)) throw new SiteError("The ad has no Kleinanzeigen ad id.");
-    return parseContactFields(await this.call("GET", `/api/users/${this.state.user_id}/ad-metadata/${adId}/contact-fields-v2`));
+    return parseContactFields(await this.call("GET", `/messagebox/api/users/${this.state.user_id}/ad-metadata/${adId}/contact-fields-v2`));
   }
 
   async contact(adId: string, text: string, fields: Record<string, string>): Promise<string | null> {
     const payload = contactPayload(await beforeSend(() => this.contactFields(adId)), fields, text, adId);
-    const body = await this.call("POST", `/api/users/${this.state.user_id}/conversations`, payload,
+    const body = await this.call("POST", `/messagebox/api/users/${this.state.user_id}/conversations`, payload,
       { "X-EBAYK-WENKSE-SESSION-ID": crypto.randomUUID() });
     return isObject(body) ? clean(body.id ?? body.conversationId, 120) || null : null;
   }

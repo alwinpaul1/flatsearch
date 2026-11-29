@@ -254,8 +254,23 @@ test("KA endpoint mapping: inbox, read, reply, first contact with contact fields
   const sent = await service.contact("kleinanzeigen", "https://www.kleinanzeigen.de/s-anzeige/titel/3123456789-203-3331", "Hi", true, { phone: "0151" });
   expect(sent).toMatchObject({ conversation_id: "new:1" });
   const last = calls[calls.length - 1];
-  expect(last).toMatchObject({ method: "POST", url: "https://gateway.kleinanzeigen.de/api/users/777/conversations", body: { message: "Hi", adId: "3123456789", phone: "0151" } });
+  expect(last).toMatchObject({ method: "POST", url: "https://gateway.kleinanzeigen.de/messagebox/api/users/777/conversations", body: { message: "Hi", adId: "3123456789", phone: "0151" } });
   expect(last.headers["X-EBAYK-WENKSE-SESSION-ID"]).toBeTruthy();
+  expect(calls.filter((c) => c.url.includes("contact-fields-v2")).map((c) => c.url))
+    .toContain("https://gateway.kleinanzeigen.de/messagebox/api/users/777/ad-metadata/3123456789/contact-fields-v2");
+  expect(calls.filter((c) => !c.url.startsWith("https://gateway.kleinanzeigen.de/messagebox/"))).toEqual([]);
+});
+
+test("the contact fields diagnostic reads the form without sending and returns no values", async () => {
+  const { service, calls } = await connected(() => ({ json: { contactFields: [
+    { name: "contactName", required: true, label: "Name", value: "Private Person" }, { name: "phone", required: false, options: ["a", "b"] },
+  ] } }));
+  const result = await service.kaContactFieldsProbe("https://www.kleinanzeigen.de/s-anzeige/titel/3123456789-203-3331");
+  expect(result).toEqual({ ad_id: "3123456789", readable: true, fields: [
+    { name: "contactName", required: true, options: 0, prefilled: true }, { name: "phone", required: false, options: 2, prefilled: false },
+  ] });
+  expect(JSON.stringify(result)).not.toContain("Private Person");
+  expect(calls.map((c) => c.method)).toEqual(["GET"]);
 });
 
 test("KA falls back to the app-credential headers when bearer is rejected, then remembers it", async () => {

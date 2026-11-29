@@ -12,7 +12,7 @@ There is no local server. The Python version was deleted on 2026-11-28. Commit d
 
 The repo's `.mcp.json` connects Claude Code to the Worker. Its `headersHelper` reads the key from the Keychain entry `flatsearch-mcp-key` on each connect, so it works however Claude Code was started. An `${FLATSEARCH_MCP_KEY}` header failed when Claude Code was launched outside an interactive zsh, because `~/.zshrc` never ran and the firewall answered 403.
 
-Run the tests with `cd worker && npm test` (vitest, 189 passing) and `npm run typecheck`. Test fixtures are in `worker/test/fixtures`.
+Run the tests with `cd worker && npm test` (vitest, 190 passing) and `npm run typecheck`. Test fixtures are in `worker/test/fixtures`.
 
 ## Tools
 
@@ -72,7 +72,9 @@ Deploy the Worker from the VPS, not from the Mac. `worker/wrangler.jsonc` is git
 
 After a deploy, call the changed tool once and check that it returns the new behaviour. On 2026-11-28 the Worker kept serving the old code after a deploy that reported success. An identical second deploy fixed it.
 
-Manage MCP keys on the VPS with `node scripts/keys.mjs add|revoke|list <label>`. The owner's key has the label `alwin`. The var `DIAGNOSTIC_KEYS` lists the key labels allowed to call the diagnostic tools. `diagnostic_probe` checks whether the Worker's Cloudflare egress reaches the site APIs, `diagnostic_wg_session` and `diagnostic_wg_structure` check the stored WG-Gesucht session, `diagnostic_ka_renew` forces a Kleinanzeigen renewal and reports only the outcome, and `diagnostic_ka_session` replays the stored Kleinanzeigen cookies against the token endpoint and two pages and reports statuses and cookie names only.
+Manage MCP keys on the VPS with `node scripts/keys.mjs add|revoke|list <label>`. The owner's key has the label `alwin`. The var `DIAGNOSTIC_KEYS` lists the key labels allowed to call the diagnostic tools. `diagnostic_probe` checks whether the Worker's Cloudflare egress reaches the site APIs, `diagnostic_wg_session` and `diagnostic_wg_structure` check the stored WG-Gesucht session, `diagnostic_ka_renew` forces a Kleinanzeigen renewal and reports only the outcome, `diagnostic_ka_session` replays the stored Kleinanzeigen cookies against the token endpoint and two pages and reports statuses and cookie names only, and `diagnostic_ka_contact_fields` reads one ad's contact form fields, the read-only request before a first contact, and reports field names only.
+
+Every Kleinanzeigen messaging path sits under `/messagebox` on the gateway, first contact and contact fields included. Any other path answers 503 "DNS failure" from the edge, the same as a path that does not exist.
 
 ## Cloudflare resources
 

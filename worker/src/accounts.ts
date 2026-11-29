@@ -106,6 +106,19 @@ export class AccountService {
     });
   }
 
+  kaContactFieldsProbe(adInput: string): Promise<Record<string, unknown>> {
+    return this.serial("kleinanzeigen", async () => {
+      const adId = this.adId("kleinanzeigen", adInput);
+      const account = await this.account("kleinanzeigen");
+      if (!(account instanceof KaAccount)) throw new AccountToolError("Kleinanzeigen is not connected.");
+      const fields = await account.contactFields(adId);
+      return {
+        ad_id: adId, readable: true,
+        fields: fields.map((field) => ({ name: field.name, required: field.required, options: field.options.length, prefilled: Boolean(field.prefilled) })),
+      };
+    });
+  }
+
   keepAlive(): Promise<Partial<Record<SiteName, KeepAliveResult>>> {
     return Promise.all(SITES.map(async (site): Promise<[SiteName, KeepAliveResult | null]> => {
       if ((await this.deps.storage.get(`vault:${site}`)) === undefined) return [site, null];
