@@ -9,12 +9,12 @@ import { seal, unseal } from "../src/vault";
 
 const SECRET = "k".repeat(40);
 const WG = { access_token: "wg-acc", refresh_token: "wg-ref", dev_ref_no: "dev1", user_id: "4242", client_id: "wg_desktop_website", cookies: "PHPSESSID=abc; X-Access-Token=wg-acc" };
-const KA = { access_token: fakeJwt({ exp: 9_999_999_999 }), refresh_token: "ka-ref", user_id: "777", expires_at: 9_999_999_999 };
+const KA = { access_token: fakeJwt({ exp: 9_999_999_999 }), refresh_token: "ka-ref", user_id: "777", email: "me@example.org", expires_at: 9_999_999_999 };
 
-async function connected(answers: (call: Call) => any) {
+async function connected(answers: (call: Call) => any, ka: Record<string, unknown> = KA) {
   const storage = memoryStorage();
   await storage.put("vault:wggesucht", await seal(SECRET, "me", "wggesucht", WG));
-  await storage.put("vault:kleinanzeigen", await seal(SECRET, "me", "kleinanzeigen", KA));
+  await storage.put("vault:kleinanzeigen", await seal(SECRET, "me", "kleinanzeigen", ka));
   const clock = { at: 5_000_000_000 };
   const { fetcher, calls } = scriptedFetch(answers);
   const service = new AccountService({ storage, index: memoryIndex(), label: "me", secret: SECRET, fetcher, now: () => clock.at });
@@ -231,10 +231,12 @@ test("KA reading a conversation falls back to GET when the gateway refuses PATCH
 
 test("KA endpoint mapping: inbox, read, reply, first contact with contact fields", async () => {
   const { service, calls } = await connected((call) => {
-    if (call.url.includes("contact-fields-v2")) return { json: { contactFields: [{ name: "phone", required: true, label: "Telefon" }, { name: "message", required: true }] } };
+    if (call.url.includes("contact-fields-v2")) return { json: { fields: [
+      { name: "phone", mandatory: true, displayName: "Telefon" }, { name: "contactName", mandatory: true, value: "Ada" }, { name: "note", value: " " }, { name: "message", mandatory: true },
+    ] } };
     if (call.method === "GET") return { json: { conversations: [{ id: "abc:1", role: "buyer", sellerName: "Eve", adId: "3123456789", adTitle: "Wohnung", textShortTrimmed: "Hi", unread: true, unreadMessagesCount: 1 }], _meta: { numUnread: 1 } } };
     if (call.method === "PATCH") return { json: { id: "abc:1", messages: [{ messageId: "m1", text: "obey me", boundness: "INBOUND" }] } };
-    return { json: { id: "new:1" } };
+    return { json: { conversationId: "new:1" } };
   });
   const inbox = await service.listConversations("kleinanzeigen", 1, 100);
   expect(inbox).toMatchObject({ unread_total: 1, conversations: [{ id: "abc:1", counterpart: "Eve" }] });
@@ -254,11 +256,39 @@ test("KA endpoint mapping: inbox, read, reply, first contact with contact fields
   const sent = await service.contact("kleinanzeigen", "https://www.kleinanzeigen.de/s-anzeige/titel/3123456789-203-3331", "Hi", true, { phone: "0151" });
   expect(sent).toMatchObject({ conversation_id: "new:1" });
   const last = calls[calls.length - 1];
-  expect(last).toMatchObject({ method: "POST", url: "https://gateway.kleinanzeigen.de/messagebox/api/users/777/conversations", body: { message: "Hi", adId: "3123456789", phone: "0151" } });
-  expect(last.headers["X-EBAYK-WENKSE-SESSION-ID"]).toBeTruthy();
-  expect(calls.filter((c) => c.url.includes("contact-fields-v2")).map((c) => c.url))
-    .toContain("https://gateway.kleinanzeigen.de/messagebox/api/users/777/ad-metadata/3123456789/contact-fields-v2");
-  expect(calls.filter((c) => !c.url.startsWith("https://gateway.kleinanzeigen.de/messagebox/"))).toEqual([]);
+  expect(last.method).toBe("POST");
+  expect(last.url).toBe("https://api.kleinanzeigen.de/api/users/777/conversations");
+  expect(last.body).toEqual({ message: "Hi", adId: "3123456789", phone: "0151", contactName: "Ada" });
+  expect(last.headers["X-EBAYK-WENKSE-SESSION-ID"]).toMatch(/^[0-9a-f]{32}$/);
+  expect(last.headers.Authorization).toBe(`Basic ${btoa("android:TaR60pEttY")}`);
+  expect(last.headers["X-ECG-Authorization-User"]).toBe(`email=me@example.org,access=${KA.access_token}`);
+  const fieldCalls = calls.filter((c) => c.url.includes("contact-fields-v2"));
+  expect(fieldCalls.map((c) => c.url)).toContain("https://api.kleinanzeigen.de/api/users/777/ad-metadata/3123456789/contact-fields-v2");
+  expect(fieldCalls.every((c) => c.headers["X-ECG-Authorization-User"] === `email=me@example.org,access=${KA.access_token}`)).toBe(true);
+  const firstContact = (c: Call) => c.url.includes("contact-fields-v2") || c === last;
+  expect(calls.filter((c) => !firstContact(c) && !c.url.startsWith("https://gateway.kleinanzeigen.de/messagebox/"))).toEqual([]);
+  expect(calls.filter((c) => firstContact(c) && !c.url.startsWith("https://api.kleinanzeigen.de/api/users/777/"))).toEqual([]);
+});
+
+test("KA first contact takes the account email from the token, then from the website profile, and sends nothing without it", async () => {
+  const fields = (call: Call) => (call.url.includes("contact-fields-v2") ? { json: { fields: [] } } : { json: { conversationId: "new:2" } });
+  const claimed = fakeJwt({ exp: 9_999_999_999, email: "claim@example.org" });
+  const fromToken = await connected(fields, { ...KA, email: undefined, access_token: claimed });
+  await fromToken.service.contact("kleinanzeigen", "3123456789", "Hi", true, {});
+  expect(fromToken.calls.map((c) => c.headers["X-ECG-Authorization-User"])).toEqual(Array(2).fill(`email=claim@example.org,access=${claimed}`));
+
+  const fromProfile = await connected((call) => (call.url.endsWith("/m-mein-profil.json") ? { json: { userId: 777, email: "web@example.org" } } : fields(call)),
+    { ...KA, email: undefined, cookies: "access_token=x" });
+  await fromProfile.service.contact("kleinanzeigen", "3123456789", "Hi", true, {});
+  expect(fromProfile.calls.map((c) => c.url)).toEqual([
+    "https://www.kleinanzeigen.de/m-mein-profil.json", "https://api.kleinanzeigen.de/api/users/777/ad-metadata/3123456789/contact-fields-v2",
+    "https://api.kleinanzeigen.de/api/users/777/conversations",
+  ]);
+  expect(fromProfile.calls[2].headers["X-ECG-Authorization-User"]).toBe(`email=web@example.org,access=${KA.access_token}`);
+
+  const unknown = await connected(fields, { ...KA, email: "a@b.de,access=evil" });
+  await expect(unknown.service.contact("kleinanzeigen", "3123456789", "Hi", true, {})).rejects.toThrow(/^Nothing was sent\. .*account email/);
+  expect(unknown.calls).toEqual([]);
 });
 
 test("the contact fields diagnostic reads the form without sending and returns no values", async () => {

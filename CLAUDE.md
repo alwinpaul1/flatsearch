@@ -12,7 +12,7 @@ There is no local server. The Python version was deleted on 2026-11-28. Commit d
 
 The repo's `.mcp.json` connects Claude Code to the Worker. Its `headersHelper` reads the key from the Keychain entry `flatsearch-mcp-key` on each connect, so it works however Claude Code was started. An `${FLATSEARCH_MCP_KEY}` header failed when Claude Code was launched outside an interactive zsh, because `~/.zshrc` never ran and the firewall answered 403.
 
-Run the tests with `cd worker && npm test` (vitest, 190 passing) and `npm run typecheck`. Test fixtures are in `worker/test/fixtures`.
+Run the tests with `cd worker && npm test` (vitest, 191 passing) and `npm run typecheck`. Test fixtures are in `worker/test/fixtures`.
 
 ## Tools
 
@@ -74,7 +74,7 @@ After a deploy, call the changed tool once and check that it returns the new beh
 
 Manage MCP keys on the VPS with `node scripts/keys.mjs add|revoke|list <label>`. The owner's key has the label `alwin`. The var `DIAGNOSTIC_KEYS` lists the key labels allowed to call the diagnostic tools. `diagnostic_probe` checks whether the Worker's Cloudflare egress reaches the site APIs, `diagnostic_wg_session` and `diagnostic_wg_structure` check the stored WG-Gesucht session, `diagnostic_ka_renew` forces a Kleinanzeigen renewal and reports only the outcome, `diagnostic_ka_session` replays the stored Kleinanzeigen cookies against the token endpoint and two pages and reports statuses and cookie names only, and `diagnostic_ka_contact_fields` reads one ad's contact form fields, the read-only request before a first contact, and reports field names only.
 
-Every Kleinanzeigen messaging path sits under `/messagebox` on the gateway, first contact and contact fields included. Any other path answers 503 "DNS failure" from the edge, the same as a path that does not exist.
+Kleinanzeigen messaging uses two hosts, as the app does. The inbox, a thread and a reply sit under `/messagebox` on `gateway.kleinanzeigen.de` with `Authorization: Bearer <token>`. Any other gateway path answers 503 "DNS failure" from the edge, the same as a path that does not exist. The contact fields and the first message go to `api.kleinanzeigen.de`: `GET /api/users/{userId}/ad-metadata/{adId}/contact-fields-v2` and `POST /api/users/{userId}/conversations`. That host takes the app's Basic credentials in `Authorization` and the user in `X-ECG-Authorization-User: email=<account email>,access=<token>`. The Worker takes the email from the stored session, then from an email claim in the token, then from `m-mein-profil.json`, and sends nothing when it finds none. The app sends a ThreatMetrix session id in `X-EBAYK-WENKSE-SESSION-ID`. The Worker cannot run that profiling, so it sends a random id of the same shape. This mapping comes from app version 2026.48.1 and no live call has confirmed it yet.
 
 ## Cloudflare resources
 

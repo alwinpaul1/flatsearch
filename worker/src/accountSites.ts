@@ -18,6 +18,7 @@ export const KA_HOST = "www.kleinanzeigen.de";
 export const KA_BASE = `https://${KA_HOST}`;
 const KA_PAGE_HOPS = 3;
 export const KA_GATEWAY = "https://gateway.kleinanzeigen.de";
+export const KA_APP_API = "https://api.kleinanzeigen.de";
 export const KA_APP_BASIC = `Basic ${btoa("android:TaR60pEttY")}`;
 export const MAX_MESSAGE_CHARS = 5000;
 export const MAX_TOKEN_CHARS = 8192;
@@ -30,6 +31,7 @@ export const KEEPALIVE_RENEW_SECONDS = 35 * 60;
 const KA_ID = /^[A-Za-z0-9:_.-]{1,120}$/;
 const WG_ID = /^\d{1,20}$/;
 const AD_ID = /^\d{6,12}$/;
+const EMAIL = /^[^\s,=@]{1,64}@[^\s,=@]{1,190}$/;
 
 export const LOGIN_HINT = "Call account_login for this site and open the returned link yourself.";
 
@@ -234,6 +236,7 @@ export interface KaState {
   cookies?: string;
   refresh_token?: string;
   user_id: string;
+  email?: string;
   expires_at?: number | null;
   auth_mode?: "bearer" | "belen";
   saved_at?: string;
@@ -609,7 +612,7 @@ export function parseContactFields(body: unknown): ContactField[] {
     const options = Array.isArray(item.options) ? item.options : Array.isArray(item.values) ? item.values : [];
     found.push({
       name, required: ["required", "mandatory", "isRequired"].some((key) => item[key] === true),
-      label: clean(pick(item, ["label", "title", "localizedLabel"]), 120),
+      label: clean(pick(item, ["label", "displayName", "title", "localizedLabel"]), 120),
       options: options.slice(0, 30).map((o) => clean(isObject(o) ? o.value : o, 60)),
       prefilled: clean(pick(item, ["value", "defaultValue", "prefilledValue"]), 200),
     });
@@ -627,7 +630,8 @@ export function contactPayload(wanted: ContactField[], given: Record<string, str
     throw new SiteError(`Nothing was sent. This ad asks for more than a text. Ask the user for these values and pass them in contact_fields: ${listed}`);
   }
   const prefilled = Object.fromEntries(wanted.filter((f) => f.prefilled).map((f) => [f.name, f.prefilled]));
-  return { ...prefilled, ...given, message: text, adId };
+  const filled = Object.entries({ ...prefilled, ...given }).filter(([, value]) => value.trim());
+  return { ...Object.fromEntries(filled), message: text, adId };
 }
 
 export function kaUserId(found: unknown): string {
@@ -641,6 +645,18 @@ export function kaClaimedUserId(access: string): string {
   for (const key of ["preferred_username", "uid", "userId", "user_id", "sub"]) {
     const found = kaUserId(claims[key]);
     if (found) return found;
+  }
+  return "";
+}
+
+export function kaEmail(found: unknown): string {
+  const text = typeof found === "string" ? found.trim() : "";
+  return EMAIL.test(text) ? text : "";
+}
+
+export function kaClaimedEmail(access: string): string {
+  for (const [key, value] of Object.entries(jwtClaims(access))) {
+    if (/(^|[/:._-])email$/i.test(key) && kaEmail(value)) return kaEmail(value);
   }
   return "";
 }
@@ -734,9 +750,48 @@ export class KaAccount implements Account<KaState> {
     if (this.state.user_id) await this.save();
   }
 
-  private async call(method: string, path: string, payload?: unknown, extra: Record<string, string> = {}): Promise<unknown> {
+  private async current(): Promise<void> {
     const expires = this.state.expires_at;
     if (!this.state.access_token || (expires && this.io.now() / 1000 > expires - EXPIRY_MARGIN_SECONDS)) await beforeSend(() => this.refresh());
+  }
+
+  private async email(): Promise<string> {
+    const known = kaEmail(this.state.email) || kaClaimedEmail(this.state.access_token ?? "");
+    if (known) return known;
+    if (this.state.cookies) {
+      const reply = await exchange(this.io.fetcher, "GET", `${KA_BASE}/m-mein-profil.json`, { ...kaHeaders(this.version), Cookie: this.state.cookies });
+      const found = kaEmail(isObject(reply.json) ? pick(reply.json, ["email", "emailAddress", "userEmail"]) : null);
+      if (found) {
+        this.state = { ...this.state, email: found };
+        await this.save();
+        return found;
+      }
+    }
+    throw new SiteError("Nothing was sent. The stored Kleinanzeigen session does not name the account email, which the app API needs to sign a first message.");
+  }
+
+  private async appCall(method: string, path: string, payload?: unknown, extra: Record<string, string> = {}): Promise<unknown> {
+    await this.current();
+    for (const renew of [false, true]) {
+      if (renew) {
+        if (!this.state.refresh_token && !this.state.cookies) break;
+        await beforeSend(() => this.refresh());
+      }
+      const headers = {
+        ...kaHeaders(this.version), Authorization: KA_APP_BASIC,
+        "X-ECG-Authorization-User": `email=${await this.email()},access=${this.state.access_token}`, ...extra,
+      };
+      try {
+        return interpret(await exchange(this.io.fetcher, method, `${KA_APP_API}${path}`, headers, payload), "Kleinanzeigen");
+      } catch (error) {
+        if (!(error instanceof Unauthorized)) throw error;
+      }
+    }
+    throw new NotLoggedIn(`Kleinanzeigen rejected the session. ${LOGIN_HINT}`);
+  }
+
+  private async call(method: string, path: string, payload?: unknown, extra: Record<string, string> = {}): Promise<unknown> {
+    await this.current();
     const first = this.state.auth_mode ?? "bearer";
     const steps: [("bearer" | "belen"), boolean][] = [[first, false], [first, true], [first === "bearer" ? "belen" : "bearer", false]];
     for (const [mode, renew] of steps) {
@@ -784,14 +839,14 @@ export class KaAccount implements Account<KaState> {
 
   async contactFields(adId: string): Promise<ContactField[]> {
     if (!AD_ID.test(adId)) throw new SiteError("The ad has no Kleinanzeigen ad id.");
-    return parseContactFields(await this.call("GET", `/messagebox/api/users/${this.state.user_id}/ad-metadata/${adId}/contact-fields-v2`));
+    return parseContactFields(await this.appCall("GET", `/api/users/${this.state.user_id}/ad-metadata/${adId}/contact-fields-v2`));
   }
 
   async contact(adId: string, text: string, fields: Record<string, string>): Promise<string | null> {
     const payload = contactPayload(await beforeSend(() => this.contactFields(adId)), fields, text, adId);
-    const body = await this.call("POST", `/messagebox/api/users/${this.state.user_id}/conversations`, payload,
-      { "X-EBAYK-WENKSE-SESSION-ID": crypto.randomUUID() });
-    return isObject(body) ? clean(body.id ?? body.conversationId, 120) || null : null;
+    const body = await this.appCall("POST", `/api/users/${this.state.user_id}/conversations`, payload,
+      { "X-EBAYK-WENKSE-SESSION-ID": crypto.randomUUID().replace(/-/g, "") });
+    return isObject(body) ? clean(body.conversationId ?? body.id, 120) || null : null;
   }
 
   async keepAlive(): Promise<void> {
