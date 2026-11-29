@@ -127,6 +127,74 @@ test("the transit API is the only host called and redirects are not followed", a
   expect(url.searchParams.get("text")).toBe("https://evil.example/?x=1&y=2#z @evil.example");
 });
 
+test("a 429 is retried once after the Retry-After delay", async () => {
+  const statuses = [429, 200];
+  const waits: number[] = [];
+  const fetcher = (async () => {
+    const status = statuses.shift()!;
+    return status === 200
+      ? new Response(JSON.stringify([{ lat: 1, lon: 2 }]), { status })
+      : new Response(null, { status, headers: { "Retry-After": "3" } });
+  }) as typeof fetch;
+  const fetchJson = commute.transitFetcher("agent", fetcher, async (ms) => void waits.push(ms));
+  await expect(fetchJson("/api/v1/geocode", { text: "x" })).resolves.toEqual([{ lat: 1, lon: 2 }]);
+  expect(waits).toEqual([3000]);
+  expect(statuses).toEqual([]);
+});
+
+test("a second 429 is reported without a further retry", async () => {
+  let calls = 0;
+  const fetcher = (async () => {
+    calls += 1;
+    return new Response(null, { status: 429 });
+  }) as typeof fetch;
+  const fetchJson = commute.transitFetcher("agent", fetcher, async () => undefined);
+  await expect(fetchJson("/api/v1/geocode", { text: "x" })).rejects.toThrow("transitous: HTTP 429");
+  expect(calls).toBe(2);
+});
+
+test("a Retry-After beyond the cap is reported without a retry", async () => {
+  let calls = 0;
+  const waits: number[] = [];
+  const fetcher = (async () => {
+    calls += 1;
+    return new Response("slow down", { status: 429, headers: { "Retry-After": "600" } });
+  }) as typeof fetch;
+  const fetchJson = commute.transitFetcher("agent", fetcher, async (ms) => void waits.push(ms));
+  await expect(fetchJson("/api/v1/geocode", { text: "x" })).rejects.toThrow("transitous: HTTP 429");
+  expect([calls, waits]).toEqual([1, []]);
+});
+
+test("one fetcher retries a 429 only once across its requests", async () => {
+  const statuses = [429, 200, 429, 200];
+  const waits: number[] = [];
+  const fetcher = (async () => {
+    const status = statuses.shift()!;
+    return status === 200 ? new Response("[]", { status }) : new Response("slow down", { status });
+  }) as typeof fetch;
+  const fetchJson = commute.transitFetcher("agent", fetcher, async (ms) => void waits.push(ms));
+  await expect(fetchJson("/api/v1/geocode", { text: "x" })).resolves.toEqual([]);
+  await expect(fetchJson("/api/v5/plan", {})).rejects.toThrow("transitous: HTTP 429");
+  expect(waits).toEqual([2000]);
+  expect(statuses).toEqual([200]);
+});
+
+test("the retry delay reads seconds and HTTP dates, defaults when missing or odd, and is null beyond the cap", () => {
+  const now = Date.parse("2026-10-21T07:28:00Z");
+  expect(commute.retryDelayMs(null)).toBe(2000);
+  expect(commute.retryDelayMs("")).toBe(2000);
+  expect(commute.retryDelayMs("soon")).toBe(2000);
+  expect(commute.retryDelayMs("-1")).toBe(2000);
+  expect(commute.retryDelayMs("0x10")).toBe(2000);
+  expect(commute.retryDelayMs("0")).toBe(0);
+  expect(commute.retryDelayMs(" 4 ")).toBe(4000);
+  expect(commute.retryDelayMs("10")).toBe(10000);
+  expect(commute.retryDelayMs("600")).toBeNull();
+  expect(commute.retryDelayMs("Wed, 21 Oct 2026 07:28:05 GMT", now)).toBe(5000);
+  expect(commute.retryDelayMs("Wed, 21 Oct 2026 07:27:00 GMT", now)).toBe(0);
+  expect(commute.retryDelayMs("Wed, 21 Oct 2026 08:28:00 GMT", now)).toBeNull();
+});
+
 test("a failing cache never fails the commute", async () => {
   const { deps } = fakes();
   deps.cacheGet = async () => { throw new Error("kv down"); };

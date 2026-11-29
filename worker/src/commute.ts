@@ -5,6 +5,9 @@ export const ATTRIBUTION = "Transitous (https://transitous.org/sources) and Open
 export const CACHE_SECONDS = 24 * 3600;
 const TIMEZONE = "Europe/Berlin";
 const TIMEOUT_MS = 25_000;
+const RETRY_DEFAULT_MS = 2_000;
+const RETRY_MAX_MS = 10_000;
+const HTTP_DATE = /^[A-Z][a-z]{2}, \d{2} [A-Z][a-z]{2} \d{4} \d{2}:\d{2}:\d{2} GMT$/;
 const COORDINATES = /^\s*(-?\d{1,2}(?:\.\d+)?)\s*,\s*(-?\d{1,3}(?:\.\d+)?)\s*$/;
 const REPLACEMENT_WORDS = /\b(SEV|EV|Ersatz\w*|Schienenersatz\w*)\b/i;
 const RAIL_LINE = /^(ICE|IC|EC|RE|RB|IRE|S|U)\s?\d/i;
@@ -50,18 +53,38 @@ export interface CommuteDeps {
 export const userAgent = (version: string, contact?: string): string =>
   `flatsearch-mcp/${version}${contact?.trim() ? ` (+${contact.trim()})` : ""}`;
 
-export function transitFetcher(agent: string, fetcher: typeof fetch = (input, init) => fetch(input, init)): FetchJson {
+export function retryDelayMs(retryAfter: string | null, now: number = Date.now()): number | null {
+  const value = retryAfter?.trim() ?? "";
+  const ms = /^\d+$/.test(value) ? Number(value) * 1000 : HTTP_DATE.test(value) ? Date.parse(value) - now : NaN;
+  if (Number.isNaN(ms)) return RETRY_DEFAULT_MS;
+  return ms > RETRY_MAX_MS ? null : Math.max(ms, 0);
+}
+
+const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+export function transitFetcher(agent: string, fetcher: typeof fetch = (input, init) => fetch(input, init),
+  wait: (ms: number) => Promise<void> = sleep): FetchJson {
+  let retried = false;
   return async (path, params) => {
-    let response: Response;
-    try {
-      response = await fetcher(`${PROVIDER.url}${path}?${new URLSearchParams(params)}`, {
-        headers: { "User-Agent": agent, Accept: "application/json" }, redirect: "manual", signal: AbortSignal.timeout(TIMEOUT_MS),
-      });
-    } catch {
-      throw new TransitError(`${PROVIDER.name}: unreachable or timed out`);
+    const send = async (): Promise<Response> => {
+      try {
+        return await fetcher(`${PROVIDER.url}${path}?${new URLSearchParams(params)}`, {
+          headers: { "User-Agent": agent, Accept: "application/json" }, redirect: "manual", signal: AbortSignal.timeout(TIMEOUT_MS),
+        });
+      } catch {
+        throw new TransitError(`${PROVIDER.name}: unreachable or timed out`);
+      }
+    };
+    let response = await send();
+    const delay = response.status === 429 && !retried ? retryDelayMs(response.headers.get("Retry-After")) : null;
+    if (delay !== null) {
+      retried = true;
+      await response.body?.cancel().catch(() => undefined);
+      await wait(delay);
+      response = await send();
     }
     if (response.status !== 200) {
-      await response.body?.cancel();
+      await response.body?.cancel().catch(() => undefined);
       throw new TransitError(`${PROVIDER.name}: HTTP ${response.status}`);
     }
     try {
