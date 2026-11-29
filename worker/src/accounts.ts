@@ -1,5 +1,5 @@
 import {
-  checkText, KaAccount, WgAccount, NotLoggedIn, ServerFailure, TransportFailure,
+  checkText, KaAccount, WgAccount, NotAttempted, NotLoggedIn, ServerFailure, TransportFailure,
   type Account, type ConversationDetail, type ConversationList, type Fetcher, type KaState, type WgState,
 } from "./accountSites";
 import { runKaSessionProbes } from "./diagnostic";
@@ -201,9 +201,13 @@ export class AccountService {
       return { result: await run(cleaned), text: cleaned };
     } catch (error) {
       if (error instanceof TransportFailure || error instanceof ServerFailure) {
-        throw new SendUncertain("Outcome unknown: the request did not get a clear answer, so the message may or may not have been sent. Read the conversation before sending anything again.");
+        console.error(`send uncertain site=${site} kind=${kind} cause=${error instanceof ServerFailure ? "server" : "transport"}`);
+        throw new SendUncertain(`Outcome unknown: ${error.message} The send request did not get a clear answer, so the message may or may not have been sent. Read the conversation before sending anything again.`);
       }
       await this.deps.storage.delete(key);
+      if (error instanceof NotAttempted) {
+        throw new AccountToolError(`Nothing was sent. A step before the send failed: ${error.message} It is safe to try again.`);
+      }
       throw error;
     }
   }

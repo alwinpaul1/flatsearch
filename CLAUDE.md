@@ -12,7 +12,7 @@ There is no local server. The Python version was deleted on 2026-11-28. Commit d
 
 The repo's `.mcp.json` connects Claude Code to the Worker. Its `headersHelper` reads the key from the Keychain entry `flatsearch-mcp-key` on each connect, so it works however Claude Code was started. An `${FLATSEARCH_MCP_KEY}` header failed when Claude Code was launched outside an interactive zsh, because `~/.zshrc` never ran and the firewall answered 403.
 
-Run the tests with `cd worker && npm test` (vitest, 181 passing) and `npm run typecheck`. Test fixtures are in `worker/test/fixtures`.
+Run the tests with `cd worker && npm test` (vitest, 189 passing) and `npm run typecheck`. Test fixtures are in `worker/test/fixtures`.
 
 ## Tools
 

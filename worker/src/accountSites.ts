@@ -38,6 +38,16 @@ export class Unauthorized extends SiteError {}
 export class NotLoggedIn extends SiteError {}
 export class ServerFailure extends SiteError {}
 export class MethodRejected extends SiteError {}
+export class NotAttempted extends SiteError {}
+
+export async function beforeSend<T>(work: () => Promise<T>): Promise<T> {
+  try {
+    return await work();
+  } catch (error) {
+    if (error instanceof TransportFailure || error instanceof ServerFailure) throw new NotAttempted(error.message);
+    throw error;
+  }
+}
 
 export interface Reply {
   status: number;
@@ -343,7 +353,7 @@ export class WgAccount implements Account<WgState> {
   }
 
   private async ajax(method: string, query: string, text: string, extra: Json = {}): Promise<unknown> {
-    const payload = { user_id: this.state.user_id, csrf_token: await this.csrf(), messages: [{ content: text, message_type: "text" }], ...extra };
+    const payload = { user_id: this.state.user_id, csrf_token: await beforeSend(() => this.csrf()), messages: [{ content: text, message_type: "text" }], ...extra };
     try {
       return interpret(await exchange(this.io.fetcher, method, `${WG_BASE}/ajax/conversations.php?${query}`, this.headers(), payload), "WG-Gesucht");
     } catch (error) {
@@ -386,7 +396,7 @@ export class WgAccount implements Account<WgState> {
   }
 
   async reply(id: string, text: string): Promise<void> {
-    const thread = await this.conversation(this.thread(id));
+    const thread = await beforeSend(() => this.conversation(this.thread(id)));
     if (!thread.ad_id) throw new SiteError("The conversation does not name its ad, so the reply cannot be addressed. Nothing was sent.");
     const query = new URLSearchParams({ action: "conversations", conversation_id: id, ad_id: thread.ad_id, conversation_ad_type: "0" });
     await this.ajax("PUT", query.toString(), text);
@@ -726,13 +736,13 @@ export class KaAccount implements Account<KaState> {
 
   private async call(method: string, path: string, payload?: unknown, extra: Record<string, string> = {}): Promise<unknown> {
     const expires = this.state.expires_at;
-    if (!this.state.access_token || (expires && this.io.now() / 1000 > expires - EXPIRY_MARGIN_SECONDS)) await this.refresh();
+    if (!this.state.access_token || (expires && this.io.now() / 1000 > expires - EXPIRY_MARGIN_SECONDS)) await beforeSend(() => this.refresh());
     const first = this.state.auth_mode ?? "bearer";
     const steps: [("bearer" | "belen"), boolean][] = [[first, false], [first, true], [first === "bearer" ? "belen" : "bearer", false]];
     for (const [mode, renew] of steps) {
       if (renew) {
         if (!this.state.refresh_token && !this.state.cookies) continue;
-        await this.refresh();
+        await beforeSend(() => this.refresh());
       }
       try {
         const body = interpret(await exchange(this.io.fetcher, method, `${KA_GATEWAY}${path}`, { ...this.headers(mode), ...extra }, payload), "Kleinanzeigen");
@@ -778,7 +788,7 @@ export class KaAccount implements Account<KaState> {
   }
 
   async contact(adId: string, text: string, fields: Record<string, string>): Promise<string | null> {
-    const payload = contactPayload(await this.contactFields(adId), fields, text, adId);
+    const payload = contactPayload(await beforeSend(() => this.contactFields(adId)), fields, text, adId);
     const body = await this.call("POST", `/api/users/${this.state.user_id}/conversations`, payload,
       { "X-EBAYK-WENKSE-SESSION-ID": crypto.randomUUID() });
     return isObject(body) ? clean(body.id ?? body.conversationId, 120) || null : null;

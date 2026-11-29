@@ -67,6 +67,33 @@ test("a network failure reports outcome unknown and keeps the duplicate guard", 
   await expect(service.reply("kleinanzeigen", "abc:1", "Hallo", true)).rejects.toThrow(/identical/);
 });
 
+test("a failure before the Kleinanzeigen send reports nothing sent and releases the duplicate guard", async () => {
+  let fieldsStatus = 503;
+  const { service, calls } = await connected((call) => {
+    if (call.url.includes("contact-fields-v2")) return fieldsStatus === 200 ? { json: { contactFields: [] } } : { status: fieldsStatus, json: {} };
+    return { json: { id: "new:1" } };
+  });
+  await expect(service.contact("kleinanzeigen", "3123456789", "Hi", true, {})).rejects.toThrow(/^Nothing was sent\. .*503/);
+  expect(calls.filter((c) => c.method === "POST")).toHaveLength(0);
+  fieldsStatus = 200;
+  expect(await service.contact("kleinanzeigen", "3123456789", "Hi", true, {})).toMatchObject({ sent: true, conversation_id: "new:1" });
+});
+
+test("a network failure while reading the contact fields reports nothing sent", async () => {
+  const { service, calls } = await connected((call) => (call.url.includes("contact-fields-v2") ? new Error("offline") : { json: {} }));
+  await expect(service.contact("kleinanzeigen", "3123456789", "Hi", true, {})).rejects.toThrow(/^Nothing was sent\./);
+  expect(calls.filter((c) => c.method === "POST")).toHaveLength(0);
+});
+
+test("a server failure on the Kleinanzeigen send itself stays outcome unknown and names the status", async () => {
+  const { service } = await connected((call) => {
+    if (call.url.includes("contact-fields-v2")) return { json: { contactFields: [] } };
+    return call.method === "POST" ? { status: 502, json: {} } : { json: {} };
+  });
+  await expect(service.contact("kleinanzeigen", "3123456789", "Hi", true, {})).rejects.toThrow(/Outcome unknown: .*502/);
+  await expect(service.contact("kleinanzeigen", "3123456789", "Hi", true, {})).rejects.toThrow(/identical/);
+});
+
 test("a definite refusal releases the duplicate guard", async () => {
   let refuse = true;
   const { service } = await connected(() => (refuse ? { status: 422, json: { message: "no" } } : { json: {} }));
