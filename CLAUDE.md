@@ -14,11 +14,11 @@ There is no local server. The Python version was deleted on 2026-11-28. Commit d
 
 The repo's `.mcp.json` connects Claude Code to the Worker. Its `headersHelper` reads the key from the Keychain entry `flatsearch-mcp-key` on each connect, so it works however Claude Code was started. An `${FLATSEARCH_MCP_KEY}` header failed when Claude Code was launched outside an interactive zsh, because `~/.zshrc` never ran and the firewall answered 403.
 
-Run the tests with `cd worker && npm test` (vitest, 227 passing) and `npm run typecheck`. Test fixtures are in `worker/test/fixtures`.
+Run the tests with `cd worker && npm test` (vitest, 233 passing) and `npm run typecheck`. Test fixtures are in `worker/test/fixtures`.
 
 ## Tools
 
-- `search_listings` returns result cards with headline data only. Each site needs a numeric location id. Get the Kleinanzeigen id from `find_kleinanzeigen_location` and the WG-Gesucht id from `flatsearch://guide/locations`. Berlin is 3331 on Kleinanzeigen and 8 on WG-Gesucht.
+- `search_listings` returns result cards with headline data only. Each site needs a numeric location id. Get the Kleinanzeigen id from `find_kleinanzeigen_location` and the WG-Gesucht id from `find_wggesucht_location`. Berlin is 3331 on Kleinanzeigen and 8 on WG-Gesucht.
 - `get_listing` fetches one ad with the full cost breakdown and description. Read it before judging an ad.
 - `commute` computes transit minutes. The commute section below lists the providers.
 - `set_listing_status`, `clear_listing_status` and `list_listing_statuses` remember an outcome per ad.
@@ -33,6 +33,8 @@ The Worker reads JSON where a site offers it and falls back to HTML.
 Kleinanzeigen search and ad detail come from the Android app's JSON API at `api.kleinanzeigen.de/api/ads.json` and `/api/ads/{id}.json`. Real-estate fields sit in the generic `attributes[]` array, keyed by name. The API needs the app's client credentials and `X-ECG-*` headers but no user account. When the app version is outdated the API answers HTTP 426. Set `KA_APP_VERSION` to the current version to fix it.
 
 WG-Gesucht ad detail comes from the public JSON endpoint `/api/public/offers/{id}`. WG-Gesucht search still parses HTML, because the JSON search answers 400 without a login.
+
+WG-Gesucht city ids come from `/api/location/cities/names/<name>`, the JSON call behind the website's city box. It needs no login, answers 404 when no city matches, and the Worker caches each answer in KV for 30 days. The older `/ajax/getCities.php` answers 404.
 
 WG-Gesucht messaging acts as the logged-in website with the uploaded cookies, because `/api/conversations` answers 401 to a website session. The Worker parses the inbox from `nachrichten.html` and a thread from `nachricht.html?nachrichten-id=<id>`. It sends through `/ajax/conversations.php` with the csrf token that those pages embed. If the markup changes, `diagnostic_wg_structure` returns the structure of those pages with each text replaced by its length and each value by its shape.
 

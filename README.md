@@ -64,6 +64,7 @@ The owner's own client inside this repository uses the bundled `.mcp.json` with 
 | `get_listing` | One ad: cost breakdown, facts, full description |
 | `commute` | Public-transport travel time between two places |
 | `find_kleinanzeigen_location` | Location ids for a place name or postcode |
+| `find_wggesucht_location` | WG-Gesucht city ids for a city name, with state and country |
 | `set_listing_status` | Remember a label and note for an ad |
 | `clear_listing_status` | Delete that label |
 | `list_listing_statuses` | All ads with a label |
@@ -165,7 +166,7 @@ WG-Gesucht is read and written the way its website does it: the inbox from `nach
 
 **Kleinanzeigen.** Call `find_kleinanzeigen_location`, or search on kleinanzeigen.de with a place selected and read the URL: in `c203l3331r10` the number after `l` is the location id (3331 is Berlin, 9409 is Hamburg).
 
-**WG-Gesucht.** Search for the city on wg-gesucht.de and read the URL: in `wohnungen-in-Berlin.8.2.1.0.html` the first number is the city id (8 is Berlin, 55 is Hamburg).
+**WG-Gesucht.** Call `find_wggesucht_location` with a city name. It reads the site's own city lookup (`/api/location/cities/names/<name>`), returns each match with its state and country, and caches the answer for 30 days. By hand, search for the city on wg-gesucht.de and read the URL: in `wohnungen-in-Berlin.8.2.1.0.html` the first number is the city id (8 is Berlin, 55 is Hamburg, 22 is Cottbus).
 
 ## Deploy
 

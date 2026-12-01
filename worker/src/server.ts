@@ -51,7 +51,7 @@ class ToolError extends Error {}
 
 const SearchInput = z.object({
   kleinanzeigen_location_id: z.number().int().min(1).max(MAX_ID).nullish().describe("Kleinanzeigen location id, e.g. 3331 for Berlin. Find one with find_kleinanzeigen_location. Omit to skip Kleinanzeigen."),
-  wggesucht_city_id: z.number().int().min(1).max(MAX_ID).nullish().describe("WG-Gesucht city id, e.g. 8 for Berlin. See flatsearch://guide/locations. Omit to skip WG-Gesucht."),
+  wggesucht_city_id: z.number().int().min(1).max(MAX_ID).nullish().describe("WG-Gesucht city id, e.g. 8 for Berlin. Find one with find_wggesucht_location. Omit to skip WG-Gesucht."),
   radius_km: z.number().int().min(1).max(200).nullish().describe("Search radius around the Kleinanzeigen location. WG-Gesucht ignores it."),
   price_max: z.number().int().min(1).max(MAX_AMOUNT).nullish().describe("Highest monthly rent in EUR as the site lists it."),
   price_min: z.number().int().min(0).max(MAX_AMOUNT).nullish().describe("Lowest monthly rent in EUR."),
@@ -81,6 +81,8 @@ const CommuteInput = z.object({
 
 const LocationInput = z.object({ query: z.string().min(2).max(60).describe("City, district or postcode.") });
 
+const CityInput = z.object({ query: z.string().min(2).max(60).describe("City name, e.g. Cottbus. WG-Gesucht has no district or postcode lookup.") });
+
 const SetStatusInput = z.object({
   url: z.string().max(MAX_URL_LENGTH).describe("Full URL of the ad."),
   status: z.string().min(1).max(40).describe("Short label of your choice."),
@@ -102,7 +104,7 @@ const FindArgs = z.object({
   wggesucht_city_id: z.string().max(20).default("").describe("WG-Gesucht city id, if known."),
 });
 
-export const inputs = { SearchInput, ListingInput, CommuteInput, LocationInput, SetStatusInput, ClearStatusInput, ListStatusInput, ScreenArgs, FindArgs };
+export const inputs = { SearchInput, ListingInput, CommuteInput, LocationInput, CityInput, SetStatusInput, ClearStatusInput, ListStatusInput, ScreenArgs, FindArgs };
 
 function ad(url: string): AdRef {
   const found = adRef(url);
@@ -154,7 +156,7 @@ export function buildServer(env: Env, owner: string, version: string, sessions: 
     const targets: [SiteName, number][] = [];
     if (args.kleinanzeigen_location_id != null) targets.push(["kleinanzeigen", args.kleinanzeigen_location_id]);
     if (args.wggesucht_city_id != null) targets.push(["wggesucht", args.wggesucht_city_id]);
-    if (!targets.length) throw new ToolError("Give kleinanzeigen_location_id, wggesucht_city_id, or both.");
+    if (!targets.length) throw new ToolError("Give kleinanzeigen_location_id, wggesucht_city_id, or both. Find them with find_kleinanzeigen_location and find_wggesucht_location.");
     if (args.price_min != null && args.price_max != null && args.price_min > args.price_max) {
       throw new ToolError("price_min is above price_max.");
     }
@@ -248,6 +250,18 @@ export function buildServer(env: Env, owner: string, version: string, sessions: 
     annotations: READ_WEB,
   }, answer(models.LocationResult, async ({ query }: z.infer<typeof LocationInput>) => ({
     query, matches: await kleinanzeigen.findLocations(sessions.kleinanzeigen, query),
+  })));
+
+  server.registerTool("find_wggesucht_location", {
+    title: "Find a WG-Gesucht city id",
+    description: "Look up WG-Gesucht city ids for a city name, for use as wggesucht_city_id in search_listings. "
+      + "Call it whenever the user names a city whose id you do not know. Several places can share a name: "
+      + "pick the match by state and country_code. Answers are cached.",
+    inputSchema: CityInput,
+    outputSchema: models.CityResult,
+    annotations: READ_WEB,
+  }, answer(models.CityResult, async ({ query }: z.infer<typeof CityInput>) => ({
+    query, matches: await wggesucht.findCities(sessions.wggesucht, slugs, query),
   })));
 
   server.registerTool("set_listing_status", {

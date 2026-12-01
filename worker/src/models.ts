@@ -140,6 +140,15 @@ export const LocationMatch = z.object({ location_id: int(), name: z.string() });
 
 export const LocationResult = z.object({ query: z.string(), matches: z.array(LocationMatch) });
 
+export const CityMatch = z.object({
+  city_id: int().describe("Pass this as wggesucht_city_id to search_listings."),
+  name: z.string(),
+  state: z.string().describe("Federal state or region, empty when the site gives none."),
+  country_code: z.string().describe("Two-letter country code, de for Germany."),
+});
+
+export const CityResult = z.object({ query: z.string(), matches: z.array(CityMatch) });
+
 export const StatusList = z.object({ entries: z.array(TrackedStatus) });
 
 export const StatusChange = z.object({

@@ -10,6 +10,8 @@ const RENT_TYPE_IDS: Record<string, number> = { temporary: 1, permanent: 2 };
 const SORT_COLUMNS = { newest: 0, price_asc: 1 };
 const FURNISHED_WORDS = [["teilmöbliert", "partly_furnished"], ["unmöbliert", "unfurnished"], ["möbliert", "furnished"]];
 const MAX_REDIRECTS = 2;
+const MAX_CITIES = 25;
+const CITY_QUERY = /^[\p{L}\p{N}][\p{L}\p{N} .()'-]*$/u;
 const MAX_PHOTOS = 30;
 const OFFER_FEATURES: Record<string, string> = {
   balcony: "Balkon", terrace: "Terrasse", garden: "Garten", shared_garden: "Gartenmitbenutzung", cellar: "Keller",
@@ -309,4 +311,60 @@ export async function listing(web: Session, urlOrId: string): Promise<Record<str
   if (found) return found;
   const response = await get(web, `${BASE}/${m[1]}.html`, true);
   return { ...parseListing(response.text, m[1], response.status), source: "website" };
+}
+
+export interface CityMatch {
+  city_id: number;
+  name: string;
+  state: string;
+  country_code: string;
+}
+
+export function parseCities(body: unknown): CityMatch[] {
+  const embedded = isObject(body) && isObject(body._embedded) ? body._embedded : {};
+  const cities = Array.isArray(embedded.cities) ? embedded.cities : [];
+  const matches: CityMatch[] = [];
+  for (const city of cities) {
+    if (!isObject(city)) continue;
+    const id = whole(city, "city_id");
+    const name = field(city, "city_name", 120);
+    if (id === null || id < 1 || !name) continue;
+    const state = /\(([^()]*)\)$/.exec(field(city, "city_and_state", 240));
+    matches.push({ city_id: id, name, state: state ? state[1].trim() : "", country_code: field(city, "country_code", 4).toLowerCase() });
+    if (matches.length >= MAX_CITIES) break;
+  }
+  return matches;
+}
+
+function readCities(cached: string | null): CityMatch[] | null {
+  if (!cached) return null;
+  let found: unknown;
+  try {
+    found = JSON.parse(cached);
+  } catch {
+    return null;
+  }
+  if (!Array.isArray(found)) return null;
+  const valid = found.every((m) => isObject(m) && Number.isInteger(m.city_id) && typeof m.name === "string"
+    && typeof m.state === "string" && typeof m.country_code === "string");
+  return valid ? (found as CityMatch[]).slice(0, MAX_CITIES) : null;
+}
+
+export async function findCities(web: Session, cache: SlugStore, query: string): Promise<CityMatch[]> {
+  const wanted = query.normalize("NFC").replace(/\s+/g, " ").trim();
+  if (!CITY_QUERY.test(wanted)) throw new SiteError("wg-gesucht city lookup takes a city name: letters, digits, spaces, dots, brackets and hyphens only");
+  const key = `wggesucht.cities.${wanted.toLowerCase()}`;
+  const cached = readCities(await cache.get(key));
+  if (cached) return cached;
+  const response = await get(web, `${BASE}/api/location/cities/names/${encodeURIComponent(wanted)}`, true);
+  let matches: CityMatch[] = [];
+  if (response.status === 200) {
+    try {
+      matches = parseCities(JSON.parse(response.text));
+    } catch {
+      throw new SiteBlocked("wg-gesucht answered the city lookup with an unreadable page");
+    }
+  }
+  await cache.put(key, JSON.stringify(matches));
+  return matches;
 }

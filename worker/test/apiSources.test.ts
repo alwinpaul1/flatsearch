@@ -5,9 +5,9 @@ import { expect, test } from "vitest";
 
 import * as kaApi from "../src/kaApi";
 import * as kleinanzeigen from "../src/kleinanzeigen";
-import { Listing, ListingCard } from "../src/models";
+import { CityResult, Listing, ListingCard } from "../src/models";
 import { searchQuery } from "../src/query";
-import { SiteBlocked } from "../src/web";
+import { CaptchaRequired, SiteBlocked, SiteError } from "../src/web";
 import * as wggesucht from "../src/wggesucht";
 
 const FIXTURES = join(dirname(fileURLToPath(import.meta.url)), "fixtures");
@@ -188,4 +188,71 @@ test("a wggesucht ad falls back to the page", async () => {
     expect(listing.source).toBe("website");
     expect(site.calls.map((c) => c.url)).toEqual(["https://www.wg-gesucht.de/api/public/offers/1234567", "https://www.wg-gesucht.de/1234567.html"]);
   }
+});
+
+function memoryCache() {
+  const entries = new Map<string, string>();
+  return { entries, get: async (key: string) => entries.get(key) ?? null, put: async (key: string, value: string) => void entries.set(key, value) };
+}
+
+test("wggesucht city lookup returns ids with state and country and drops malformed rows", () => {
+  const matches = wggesucht.parseCities(json("wggesucht_api_cities.json"));
+  expect(matches).toEqual([
+    { city_id: 41, name: "Frankfurt am Main", state: "Hessen", country_code: "de" },
+    { city_id: 40, name: "Frankfurt (Oder)", state: "Brandenburg", country_code: "de" },
+    { city_id: 15287, name: "Münchenstein", state: "Basel-Landschaft", country_code: "ch" },
+  ]);
+  expect(CityResult.parse({ query: "Frankfurt", matches }).matches).toHaveLength(3);
+  expect(wggesucht.parseCities({})).toEqual([]);
+  expect(wggesucht.parseCities("<html>")).toEqual([]);
+});
+
+test("wggesucht city lookup fetches only the site's city endpoint and caches the answer", async () => {
+  const site = fakeSite(() => new Response(fixture("wggesucht_api_cities.json"), { headers: { "content-type": "application/hal+json" } }));
+  const cache = memoryCache();
+  const web = wggesucht.session(site.options);
+  const first = await wggesucht.findCities(web, cache, "  frankfurt   am Main ");
+  const second = await wggesucht.findCities(web, cache, "Frankfurt am main");
+  expect(site.calls.map((c) => c.url)).toEqual(["https://www.wg-gesucht.de/api/location/cities/names/frankfurt%20am%20Main"]);
+  expect(second).toEqual(first);
+  expect(first[0]).toEqual({ city_id: 41, name: "Frankfurt am Main", state: "Hessen", country_code: "de" });
+  expect([...cache.entries.keys()]).toEqual(["wggesucht.cities.frankfurt am main"]);
+});
+
+test("wggesucht city lookup encodes umlauts and ignores a corrupt cache entry", async () => {
+  const site = fakeSite(() => new Response(fixture("wggesucht_api_cities.json")));
+  const cache = memoryCache();
+  cache.entries.set("wggesucht.cities.münchen", "{not json");
+  const found = await wggesucht.findCities(wggesucht.session(site.options), cache, "München");
+  expect(site.calls[0].url).toBe("https://www.wg-gesucht.de/api/location/cities/names/M%C3%BCnchen");
+  expect(found).toHaveLength(3);
+});
+
+test("wggesucht city lookup answers no matches for an unknown city and caches that", async () => {
+  const site = fakeSite(() => new Response('{"title":"Not Found","status":404,"detail":"No cities found"}', { status: 404 }));
+  const cache = memoryCache();
+  const web = wggesucht.session(site.options);
+  expect(await wggesucht.findCities(web, cache, "Zzqqxx")).toEqual([]);
+  expect(await wggesucht.findCities(web, cache, "zzqqxx")).toEqual([]);
+  expect(site.calls).toHaveLength(1);
+});
+
+test("wggesucht city lookup refuses path characters without any request", async () => {
+  const site = fakeSite(() => new Response("{}"));
+  const web = wggesucht.session(site.options);
+  for (const query of ["../offers/1", "..", "a/b", "Berlin?x=1", "Berlin#", "a%2Fb", "a\\b", ".hidden"]) {
+    await expect(wggesucht.findCities(web, memoryCache(), query)).rejects.toThrow(SiteError);
+  }
+  expect(site.calls).toHaveLength(0);
+});
+
+test("wggesucht city lookup reports a block or an unreadable answer and caches neither", async () => {
+  const cache = memoryCache();
+  const blocked = fakeSite(() => new Response("", { status: 429 }));
+  await expect(wggesucht.findCities(wggesucht.session(blocked.options), cache, "Cottbus")).rejects.toThrow(CaptchaRequired);
+  const page = fakeSite(() => new Response("<html>captcha</html>"));
+  await expect(wggesucht.findCities(wggesucht.session(page.options), cache, "Cottbus")).rejects.toThrow(SiteBlocked);
+  const moved = fakeSite(() => new Response("", { status: 302, headers: { Location: "https://www.wg-gesucht.de/cuba.html" } }));
+  await expect(wggesucht.findCities(wggesucht.session(moved.options), cache, "Cottbus")).rejects.toThrow(CaptchaRequired);
+  expect(cache.entries.size).toBe(0);
 });
