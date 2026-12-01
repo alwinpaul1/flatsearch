@@ -105,8 +105,12 @@ export const Place = z.object({
   longitude: z.number(),
 });
 
+export const TravelMode = z.enum(["transit", "walk", "bike"]);
+
 export const Journey = z.object({
+  kind: TravelMode.describe("What the fastest option is. A transit search answers walk when walking the whole way is faster."),
   minutes: int().describe("Door to door, walking included."),
+  distance_km: nullable(z.number()).describe("Length of the route actually travelled along streets and lines, not the straight line. Null when the provider gives no path for a leg."),
   departure: z.string(),
   arrival: z.string(),
   transfers: int(),
@@ -125,15 +129,44 @@ export const DayJourney = z.object({
 export const CommuteResult = z.object({
   origin: Place,
   destination: Place,
+  mode: TravelMode,
   time: z.string(),
   time_is: z.enum(["departure", "arrival"]),
   days: z.array(DayJourney),
-  fastest_minutes: nullable(int()).describe("Shortest duration over all dates, ignoring connections with replacement buses when another exists."),
+  fastest_minutes: nullable(int()).describe("Shortest door-to-door duration over all dates, ignoring connections with replacement buses when another exists."),
+  distance_km: nullable(z.number()).describe("Route distance of that fastest connection."),
   source: z.string().describe("Name of the transit provider that answered."),
   failed_providers: z.array(z.string()).default([]).describe("Providers tried before it, with the reason each failed."),
   seconds: nullable(z.number()).describe("How long the provider took."),
   attribution: z.string().describe("Data credit to show with the result."),
   cached: z.boolean().describe("True when the answer came from the server's cache instead of the transit API."),
+});
+
+export const CommuteRow = z.object({
+  origin: z.string().describe("The origin as you gave it."),
+  place: nullable(Place).describe("Where the origin was located. Null when it was not found."),
+  kind: nullable(TravelMode).describe("What the fastest option is: transit, or walk when walking the whole way is faster."),
+  minutes: nullable(int()).describe("Door to door, walking included."),
+  distance_km: nullable(z.number()).describe("Length of the route actually travelled, not the straight line."),
+  walking_m: nullable(int()),
+  transfers: nullable(int()),
+  departure: nullable(z.string()),
+  arrival: nullable(z.string()),
+  legs: z.array(z.string()),
+  replacement_bus: z.boolean().nullable(),
+  cached: z.boolean(),
+  error: nullable(z.string()).describe("Why this origin has no result. The other origins are still answered."),
+});
+
+export const CommuteManyResult = z.object({
+  destination: Place,
+  mode: TravelMode,
+  time: z.string(),
+  time_is: z.enum(["departure", "arrival"]),
+  date: z.string(),
+  results: z.array(CommuteRow).describe("One entry per origin, in the order given."),
+  source: z.string().describe("Name of the transit provider that answered."),
+  attribution: z.string().describe("Data credit to show with the result."),
 });
 
 export const LocationMatch = z.object({ location_id: int(), name: z.string() });

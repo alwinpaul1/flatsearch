@@ -1,0 +1,30 @@
+{
+ "direct": [
+  {
+   "duration": 81,
+   "startTime": "2026-12-02T07:00:00Z",
+   "endTime": "2026-12-02T07:01:00Z",
+   "transfers": 0,
+   "legs": [
+    {
+     "mode": "BIKE",
+     "from": {
+      "name": "START",
+      "lat": 51.759322,
+      "lon": 14.3298204
+     },
+     "to": {
+      "name": "END",
+      "lat": 51.761242,
+      "lon": 14.329633
+     },
+     "duration": 81,
+     "startTime": "2026-12-02T07:00:00Z",
+     "endTime": "2026-12-02T07:01:00Z",
+     "distance": 329.0
+    }
+   ]
+  }
+ ],
+ "itineraries": []
+}

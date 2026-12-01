@@ -14,13 +14,13 @@ There is no local server. The Python version was deleted on 2026-11-28. Commit d
 
 The repo's `.mcp.json` connects Claude Code to the Worker. Its `headersHelper` reads the key from the Keychain entry `flatsearch-mcp-key` on each connect, so it works however Claude Code was started. An `${FLATSEARCH_MCP_KEY}` header failed when Claude Code was launched outside an interactive zsh, because `~/.zshrc` never ran and the firewall answered 403.
 
-Run the tests with `cd worker && npm test` (vitest, 233 passing) and `npm run typecheck`. Test fixtures are in `worker/test/fixtures`.
+Run the tests with `cd worker && npm test` (vitest, 246 passing) and `npm run typecheck`. Test fixtures are in `worker/test/fixtures`.
 
 ## Tools
 
 - `search_listings` returns result cards with headline data only. Each site needs a numeric location id. Get the Kleinanzeigen id from `find_kleinanzeigen_location` and the WG-Gesucht id from `find_wggesucht_location`. Berlin is 3331 on Kleinanzeigen and 8 on WG-Gesucht.
 - `get_listing` fetches one ad with the full cost breakdown and description. Read it before judging an ad.
-- `commute` computes transit minutes. The commute section below lists the providers.
+- `commute` computes door-to-door minutes and the route distance by `transit`, `walk` or `bike`. `commute_many` does it for up to 10 origins to one destination. Report every distance and travel time from these tools and never a straight line. The commute section below lists the providers.
 - `set_listing_status`, `clear_listing_status` and `list_listing_statuses` remember an outcome per ad.
 - The account tools work on the accounts of whoever holds the key or signed in with an invite: `account_status`, `account_login`, `account_logout`, `list_conversations`, `get_conversation`, `reply_to_conversation` and `contact_listing`. The reply and contact tools send a real message. Show the owner the exact text and the recipient, and get approval before calling them with `confirm: true`.
 
@@ -85,6 +85,8 @@ Kleinanzeigen login runs on Auth0 behind Akamai, with client `uV5j90my...` and r
 ## Commute
 
 Transitous, a MOTIS instance at api.transitous.org, is the only provider that works for all of Germany. Its policy allows about 720 requests a day. Deutsche Bahn's db-rest blocks datacentre and Cloudflare addresses with OPS_BLOCKED or 403, so the Worker cannot use it. BVG REST covers only Berlin and mis-geocodes other cities. A VBB HAFAS checker, `vbb.py`, runs on the VPS but is slow.
+
+The Worker calls three Transitous endpoints: `/api/v1/geocode`, `/api/v5/plan` and `/api/v1/one-to-many`. `walk` and `bike` send `transitModes=` (empty) with `directModes=WALK` or `BIKE` and `maxDirectTime=7200`, and read the `direct` array. MOTIS gives `distance` only for street legs, so the Worker measures a transit leg along its `legGeometry` polyline. `commute_many` in `walk` or `bike` mode sends one `one-to-many` request with `arriveBy=true` and `withDistance=true` for all origins. In `transit` mode it sends one plan request per uncached origin, 300 ms apart. Answers stay in KV for 24 hours under a key that includes the mode.
 
 ## Deploy
 

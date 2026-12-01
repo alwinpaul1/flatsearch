@@ -62,7 +62,8 @@ The owner's own client inside this repository uses the bundled `.mcp.json` with 
 | --- | --- |
 | `search_listings` | Result cards from one or both sites |
 | `get_listing` | One ad: cost breakdown, facts, full description |
-| `commute` | Public-transport travel time between two places |
+| `commute` | Door-to-door travel time and route distance between two places, by public transport, on foot or by bike |
+| `commute_many` | The same from up to 10 starting points to one destination in one call |
 | `find_kleinanzeigen_location` | Location ids for a place name or postcode |
 | `find_wggesucht_location` | WG-Gesucht city ids for a city name, with state and country |
 | `set_listing_status` | Remember a label and note for an ad |
@@ -125,14 +126,29 @@ The Kleinanzeigen interface has no public key of its own. Requests carry the cli
 
 | Parameter | Default | Meaning |
 | --- | --- | --- |
-| `origin`, `destination` | required | Address with postcode and city, or `latitude,longitude` |
+| `origin`, `destination` | required | Address with postcode and city, a named place, or `latitude,longitude` such as the `coordinates` of `get_listing` |
+| `mode` | `transit` | `transit`, `walk` or `bike` |
 | `time` | `08:00` | Local time in Germany |
 | `time_is` | `departure` | `departure` or `arrival` |
 | `dates` | next weekday | Up to three dates, `YYYY-MM-DD` |
 
-Returns the fastest connection per date with its legs, transfers and walking distance. `replacement_bus` is true when a bus runs under a rail line's name or is marked as replacement service, and null when the provider gives no line names. `source` names the provider that answered and `failed_providers` lists the ones tried before it. Answers are cached in Workers KV for 24 hours.
+Returns the fastest connection per date with its legs, transfers, walking metres, minutes door to door and `distance_km`, the length of the route actually travelled. A transit leg's length is measured along the path the provider returns for it, and `distance_km` is null when a leg has no path. `fastest_minutes` and the top-level `distance_km` describe the fastest connection over all dates. A transit search answers with the walk (`kind: "walk"`) when walking the whole way is faster. `walk` and `bike` return the routed path along streets up to two hours long and ignore `time` and `dates`. `replacement_bus` is true when a bus runs under a rail line's name or is marked as replacement service, and null when the provider gives no line names. `source` names the provider that answered and `failed_providers` lists the ones tried before it. Answers are cached in Workers KV for 24 hours.
 
 `commute` uses [Transitous](https://transitous.org), a community service for open-source, non-commercial projects. It covers all of Germany from the DELFI timetable feed. Set `FLATSEARCH_CONTACT` to your project page; it is added to the `User-Agent`. More than about 720 routing requests a day need prior agreement with its operators. The tool returns Transitous' attribution in `attribution`.
+
+### `commute_many`
+
+| Parameter | Default | Meaning |
+| --- | --- | --- |
+| `origins` | required | 1 to 10 starting points, each `latitude,longitude` or an address |
+| `destination` | required | As for `commute` |
+| `mode` | `transit` | `transit`, `walk` or `bike` |
+| `time`, `time_is` | `08:00`, `departure` | Used by `transit` only |
+| `date` | next weekday | One date, used by `transit` only |
+
+Returns one entry per origin in the order given, each with `minutes`, `distance_km`, `walking_m`, `transfers`, `legs` and `kind`. An origin that cannot be located or routed carries an `error` and the others are still answered. `walk` and `bike` send one street-routing request for all origins. `transit` sends one request per origin that is not in the cache, 300 ms apart, and shares its cache with `commute`.
+
+Use these two tools for every distance or travel time. The straight line between two map pins says little about the way on foot.
 
 ## Your own account
 

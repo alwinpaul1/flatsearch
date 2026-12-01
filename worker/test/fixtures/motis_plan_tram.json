@@ -1,0 +1,157 @@
+{
+ "direct": [],
+ "itineraries": [
+  {
+   "duration": 1320,
+   "startTime": "2026-12-02T07:03:00Z",
+   "endTime": "2026-12-02T07:25:00Z",
+   "transfers": 0,
+   "legs": [
+    {
+     "mode": "WALK",
+     "from": {
+      "name": "START",
+      "lat": 51.7348,
+      "lon": 14.3212
+     },
+     "to": {
+      "name": "Cottbus, Saarbrücker Str.",
+      "lat": 51.736670000000004,
+      "lon": 14.324316999999999
+     },
+     "duration": 360,
+     "startTime": "2026-12-02T07:03:00Z",
+     "endTime": "2026-12-02T07:09:00Z",
+     "distance": 310.0,
+     "legGeometry": {
+      "points": "iwttaByy`iZ}V_|@iFgWeGuS??gMmc@??uGyT??uE_P??aCgI??gBqG??{A}E??M}BRkA??[wB??_@aC??[mB??My@??QkA??SmA??QiA??fAi@??Hh@tBiA",
+      "precision": 6,
+      "length": 38
+     }
+    },
+    {
+     "mode": "TRAM",
+     "from": {
+      "name": "Cottbus, Saarbrücker Str.",
+      "lat": 51.736670000000004,
+      "lon": 14.324316999999999
+     },
+     "to": {
+      "name": "Cottbus, Stadthalle Puschkinpromenade",
+      "lat": 51.761770000000006,
+      "lon": 14.331090999999999
+     },
+     "duration": 780,
+     "startTime": "2026-12-02T07:09:00Z",
+     "endTime": "2026-12-02T07:22:00Z",
+     "headsign": "Cottbus, Betriebshof Schmellwitz",
+     "routeShortName": "4",
+     "displayName": "4",
+     "legGeometry": {
+      "points": "{dwtaBydhiZ?LyDlBeHtDwBsGiPnIuKbF}SlGoNbDgNfAmTUsNoBcG{@wB[cU_FuPeB{J}A{KeE}KwEeIcDWlDqGyB_LqEgFkBJoAKnAcA]yRgHqBwAoDqAgI}CoO_GsDsAcCsAwCcB{AcAaHkFe\\cXaUqQ}@q@cMkK_DsCcEqDoCg@sIqHsIyGiGyELgAzFfJoNgL}ImFeKmFyf@sWcj@sXiHqCmJuCaP}DiZaGkZsB}OqAe~@eF}QXkHIcH~GgDbK{@jG_Eto@o@f[KzCu@pPm@vHkB`IwC|D{Jk@uEcFqBmKoAsNCiSd@eb@e@|a@Own@NeE`GkJlEgEfNgFxBuCrF{LdDgPvBk[~H_vBnAuWbBiSEeYeCyIuC}Gce@aNe@SgIgGCzAcDs@_N}BgHwAyCg@aFFoZiDk[oBqCQikAcH}SmAmJFaIE_NDqGB?sC?rCgA?eHBaS`BsAPsDh@cCh@ql@pMsAXyL`@sFIqGGeKD{CPq@UkA_@eK}C{KkFsFmB{Du@cVa@{BfCcArAkBfBaCtEyBdE}J`TqBfCcCfCkDxBgXlQkLlIW}@V|@yB~A__@`V}e@lZkHbDcGxAqHxAyHr@oFRgUw@iH]yFWcBOeAKcBEM?cJg@{Jk@gQ_ABiC",
+      "precision": 6,
+      "length": 167
+     }
+    },
+    {
+     "mode": "WALK",
+     "from": {
+      "name": "Cottbus, Stadthalle Puschkinpromenade",
+      "lat": 51.761770000000006,
+      "lon": 14.331090999999999
+     },
+     "to": {
+      "name": "END",
+      "lat": 51.761242,
+      "lon": 14.329633
+     },
+     "duration": 180,
+     "startTime": "2026-12-02T07:22:00Z",
+     "endTime": "2026-12-02T07:25:00Z",
+     "distance": 165.0,
+     "legGeometry": {
+      "points": "sehvaByluiZhERbKt@??ErA??C~@??Av@??I`B??UvG??pQrB??l@A??l@A??S`B??{AnVOdCgBx\\QrE",
+      "precision": 6,
+      "length": 26
+     }
+    }
+   ]
+  },
+  {
+   "duration": 1260,
+   "startTime": "2026-12-02T07:05:00Z",
+   "endTime": "2026-12-02T07:26:00Z",
+   "transfers": 0,
+   "legs": [
+    {
+     "mode": "WALK",
+     "from": {
+      "name": "START",
+      "lat": 51.7348,
+      "lon": 14.3212
+     },
+     "to": {
+      "name": "Cottbus, Schleife Thiemstr.",
+      "lat": 51.73845000000001,
+      "lon": 14.324793
+     },
+     "duration": 540,
+     "startTime": "2026-12-02T07:05:00Z",
+     "endTime": "2026-12-02T07:14:00Z",
+     "distance": 524.0,
+     "legGeometry": {
+      "points": "iwttaByy`iZ}V_|@iFgWeGuS??gMmc@??uGyT??uE_P??aCgI??gBqG??{A}E??w@|@??sAtA??aClC??o@r@??cH~@aFr@??g@_D??m@uD??g@cD??YgB??SqA??g@aD??c@qC??UuA??W}A??{Bx@??OcAqDwEgMcKkM{IiHkC??sAw@??sCkH??Gz@}M`O??kAe@??aAm@??g@Q??RyC",
+      "precision": 6,
+      "length": 68
+     }
+    },
+    {
+     "mode": "TRAM",
+     "from": {
+      "name": "Cottbus, Schleife Thiemstr.",
+      "lat": 51.73845000000001,
+      "lon": 14.324793
+     },
+     "to": {
+      "name": "Cottbus, Stadthalle Post",
+      "lat": 51.761190000000006,
+      "lon": 14.329618
+     },
+     "duration": 660,
+     "startTime": "2026-12-02T07:14:00Z",
+     "endTime": "2026-12-02T07:25:00Z",
+     "headsign": "Cottbus, Sandow",
+     "routeShortName": "3",
+     "displayName": "3",
+     "legGeometry": {
+      "points": "ctztaBqbiiZ_zCdNKnAcA]yRgHqBwAoDqAgI}CoO_GsDsAcCsAwCcB{AcAaHkFe\\cXaUqQ}@q@cMkK_DsCcEqDoCg@sIqHsIyGiGyELgAzFfJoNgL}ImFeKmFyf@sWcj@sXiHqCmJuCaP}DiZaGkZsB}OqAe~@eF}QXkHIcH~GgDbK{@jG_Eto@o@f[KzCu@pPm@vHkB`IwC|D{Jk@uEcFqBmKoAsNCiSd@eb@m@hUGcb@NeEm@yGyAoNoEuHkQmJ}NgBupAnCcQQ{Y~AcUnAcGGgKDcYDcLv@kKLkP`AgF^cGj@gc@wA?tAeSdAaOx@{Nz@}O~@mLp@{EV{@FiGViF\\iXbBkWbB}DTqLn@uF`@mJp@_CP?eA?dA{Fb@iF^{EZ_N|@{Il@oLt@sDTwHb@aBFiS~@yFVaDNsC{@sDLkFXuTdAeAFoALoAaAcAwAgAuBSk@k@mBOgAOoACoAIkB]wGj@wd@VmK^oKxAs[p@L",
+      "precision": 6,
+      "length": 129
+     }
+    },
+    {
+     "mode": "WALK",
+     "from": {
+      "name": "Cottbus, Stadthalle Post",
+      "lat": 51.761190000000006,
+      "lon": 14.329618
+     },
+     "to": {
+      "name": "END",
+      "lat": 51.761242,
+      "lon": 14.329633
+     },
+     "duration": 60,
+     "startTime": "2026-12-02T07:25:00Z",
+     "endTime": "2026-12-02T07:26:00Z",
+     "distance": 5.0,
+     "legGeometry": {
+      "points": "kagvaBcpriZgB]",
+      "precision": 6,
+      "length": 2
+     }
+    }
+   ]
+  }
+ ]
+}

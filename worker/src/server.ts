@@ -71,12 +71,27 @@ const SearchInput = z.object({
 
 const ListingInput = z.object({ url: z.string().max(MAX_URL_LENGTH).describe("Full https URL of the ad on kleinanzeigen.de or wg-gesucht.de, as returned by search_listings. No other host is ever fetched.") });
 
+const PLACE_HELP = "Street address with postcode and city, a named place with its city, or 'latitude,longitude'.";
+const MODE_HELP = "transit: public transport door to door, and it answers with the walk when walking the whole way is faster. "
+  + "walk or bike: the routed path along streets, for short distances such as flat to a landmark. Time and dates do not matter for walk and bike.";
+
 const CommuteInput = z.object({
-  origin: z.string().min(1).max(MAX_PLACE_LENGTH).describe("Street address with postcode and city, or 'latitude,longitude'."),
-  destination: z.string().min(1).max(MAX_PLACE_LENGTH).describe("Street address with postcode and city, or 'latitude,longitude'."),
+  origin: z.string().min(1).max(MAX_PLACE_LENGTH).describe(`${PLACE_HELP} For an ad, pass the coordinates field of get_listing when it is set.`),
+  destination: z.string().min(1).max(MAX_PLACE_LENGTH).describe(PLACE_HELP),
+  mode: models.TravelMode.default("transit").describe(MODE_HELP),
   time: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d(:[0-5]\d)?$/).default("08:00").describe("Local time in Germany, HH:MM."),
   time_is: z.enum(["departure", "arrival"]).default("departure").describe("Whether time is the earliest departure or the latest arrival."),
   dates: z.array(z.iso.date()).max(MAX_DATES).nullish().describe("Dates to check, YYYY-MM-DD. Defaults to the next weekday. Timetables far ahead may not be published yet."),
+});
+
+const CommuteManyInput = z.object({
+  origins: z.array(z.string().min(1).max(MAX_PLACE_LENGTH)).min(1).max(commuteMod.MAX_ORIGINS)
+    .describe(`Up to ${commuteMod.MAX_ORIGINS} starting points, one per ad. Each is the coordinates field of get_listing ('latitude,longitude'), or the ad's street address with postcode and city.`),
+  destination: z.string().min(1).max(MAX_PLACE_LENGTH).describe(PLACE_HELP),
+  mode: models.TravelMode.default("transit").describe(MODE_HELP),
+  time: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d(:[0-5]\d)?$/).default("08:00").describe("Local time in Germany, HH:MM. Used by transit only."),
+  time_is: z.enum(["departure", "arrival"]).default("departure").describe("Whether time is the earliest departure or the latest arrival."),
+  date: z.iso.date().nullish().describe("Date to check, YYYY-MM-DD. Defaults to the next weekday. Used by transit only."),
 });
 
 const LocationInput = z.object({ query: z.string().min(2).max(60).describe("City, district or postcode.") });
@@ -104,7 +119,7 @@ const FindArgs = z.object({
   wggesucht_city_id: z.string().max(20).default("").describe("WG-Gesucht city id, if known."),
 });
 
-export const inputs = { SearchInput, ListingInput, CommuteInput, LocationInput, CityInput, SetStatusInput, ClearStatusInput, ListStatusInput, ScreenArgs, FindArgs };
+export const inputs = { SearchInput, ListingInput, CommuteInput, CommuteManyInput, LocationInput, CityInput, SetStatusInput, ClearStatusInput, ListStatusInput, ScreenArgs, FindArgs };
 
 function ad(url: string): AdRef {
   const found = adRef(url);
@@ -223,24 +238,41 @@ export function buildServer(env: Env, owner: string, version: string, sessions: 
     return { ...data, status: await store.getStatus(target.site, (data.id as string) || target.id) } as z.input<typeof models.Listing>;
   }));
 
+  const transit = (): commuteMod.CommuteDeps => ({
+    fetchJson: commuteMod.transitFetcher(commuteMod.userAgent(version, env.FLATSEARCH_CONTACT)),
+    cacheGet: (key) => env.CACHE.get(key, "json"),
+    cachePut: (key, value) => env.CACHE.put(key, JSON.stringify(value), { expirationTtl: commuteMod.CACHE_SECONDS }),
+  });
+
   server.registerTool("commute", {
-    title: "Public-transport commute",
-    description: "Door-to-door public-transport travel time between two places, walking included, for one or more dates. "
-      + "Returns the fastest connection per date with its legs and flags rail-replacement buses. "
-      + "Covers all of Germany by default, from published timetables. "
-      + "Answers are cached for a day.",
+    title: "Travel time and route distance",
+    description: "Real door-to-door travel time and route distance between two places: by public transport (walking to and from "
+      + "the stops included), on foot or by bike. Use it for every distance or travel-time statement about a flat, however "
+      + "short. Never estimate from a map pin, a district name or the straight line between two points. "
+      + "Transit returns the fastest connection per date with its legs and flags rail-replacement buses. "
+      + "Covers all of Germany, from published timetables and OpenStreetMap paths. Answers are cached for a day. "
+      + "For several ads to one destination call commute_many instead.",
     inputSchema: CommuteInput,
     outputSchema: models.CommuteResult,
     annotations: READ_WEB,
   }, answer(models.CommuteResult, async (args: z.infer<typeof CommuteInput>) => {
-    const deps: commuteMod.CommuteDeps = {
-      fetchJson: commuteMod.transitFetcher(commuteMod.userAgent(version, env.FLATSEARCH_CONTACT)),
-      cacheGet: (key) => env.CACHE.get(key, "json"),
-      cachePut: (key, value) => env.CACHE.put(key, JSON.stringify(value), { expirationTtl: commuteMod.CACHE_SECONDS }),
-    };
     const dates = args.dates?.length ? args.dates : [commuteMod.nextWeekday()];
-    return await commuteMod.commute(deps, args.origin, args.destination, args.time, args.time_is, dates) as z.input<typeof models.CommuteResult>;
+    return await commuteMod.commute(transit(), args.origin, args.destination, args.time, args.time_is, dates, args.mode) as z.input<typeof models.CommuteResult>;
   }));
+
+  server.registerTool("commute_many", {
+    title: "Travel time and route distance for several ads",
+    description: `Real travel time and route distance from up to ${commuteMod.MAX_ORIGINS} starting points to one destination in a single call: `
+      + "the way to compare several ads against a workplace or a landmark. Returns one result per origin, in the order given, "
+      + "with minutes door to door and the distance of the route actually travelled. An origin that cannot be located or routed "
+      + "carries an error while the others are still answered. Walk and bike need one routing request for all origins. "
+      + "Answers are cached for a day.",
+    inputSchema: CommuteManyInput,
+    outputSchema: models.CommuteManyResult,
+    annotations: READ_WEB,
+  }, answer(models.CommuteManyResult, async (args: z.infer<typeof CommuteManyInput>) =>
+    await commuteMod.commuteMany(transit(), args.origins, args.destination, args.time, args.time_is,
+      args.date ?? commuteMod.nextWeekday(), args.mode) as z.input<typeof models.CommuteManyResult>));
 
   server.registerTool("find_kleinanzeigen_location", {
     title: "Find a Kleinanzeigen location id",
