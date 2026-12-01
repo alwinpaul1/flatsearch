@@ -12,7 +12,8 @@ You need only the server address and an invite link from the person who runs the
 
 ### 1. Before you start
 
-- Open your invite link (`https://flatsearch.alwinpaul.me/join/...`) in Chrome. It remembers the invite, so the sign-in page later asks only for a name.
+- Open your invite link (`https://flatsearch.alwinpaul.me/join/...`) in any browser. The page shows your own server address, which ends in your invite code: `https://flatsearch.alwinpaul.me/mcp/i/fsi_...`. Copy the commands from that page. The examples below use `<your address>` in its place.
+- The address carries the invite, so the sign-in page asks only for a name, whichever browser your client opens.
 - To read and send messages from your own accounts, install the Chrome extension **[EditThisCookie (V3)](https://chromewebstore.google.com/detail/editthiscookie-v3/ojfebgpkimhlhcblbalbfjblapadhbol)** and sign in on [kleinanzeigen.de](https://www.kleinanzeigen.de) and [wg-gesucht.de](https://www.wg-gesucht.de) in the same Chrome. Searching works without it.
 
 ### 2. Add the server
@@ -20,32 +21,30 @@ You need only the server address and an invite link from the person who runs the
 **Any AI agent.** Paste this message into your agent and it adds the server for you:
 
 ```text
-Add the remote MCP server "flatsearch" at https://flatsearch.alwinpaul.me/mcp (Streamable HTTP, no API key or header; it signs in with OAuth in my browser). For Claude Code run: claude mcp add --transport http flatsearch https://flatsearch.alwinpaul.me/mcp . For Codex run: codex mcp add flatsearch --url https://flatsearch.alwinpaul.me/mcp . Then start the sign-in so the browser page opens, and tell me when it is connected.
+Add the remote MCP server "flatsearch" at <your address> (Streamable HTTP, no API key or header; it signs in with OAuth in my browser). For Claude Code run: claude mcp add --transport http flatsearch <your address> . For Codex run: codex mcp add flatsearch --url <your address> . Then start the sign-in so the browser page opens, and tell me when it is connected.
 ```
 
 **Claude Code.** Run this in a terminal, then type `/mcp` in Claude Code and choose flatsearch:
 
 ```sh
-claude mcp add --transport http flatsearch https://flatsearch.alwinpaul.me/mcp
+claude mcp add --transport http flatsearch <your address>
 ```
 
 **Codex.** Run this in a terminal. If no sign-in page opens, run `codex mcp login flatsearch`:
 
 ```sh
-codex mcp add flatsearch --url https://flatsearch.alwinpaul.me/mcp
+codex mcp add flatsearch --url <your address>
 ```
 
-**Claude Desktop and claude.ai.** Open Settings, then Connectors, choose Add custom connector and paste this address:
-
-```text
-https://flatsearch.alwinpaul.me/mcp
-```
+**Claude Desktop and claude.ai.** Open Settings, then Connectors, choose Add custom connector and paste your address.
 
 **Other clients.** A client that only starts local servers can use this as the command:
 
 ```sh
-npx -y mcp-remote https://flatsearch.alwinpaul.me/mcp
+npx -y mcp-remote <your address>
 ```
+
+The plain address `https://flatsearch.alwinpaul.me/mcp` works too. The sign-in page then asks for the invite code, unless the same browser opened the invite link in the last hour.
 
 ### 3. Sign in
 

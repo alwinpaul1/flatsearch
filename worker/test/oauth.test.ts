@@ -642,10 +642,10 @@ test("a join link shows how to add the server and stores the invite in a cookie 
   expect(response.status).toBe(200);
   const html = await response.text();
   for (const text of [
-    `claude mcp add --transport http flatsearch ${BASE}/mcp`, `codex mcp add flatsearch --url ${BASE}/mcp`, `npx -y mcp-remote ${BASE}/mcp`,
-    "Add custom connector", invite, `works until ${new Date(expires * 1000).toISOString().slice(0, 10)}`,
+    `claude mcp add --transport http flatsearch ${BASE}/mcp/i/${invite}<`, `codex mcp add flatsearch --url ${BASE}/mcp/i/${invite}<`, `npx -y mcp-remote ${BASE}/mcp/i/${invite}<`,
+    `>${BASE}/mcp/i/${invite}<`, `>${invite}<`, "Add custom connector", `works until ${new Date(expires * 1000).toISOString().slice(0, 10)}`,
     "EditThisCookie (V3)", "https://chromewebstore.google.com/detail/editthiscookie-v3/ojfebgpkimhlhcblbalbfjblapadhbol",
-    `Add the remote MCP server &#34;flatsearch&#34; at ${BASE}/mcp`,
+    `Add the remote MCP server &#34;flatsearch&#34; at ${BASE}/mcp/i/${invite} (`,
   ]) expect(html, text).toContain(text);
   expect(html).not.toMatch(/<script|<link|<img|javascript:|\son[a-z]+=/i);
   const csp = response.headers.get("Content-Security-Policy") as string;
@@ -761,4 +761,115 @@ test("a typed invite code wins over the join cookie, and a sign-in with neither 
   expect(accepted.status).toBe(303);
   expect(accepted.headers.get("Set-Cookie")).toBeNull();
   expect([s.uses(linked), s.uses(typed)]).toEqual([0, 1]);
+});
+
+test("an invite address answers 401 with metadata whose resource is exactly that address", async () => {
+  const s = setup();
+  const invite = s.addInvite();
+  const route = `/mcp/i/${invite}`;
+  const refused = await s.send(route, { method: "POST", body: "{}" });
+  expect(refused.status).toBe(401);
+  expect(refused.headers.get("WWW-Authenticate")).toBe(`Bearer realm="flatsearch", resource_metadata="${BASE}/.well-known/oauth-protected-resource${route}"`);
+  const described = await s.send(`/.well-known/oauth-protected-resource${route}`);
+  expect(described.status).toBe(200);
+  expect(await described.json()).toMatchObject({ resource: `${BASE}${route}`, authorization_servers: [BASE] });
+  expect((await (await s.send("/.well-known/oauth-protected-resource/mcp")).json() as any).resource).toBe(`${BASE}/mcp`);
+  const dead = `/mcp/i/${newInvite()}`;
+  expect((await s.send(dead, { method: "POST", body: "{}" })).headers.get("WWW-Authenticate")).toContain(`oauth-protected-resource${dead}"`);
+  for (const path of ["/mcp/i/", "/mcp/i/nonsense", `/mcp/i/${invite}/more`, `/mcp/${invite}`, "/mcp/"]) {
+    expect((await s.send(path, { method: "POST", body: "{}" })).status, path).toBe(404);
+    expect((await s.send(`/.well-known/oauth-protected-resource${path}`)).status, path).toBe(404);
+  }
+  expect(s.uses(invite)).toBe(0);
+  expect(logged.join("\n")).not.toContain(invite);
+});
+
+test("an invite address signs in with only a name in a browser that never opened the join link, and the token works on both addresses", async () => {
+  const s = setup();
+  const invite = s.addInvite();
+  const route = `/mcp/i/${invite}`;
+  const { body: client } = await s.register();
+  const { verifier, challenge } = s.pkce();
+  const fields = s.query(client.client_id, challenge, { resource: `${BASE}${route}` });
+  const shown = await s.send(`/authorize?${fields}`);
+  expect(shown.status).toBe(200);
+  const html = await shown.text();
+  expect(html).toContain("Your invite link is accepted");
+  expect(html).not.toContain('name="invite_code"');
+  expect(html).toContain('name="name"');
+  expect(html).toContain(`<input type="hidden" name="resource" value="${BASE}${route}">`);
+  expect(s.uses(invite)).toBe(0);
+
+  const body = new URLSearchParams(fields);
+  body.set("name", "Other Browser");
+  const accepted = await s.send("/authorize", { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded", Origin: "null" }, body: body.toString() });
+  expect(accepted.status).toBe(303);
+  expect(accepted.headers.get("Set-Cookie")).toBeNull();
+  expect(s.uses(invite)).toBe(1);
+  const back = await s.follow(accepted);
+  const code = new URL(back.headers.get("Location") as string).searchParams.get("code") as string;
+  const exchanged = await s.tokenCall({ grant_type: "authorization_code", code, code_verifier: verifier, client_id: client.client_id, redirect_uri: REDIRECT, resource: `${BASE}${route}` });
+  expect(exchanged.status).toBe(200);
+  const tokens = await exchanged.json() as any;
+  const call = (path: string, bearer: string) => s.send(path, { method: "POST", body: '{"jsonrpc":"2.0","id":1,"method":"ping"}', headers: { "Content-Type": "application/json", Authorization: `Bearer ${bearer}` } });
+  expect((await call(route, tokens.access_token)).status).toBe(200);
+  expect((await call("/mcp", tokens.access_token)).status).toBe(200);
+  expect(s.names).toEqual(["other-browser", "other-browser"]);
+  expect(s.forwarded.map((request) => new URL(request.url).pathname)).toEqual(["/mcp", "/mcp"]);
+
+  expect((await s.send(`/join/${invite}`)).status).toBe(404);
+  const renewed = await s.tokenCall({ grant_type: "refresh_token", refresh_token: tokens.refresh_token, client_id: client.client_id, resource: `${BASE}${route}` });
+  expect(renewed.status).toBe(200);
+  expect((await call(route, (await renewed.json() as any).access_token)).status).toBe(200);
+  const stale = await call(route, `fso_${randomBytes(32).toString("base64url")}`);
+  expect(stale.status).toBe(401);
+  expect(stale.headers.get("WWW-Authenticate")).toContain('error="invalid_token"');
+  expect(logged.join("\n")).not.toContain(invite);
+});
+
+test("a spent or unknown invite in the address falls back to the cookie and then to the code field", async () => {
+  const s = setup();
+  const spent = s.addInvite();
+  expect((await s.signIn("first", spent)).tokens.access_token).toBeTruthy();
+  const { body: client } = await s.register();
+  for (const dead of [spent, newInvite()]) {
+    const fields = s.query(client.client_id, s.pkce().challenge, { resource: `${BASE}/mcp/i/${dead}` });
+    expect(await (await s.send(`/authorize?${fields}`)).text(), dead).toContain('name="invite_code"');
+    const body = new URLSearchParams(fields);
+    body.set("name", "second");
+    const refused = await s.send("/authorize", { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded", Origin: "null" }, body: body.toString() });
+    expect(refused.status).toBe(403);
+    expect(await refused.text()).toContain('name="invite_code"');
+  }
+  const fresh = s.addInvite();
+  const cookie = inviteCookieOf(await s.send(`/join/${fresh}`));
+  const fields = s.query(client.client_id, s.pkce().challenge, { resource: `${BASE}/mcp/i/${spent}` });
+  expect(await (await s.send(`/authorize?${fields}`, { headers: { Cookie: cookie } })).text()).not.toContain('name="invite_code"');
+  const body = new URLSearchParams(fields);
+  body.set("name", "second");
+  const viaCookie = await s.send("/authorize", { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded", Origin: "null", Cookie: cookie }, body: body.toString() });
+  expect(viaCookie.status).toBe(303);
+  expect(viaCookie.headers.get("Set-Cookie")).toContain("Max-Age=0");
+  expect([s.uses(spent), s.uses(fresh)]).toEqual([1, 1]);
+
+  const typed = s.addInvite();
+  const other = s.addInvite();
+  const mixed = s.query(client.client_id, s.pkce().challenge, { resource: `${BASE}/mcp/i/${other}` });
+  const typedBody = new URLSearchParams(mixed);
+  typedBody.set("name", "third");
+  typedBody.set("invite_code", typed);
+  expect((await s.send("/authorize", { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded", Origin: "null" }, body: typedBody.toString() })).status).toBe(303);
+  expect([s.uses(typed), s.uses(other)]).toEqual([1, 0]);
+  expect(s.labels()).toEqual(["first", "second", "third"]);
+});
+
+test("a resource on another host or with a query is still refused", async () => {
+  const s = setup();
+  const invite = s.addInvite();
+  const { body: client } = await s.register();
+  for (const resource of [`https://elsewhere.example/mcp/i/${invite}`, `${BASE}/mcp?invite=${invite}`, `${BASE}/mcp/i/short`, `${BASE}/other`]) {
+    const answer = await s.send(`/authorize?${s.query(client.client_id, s.pkce().challenge, { resource })}`);
+    expect(answer.status, resource).toBe(400);
+    expect((await s.tokenCall({ grant_type: "refresh_token", refresh_token: "x", client_id: client.client_id, resource })).status, resource).toBe(400);
+  }
 });

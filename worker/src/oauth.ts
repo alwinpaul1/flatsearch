@@ -34,7 +34,8 @@ export const INVITE_COOKIE = "__Secure-fs_invite";
 export const INVITE_COOKIE_SECONDS = 3600;
 const TOKEN_PATH = "/token";
 const REGISTER_PATH = "/register";
-const RESOURCE_PATH = "/mcp";
+export const RESOURCE_PATH = "/mcp";
+export const INVITE_ROUTE_PREFIX = `${RESOURCE_PATH}/i/`;
 const RESOURCE_METADATA_PATH = "/.well-known/oauth-protected-resource";
 const SERVER_METADATA_PATH = "/.well-known/oauth-authorization-server";
 const LOOPBACK_HOSTS = ["localhost", "127.0.0.1"];
@@ -65,6 +66,8 @@ interface ClientRow {
 }
 
 interface Asked {
+  resource: string;
+  routeInvite: string | null;
   clientId: string;
   clientName: string;
   redirectUri: string;
@@ -86,7 +89,15 @@ async function s256(text: string): Promise<string> {
   return btoa(raw).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }
 
-export const resourceMetadataUrl = (origin: string): string => `${origin}${RESOURCE_METADATA_PATH}${RESOURCE_PATH}`;
+export function routeInvite(pathname: string): string | null {
+  if (!pathname.startsWith(INVITE_ROUTE_PREFIX)) return null;
+  const code = pathname.slice(INVITE_ROUTE_PREFIX.length);
+  return INVITE_PATTERN.test(code) ? code : null;
+}
+
+export const isResourcePath = (pathname: string): boolean => pathname === RESOURCE_PATH || routeInvite(pathname) !== null;
+
+export const resourceMetadataUrl = (origin: string, pathname: string = RESOURCE_PATH): string => `${origin}${RESOURCE_METADATA_PATH}${pathname}`;
 
 export function accessToken(header: string | null): string | null {
   if (!header || !header.toLowerCase().startsWith(BEARER)) return null;
@@ -150,15 +161,17 @@ function returnPlace(redirectUri: string): string {
   return `the ${url.protocol.slice(0, -1)} app`;
 }
 
-function resourceMatches(origin: string, value: string): boolean {
+function resourceUrl(origin: string, value: string): URL | null {
   let url: URL;
   try {
     url = new URL(value);
   } catch {
-    return false;
+    return null;
   }
-  return url.origin === origin && !url.hash && !url.search && (url.pathname === RESOURCE_PATH || url.pathname === "/");
+  return url.origin === origin && !url.hash && !url.search && (isResourcePath(url.pathname) || url.pathname === "/") ? url : null;
 }
+
+const resourceMatches = (origin: string, value: string): boolean => resourceUrl(origin, value) !== null;
 
 async function findClient(db: D1Database, clientId: string | null): Promise<{ id: string; name: string; redirectUris: string[] } | null> {
   if (!clientId || !SECRET_PATTERN.test(clientId)) return null;
@@ -180,11 +193,12 @@ async function askedFrom(params: URLSearchParams, ctx: OAuthContext): Promise<As
   if (params.get("response_type") !== "code") return "Your MCP client asked for a sign-in type that this server does not support.";
   const challenge = params.get("code_challenge") ?? "";
   if (!SECRET_PATTERN.test(challenge) || params.get("code_challenge_method") !== "S256") return "Your MCP client did not send a PKCE S256 challenge.";
-  const resource = params.get("resource");
-  if (resource !== null && !resourceMatches(ctx.origin, resource)) return "Your MCP client asked for access to a different server.";
+  const resource = params.get("resource") ?? "";
+  const target = resource ? resourceUrl(ctx.origin, resource) : null;
+  if (resource && target === null) return "Your MCP client asked for access to a different server.";
   const state = params.get("state") ?? "";
   if (state.length > MAX_STATE_LENGTH) return "Your MCP client sent a state value that is too long.";
-  return { clientId: client.id, clientName: client.name, redirectUri, state, challenge };
+  return { resource, routeInvite: target ? routeInvite(target.pathname) : null, clientId: client.id, clientName: client.name, redirectUri, state, challenge };
 }
 
 const hidden = (name: string, value: string): string => `<input type="hidden" name="${name}" value="${escape(value)}">`;
@@ -200,6 +214,14 @@ function cookieInvite(request: Request): string | null {
       return INVITE_PATTERN.test(value) ? value : null;
     }
   }
+  return null;
+}
+
+async function linkedInvite(request: Request, asked: Asked, ctx: OAuthContext): Promise<{ code: string; fromCookie: boolean } | null> {
+  const now = seconds(ctx.now());
+  if (asked.routeInvite !== null && (await usableInvite(ctx.env.DB, asked.routeInvite, now)) !== null) return { code: asked.routeInvite, fromCookie: false };
+  const stored = cookieInvite(request);
+  if (stored !== null && (await usableInvite(ctx.env.DB, stored, now)) !== null) return { code: stored, fromCookie: true };
   return null;
 }
 
@@ -220,7 +242,7 @@ function signInForm(asked: Asked, error: string, name: string, invited: boolean)
     + `<p class="lead">${who} wants to use flatsearch. After you sign in, this page sends you back to ${escape(returnPlace(asked.redirectUri))}.</p>${notice}`
     + `<form method="post" action="${AUTHORIZE_PATH}">`
     + hidden("response_type", "code") + hidden("client_id", asked.clientId) + hidden("redirect_uri", asked.redirectUri)
-    + hidden("state", asked.state) + hidden("code_challenge", asked.challenge) + hidden("code_challenge_method", "S256")
+    + (asked.resource ? hidden("resource", asked.resource) : "") + hidden("state", asked.state) + hidden("code_challenge", asked.challenge) + hidden("code_challenge_method", "S256")
     + `<div class="field"><label for="name">Your name<span class="mono">letters and digits, it becomes your account label</span></label>`
     + `<input id="name" name="name" type="text" required maxlength="${MAX_NAME_LENGTH}" autocomplete="nickname" autocapitalize="none" spellcheck="false" value="${escape(name)}"></div>`
     + inviteField
@@ -258,9 +280,9 @@ function joinBody(server: string, code: string, expires: number | null): string 
   const until = expires === null ? "" : ` This invite works until ${new Date(expires * 1000).toISOString().slice(0, 10)}.`;
   return `${TOP}<h1>You are invited to flatsearch</h1>`
     + `<p class="lead">flatsearch lets your AI assistant search rental flats on Kleinanzeigen and WG-Gesucht. Add the server to your MCP client with one of the steps below. `
-    + `The client then opens a sign-in page in this browser. Your invite is already filled in there, so you only choose a name.${until}</p>`
+    + `The client then opens a sign-in page in your browser. The address below carries your invite, so that page only asks for a name.${until}</p>`
     + `<h2>Before you start</h2><p class="how">To read and send messages from your own accounts, install the Chrome extension `
-    + `<a href="${EXTENSION_URL}" target="_blank" rel="noopener noreferrer">EditThisCookie (V3)</a> and sign in on kleinanzeigen.de and wg-gesucht.de in this browser. `
+    + `<a href="${EXTENSION_URL}" target="_blank" rel="noopener noreferrer">EditThisCookie (V3)</a> and sign in on kleinanzeigen.de and wg-gesucht.de in the same Chrome. `
     + `During sign-in you open the extension on each site, press Export and upload the file. Searching works without it.</p>`
     + step("Any AI agent", "Paste this message into your agent and it adds the server for you.", agentPrompt(server))
     + step("Claude Code", `Run this in a terminal. Then type <span class="mono">/mcp</span> in Claude Code and choose flatsearch to sign in.`,
@@ -269,7 +291,7 @@ function joinBody(server: string, code: string, expires: number | null): string 
     + step("Codex", `Run this in a terminal. If no sign-in page opens, run <span class="mono">codex mcp login flatsearch</span>.`,
       `codex mcp add flatsearch --url ${server}`)
     + step("Other clients", "A client that only starts local servers can use mcp-remote as the command.", `npx -y mcp-remote ${server}`)
-    + step("Invite code", "If the sign-in page opens in another browser and asks for a code, enter this one.", code);
+    + step("Invite code", "If the sign-in page still asks for a code, enter this one.", code);
 }
 
 export async function join(request: Request, url: URL, ctx: OAuthContext): Promise<Response> {
@@ -293,7 +315,7 @@ export async function join(request: Request, url: URL, ctx: OAuthContext): Promi
     if (await ctx.guard.fail(ctx.client, ctx.env.AUTH_FAILURES)) console.warn(`blocked ${ctx.client} after repeated invalid invite links`);
     return refusal(404, heading, INVALID_LINK);
   }
-  const response = await page(200, "Join flatsearch", joinBody(`${ctx.origin}${RESOURCE_PATH}`, code, invite.expires));
+  const response = await page(200, "Join flatsearch", joinBody(`${ctx.origin}${INVITE_ROUTE_PREFIX}${code}`, code, invite.expires));
   const maxAge = invite.expires === null ? INVITE_COOKIE_SECONDS : Math.min(INVITE_COOKIE_SECONDS, invite.expires - now);
   response.headers.append("Set-Cookie", inviteCookie(code, maxAge));
   return response;
@@ -326,8 +348,7 @@ export async function authorize(request: Request, url: URL, ctx: OAuthContext): 
   if (request.method === "GET") {
     const asked = await askedFrom(url.searchParams, ctx);
     if (typeof asked === "string") return refusal(400, "This sign-in request is not valid", asked);
-    const linked = cookieInvite(request);
-    const invited = linked !== null && (await usableInvite(ctx.env.DB, linked, seconds(ctx.now()))) !== null;
+    const invited = (await linkedInvite(request, asked, ctx)) !== null;
     return page(200, "Sign in to flatsearch", signInForm(asked, "", "", invited), formTarget(asked.redirectUri));
   }
   if (request.method !== "POST") {
@@ -354,14 +375,14 @@ export async function authorize(request: Request, url: URL, ctx: OAuthContext): 
   const target = formTarget(asked.redirectUri);
   const name = (params.get("name") ?? "").trim().slice(0, MAX_NAME_LENGTH);
   const typed = (params.get("invite_code") ?? "").trim();
-  const linked = typed ? null : cookieInvite(request);
+  const linked = typed ? null : await linkedInvite(request, asked, ctx);
   const again = (status: number, message: string, invited = linked !== null): Promise<Response> =>
     page(status, "Sign in to flatsearch", signInForm(asked, message, name, invited), target);
   const refuse = async (): Promise<Response> => {
     if (await ctx.guard.fail(ctx.client, ctx.env.AUTH_FAILURES)) console.warn(`blocked ${ctx.client} after repeated failed sign-ins`);
     return again(403, INVALID_INVITE, false);
   };
-  const inviteCode = typed || linked || "";
+  const inviteCode = typed || linked?.code || "";
   if (!INVITE_PATTERN.test(inviteCode)) return refuse();
   const db = ctx.env.DB;
   const now = seconds(ctx.now());
@@ -401,7 +422,7 @@ export async function authorize(request: Request, url: URL, ctx: OAuthContext): 
   ]);
   console.log(`signin key=${label} invite=${invite.id}`);
   const onward = leave(await ctx.onboard(label, `${FINISH_PREFIX}${finishToken}`, target));
-  if (linked !== null) onward.headers.append("Set-Cookie", inviteCookie("", 0));
+  if (linked?.fromCookie) onward.headers.append("Set-Cookie", inviteCookie("", 0));
   return onward;
 }
 
@@ -510,9 +531,9 @@ function metadata(request: Request, body: unknown): Response {
 
 export async function oauthRoute(request: Request, url: URL, ctx: OAuthContext): Promise<Response | null> {
   const path = url.pathname;
-  if (path === RESOURCE_METADATA_PATH || path === `${RESOURCE_METADATA_PATH}${RESOURCE_PATH}`) {
+  if (path === RESOURCE_METADATA_PATH || (path.startsWith(RESOURCE_METADATA_PATH) && isResourcePath(path.slice(RESOURCE_METADATA_PATH.length)))) {
     return metadata(request, {
-      resource: `${ctx.origin}${RESOURCE_PATH}`, authorization_servers: [ctx.origin], bearer_methods_supported: ["header"], resource_name: "flatsearch",
+      resource: `${ctx.origin}${path.slice(RESOURCE_METADATA_PATH.length) || RESOURCE_PATH}`, authorization_servers: [ctx.origin], bearer_methods_supported: ["header"], resource_name: "flatsearch",
     });
   }
   if (path === SERVER_METADATA_PATH) {

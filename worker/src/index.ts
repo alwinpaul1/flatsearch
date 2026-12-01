@@ -5,7 +5,7 @@ import manifest from "../package.json";
 import { AccountService } from "./accounts";
 import { LABEL_PATTERN, verify } from "./auth";
 import { bodyProblem, boundedBody, MAX_BODY_BYTES, SECURITY_HEADERS } from "./guard";
-import { accessToken, authorize, AUTHORIZE_PATH, FINISH_PREFIX, join, JOIN_PREFIX, MAX_OAUTH_BODY_BYTES, oauthRoute, resourceMetadataUrl, verifyAccess, type OAuthContext } from "./oauth";
+import { accessToken, authorize, AUTHORIZE_PATH, FINISH_PREFIX, isResourcePath, join, JOIN_PREFIX, MAX_OAUTH_BODY_BYTES, oauthRoute, resourceMetadataUrl, verifyAccess, type OAuthContext } from "./oauth";
 import * as kaApi from "./kaApi";
 import * as kleinanzeigen from "./kleinanzeigen";
 import { buildServer, type Env, type Sessions } from "./server";
@@ -142,7 +142,7 @@ export async function handle(request: Request, env: Env, guard: FailedAuthThrott
   if (origin !== null && !csv(env.ALLOWED_ORIGINS).includes(origin.toLowerCase())) return reply(403, "invalid origin");
   const answered = await oauthRoute(request, url, oauth);
   if (answered) return answered;
-  if (url.pathname !== ROUTE) return reply(404, "not found");
+  if (!isResourcePath(url.pathname)) return reply(404, "not found");
   if (Number(request.headers.get("Content-Length") ?? 0) > MAX_BODY_BYTES) return reply(413, "request body too large");
   const wait = guard.retryAfter(client);
   if (wait) return reply(429, "too many failed attempts", { "Retry-After": String(wait) });
@@ -150,7 +150,7 @@ export async function handle(request: Request, env: Env, guard: FailedAuthThrott
   const label = await verify(env.DB, authorization) ?? await verifyAccess(env, authorization);
   if (label === null) {
     if (await guard.fail(client, env.AUTH_FAILURES)) console.warn(`blocked ${client} after repeated failed authentication`);
-    const challenge = `Bearer realm="flatsearch"${accessToken(authorization) ? ', error="invalid_token"' : ""}, resource_metadata="${resourceMetadataUrl(url.origin)}"`;
+    const challenge = `Bearer realm="flatsearch"${accessToken(authorization) ? ', error="invalid_token"' : ""}, resource_metadata="${resourceMetadataUrl(url.origin, url.pathname)}"`;
     return reply(401, "unauthorized", { "WWW-Authenticate": challenge });
   }
   if (request.method !== "POST") return reply(405, "method not allowed", { Allow: "POST" });
@@ -158,7 +158,7 @@ export async function handle(request: Request, env: Env, guard: FailedAuthThrott
   if (body === null) return reply(413, "request body too large");
   const problem = bodyProblem(body);
   if (problem) return reply(400, problem);
-  console.log(`key=${label} ${request.method} ${url.pathname}`);
+  console.log(`key=${label} ${request.method} ${ROUTE}`);
   const headers = new Headers();
   for (const name of FORWARDED_HEADERS) {
     const value = request.headers.get(name);
@@ -166,7 +166,7 @@ export async function handle(request: Request, env: Env, guard: FailedAuthThrott
   }
   headers.set(OWNER_HEADER, label);
   const session = env.SESSIONS.get(env.SESSIONS.idFromName(label));
-  const response = await session.fetch(new Request(request.url, { method: "POST", headers, body }));
+  const response = await session.fetch(new Request(`${url.origin}${ROUTE}`, { method: "POST", headers, body }));
   const answer = new Headers(response.headers);
   for (const name of [...answer.keys()]) if (name.toLowerCase().startsWith("access-control-")) answer.delete(name);
   for (const [name, value] of Object.entries(SECURITY_HEADERS)) answer.set(name, value);
