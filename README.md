@@ -1,24 +1,32 @@
 # flatsearch
 
-An MCP server for finding rental flats in Germany, running as a Cloudflare Worker. It searches Kleinanzeigen and WG-Gesucht, reads single ads into a normalised structure, computes door-to-door public-transport commutes, and, for the owner of a key, reads and sends messages on both sites with their own accounts.
+An MCP server for finding rental flats in Germany, running as a Cloudflare Worker. It searches Kleinanzeigen and WG-Gesucht, reads single ads into a normalised structure, computes door-to-door public-transport commutes, and, for each signed-in person, reads and sends messages on both sites with their own accounts.
 
 The server holds no search criteria. Budget, size, commute and lease rules belong to the person searching: the MCP client (for example Claude) takes them from the user and applies them to the data the tools return.
 
-Everything lives in `worker/` (TypeScript). The server is reached over Streamable HTTP at `/mcp` with a personal key.
+Everything lives in `worker/` (TypeScript). The server is reached over Streamable HTTP at `https://flatsearch.alwinpaul.me/mcp`.
 
 ## Connect a client
 
-**Claude Code**, from any directory:
+You need only the server address and an invite link from the person who runs the server. There is no key to copy and no header to set.
 
-```sh
-claude mcp add --transport http flatsearch https://<worker-host>/mcp --header "Authorization: Bearer <key>"
-```
+1. Open the invite link (`https://flatsearch.alwinpaul.me/join/...`) in your browser. It shows these steps and remembers the invite.
+2. Add the server to your client:
 
-Inside this repository the bundled `.mcp.json` registers the server at project scope and reads the key from the environment variable `FLATSEARCH_MCP_KEY`. Set it in your shell profile, for example from the macOS Keychain:
+   | Client | How |
+   | --- | --- |
+   | Claude Code | `claude mcp add --transport http flatsearch https://flatsearch.alwinpaul.me/mcp`, then run `/mcp` in a session and choose flatsearch |
+   | Claude Desktop, claude.ai | Settings → Connectors → Add custom connector, URL `https://flatsearch.alwinpaul.me/mcp` |
+   | Codex | `codex mcp add flatsearch --url https://flatsearch.alwinpaul.me/mcp` |
+   | Other clients | `npx -y mcp-remote https://flatsearch.alwinpaul.me/mcp` as a stdio command |
 
-```sh
-export FLATSEARCH_MCP_KEY="$(security find-generic-password -s flatsearch-mcp-key -w)"
-```
+3. Your client opens a sign-in page in the browser. Enter a name. With the invite link opened in the same browser the code is already accepted; otherwise type the code shown on the invite page.
+4. The next two pages connect your own Kleinanzeigen and WG-Gesucht accounts. Sign in on each site in the same browser, export its cookies with the EditThisCookie extension and upload the file. Press "Skip for now" to do it later with `account_login`.
+5. The browser hands back to your client. You can now search, read ads, check commutes, and read and send messages with your own accounts.
+
+Every person gets their own identity: saved statuses, seen ads and site sessions are never shared.
+
+The owner's own client inside this repository uses the bundled `.mcp.json` with a personal `fsk_` key read from the macOS Keychain entry `flatsearch-mcp-key`. Keys like that still work, but friends do not need one.
 
 ## Tools
 
@@ -99,9 +107,9 @@ Returns the fastest connection per date with its legs, transfers and walking dis
 
 ## Your own account
 
-Both sites are signed in to with Google, which cannot be scripted, so connecting an account is a one-time step in your own browser:
+Both sites are signed in to with Google, which cannot be scripted, so connecting an account is a one-time step in your own browser. The sign-in pages above offer it right away. To connect or reconnect later:
 
-1. Call `account_login` for the site. It returns a link of the form `https://<worker-host>/account/<token>`, valid for 10 minutes and usable once.
+1. Call `account_login` for the site. It returns a link of the form `https://flatsearch.alwinpaul.me/account/<token>`, valid for 10 minutes and usable once.
 2. Sign in on the site in your browser, export its cookies with the EditThisCookie extension, open the link and upload the JSON file.
 3. The Worker reads the session from the file and finds your user id itself. No password, token or code passes through the model.
 
@@ -169,13 +177,19 @@ Ad text is written by strangers and reaches your model through the tool results.
 
 ## Edge rule
 
-A request without a well-formed key still counts against the free plan's daily Worker requests. On a custom domain a WAF custom rule (Security, WAF, Custom rules; free plan) stops such requests before they reach the Worker:
+A request without a well-formed key still counts against the free plan's daily Worker requests. On a custom domain a WAF custom rule (Security, WAF, Custom rules; free plan) stops such requests before they reach the Worker, while letting the sign-in, join and upload pages and the keyless `/mcp` discovery request through:
 
 ```
-(http.host eq "<worker-host>" and not (starts_with(lower(http.request.headers["authorization"][0]), "bearer fsk_") and len(http.request.headers["authorization"][0]) eq 54))
+(http.host eq "<worker-host>"
+ and not starts_with(http.request.uri.path, "/account/")
+ and not starts_with(http.request.uri.path, "/join/")
+ and not starts_with(http.request.uri.path, "/authorize/finish/")
+ and not http.request.uri.path in {"/authorize" "/token" "/register" "/.well-known/oauth-protected-resource" "/.well-known/oauth-protected-resource/mcp" "/.well-known/oauth-authorization-server"}
+ and not (http.request.uri.path eq "/mcp" and ssl and not any(http.request.headers.names[*] == "authorization"))
+ and (not ssl or not ((starts_with(lower(http.request.headers["authorization"][0]), "bearer fsk_") or starts_with(lower(http.request.headers["authorization"][0]), "bearer fso_")) and len(http.request.headers["authorization"][0]) eq 54)))
 ```
 
-Action: Block. Requests without a key then get Cloudflare's 403 instead of the Worker's 401.
+Action: Block. Requests with a malformed key then get Cloudflare's 403; a keyless `/mcp` request gets the Worker's 401, which tells the client where to sign in.
 
 ## Keys
 
@@ -189,13 +203,19 @@ npm run keys -- revoke <label>
 
 A key is 32 random bytes with the prefix `fsk_`. D1 stores only a salted SHA-256 hash, and the Worker compares in constant time. A change applies to the next request. Logs show the label, never the key.
 
-## Connect
+## Invites
 
-Send the key to the person over a private channel. They run:
+Friends do not get a key. They sign in through the browser with an invite, and the Worker creates their label itself.
 
 ```sh
-claude mcp add --transport http flatsearch https://<worker-host>/mcp --header "Authorization: Bearer <key>"
+npm run keys -- invite create                     # one use, 7 days; prints an fsi_ code once
+npm run keys -- invite create --uses 5 --expires 30
+npm run keys -- invite create --label <label>     # sign in again to an existing label
+npm run keys -- invite list
+npm run keys -- invite revoke <id>
 ```
+
+Send the person the join link `https://<worker-host>/join/<code>`. It shows the add steps for each client and remembers the invite, so the sign-in page asks only for a name. `revoke <label>` also ends every token that label signed in with. The owner of this server creates join links from Telegram with the Hermes command `/invite_flatsearch [uses] [days]`.
 
 ## Free plan limits
 
