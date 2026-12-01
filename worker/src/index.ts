@@ -4,7 +4,8 @@ import { DurableObject } from "cloudflare:workers";
 import manifest from "../package.json";
 import { AccountService } from "./accounts";
 import { LABEL_PATTERN, verify } from "./auth";
-import { bodyProblem } from "./guard";
+import { bodyProblem, boundedBody, MAX_BODY_BYTES, SECURITY_HEADERS } from "./guard";
+import { accessToken, authorize, AUTHORIZE_PATH, FINISH_PREFIX, join, JOIN_PREFIX, MAX_OAUTH_BODY_BYTES, oauthRoute, resourceMetadataUrl, verifyAccess, type OAuthContext } from "./oauth";
 import * as kaApi from "./kaApi";
 import * as kleinanzeigen from "./kleinanzeigen";
 import { buildServer, type Env, type Sessions } from "./server";
@@ -15,17 +16,7 @@ import * as wggesucht from "./wggesucht";
 const ROUTE = "/mcp";
 const ACCOUNT_PREFIX = "/account/";
 const OWNER_HEADER = "X-Flatsearch-Owner";
-const MAX_BODY_BYTES = 256 * 1024;
 const SETUP_MAX_BODY_BYTES = 384 * 1024;
-const SECURITY_HEADERS: Record<string, string> = {
-  "Cache-Control": "no-store",
-  "X-Content-Type-Options": "nosniff",
-  "X-Frame-Options": "DENY",
-  "Referrer-Policy": "no-referrer",
-  "Content-Security-Policy": "default-src 'none'; frame-ancestors 'none'",
-  "Strict-Transport-Security": "max-age=31536000",
-  "Cross-Origin-Resource-Policy": "same-origin",
-};
 const FORWARDED_HEADERS = ["Content-Type", "Accept", "Mcp-Session-Id", "Mcp-Protocol-Version", "Mcp-Method", "Mcp-Name", "Last-Event-ID"];
 const LOCAL_HOSTS = ["localhost", "127.0.0.1", "[::1]"];
 const throttle = new FailedAuthThrottle();
@@ -41,30 +32,6 @@ function reply(status: number, message: string, extra: Record<string, string> = 
 }
 
 const failure = (error: unknown): string => (error instanceof Error ? `${error.name}: ${error.message}` : "unknown error");
-
-async function boundedBody(request: Request, limit = MAX_BODY_BYTES): Promise<Uint8Array | null> {
-  if (!request.body) return new Uint8Array(0);
-  const reader = request.body.getReader();
-  const chunks: Uint8Array[] = [];
-  let size = 0;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    size += value.byteLength;
-    if (size > limit) {
-      await reader.cancel();
-      return null;
-    }
-    chunks.push(value);
-  }
-  const body = new Uint8Array(size);
-  let at = 0;
-  for (const chunk of chunks) {
-    body.set(chunk, at);
-    at += chunk.byteLength;
-  }
-  return body;
-}
 
 export class FlatsearchSession extends DurableObject<Env> {
   private readonly sessions: Sessions = {
@@ -97,6 +64,11 @@ export class FlatsearchSession extends DurableObject<Env> {
     const results = await this.accounts(owner).keepAlive();
     console.log(`keepalive key=${owner} ${Object.entries(results).map(([site, result]) => `${site}=${result}`).join(" ") || "no sessions"}`);
     if (Object.values(results).some((result) => result !== "ended")) await this.ctx.storage.setAlarm(Date.now() + KEEPALIVE_MS);
+  }
+
+  async onboarding(owner: string, onward: string, formTarget: string): Promise<string> {
+    if (!LABEL_PATTERN.test(owner)) return onward;
+    return this.accounts(owner).onboarding(onward, formTarget);
   }
 
   override async fetch(request: Request): Promise<Response> {
@@ -137,7 +109,7 @@ async function setupRoute(request: Request, env: Env, url: URL): Promise<Respons
   const body = request.method === "POST" ? await boundedBody(request, SETUP_MAX_BODY_BYTES) : undefined;
   if (body === null) return reply(413, "request body too large");
   const session = env.SESSIONS.get(env.SESSIONS.idFromName(label));
-  return session.fetch(new Request(request.url, { method: request.method, headers, body }));
+  return session.fetch(new Request(request.url, { method: request.method, headers, body, redirect: "manual" }));
 }
 
 export async function handle(request: Request, env: Env, guard: FailedAuthThrottle = throttle): Promise<Response> {
@@ -146,17 +118,40 @@ export async function handle(request: Request, env: Env, guard: FailedAuthThrott
   if (allowedHosts.length && !allowedHosts.includes(url.hostname.toLowerCase())) return reply(421, "invalid host");
   if (url.protocol !== "https:" && !LOCAL_HOSTS.includes(url.hostname)) return reply(400, "https required");
   if (url.pathname.startsWith(ACCOUNT_PREFIX)) return setupRoute(request, env, url);
+  const client = clientKey(request.headers.get("CF-Connecting-IP"));
+  const oauth: OAuthContext = {
+    env, origin: url.origin, client, guard, now: Date.now,
+    readBody: async (incoming) => {
+      const bytes = await boundedBody(incoming, MAX_OAUTH_BODY_BYTES);
+      return bytes === null ? null : new TextDecoder().decode(bytes);
+    },
+    onboard: async (label, onward, formTarget) => {
+      try {
+        const session = env.SESSIONS.get(env.SESSIONS.idFromName(label)) as unknown as Pick<FlatsearchSession, "onboarding">;
+        const next = await session.onboarding(label, onward, formTarget);
+        return next.startsWith(ACCOUNT_PREFIX) ? next : onward;
+      } catch (error) {
+        console.error(`onboarding failed: ${failure(error)}`);
+        return onward;
+      }
+    },
+  };
+  if (url.pathname === AUTHORIZE_PATH || url.pathname.startsWith(FINISH_PREFIX)) return authorize(request, url, oauth);
+  if (url.pathname.startsWith(JOIN_PREFIX)) return join(request, url, oauth);
   const origin = request.headers.get("Origin");
   if (origin !== null && !csv(env.ALLOWED_ORIGINS).includes(origin.toLowerCase())) return reply(403, "invalid origin");
+  const answered = await oauthRoute(request, url, oauth);
+  if (answered) return answered;
   if (url.pathname !== ROUTE) return reply(404, "not found");
   if (Number(request.headers.get("Content-Length") ?? 0) > MAX_BODY_BYTES) return reply(413, "request body too large");
-  const client = clientKey(request.headers.get("CF-Connecting-IP"));
   const wait = guard.retryAfter(client);
   if (wait) return reply(429, "too many failed attempts", { "Retry-After": String(wait) });
-  const label = await verify(env.DB, request.headers.get("Authorization"));
+  const authorization = request.headers.get("Authorization");
+  const label = await verify(env.DB, authorization) ?? await verifyAccess(env, authorization);
   if (label === null) {
     if (await guard.fail(client, env.AUTH_FAILURES)) console.warn(`blocked ${client} after repeated failed authentication`);
-    return reply(401, "unauthorized", { "WWW-Authenticate": 'Bearer realm="flatsearch"' });
+    const challenge = `Bearer realm="flatsearch"${accessToken(authorization) ? ', error="invalid_token"' : ""}, resource_metadata="${resourceMetadataUrl(url.origin)}"`;
+    return reply(401, "unauthorized", { "WWW-Authenticate": challenge });
   }
   if (request.method !== "POST") return reply(405, "method not allowed", { Allow: "POST" });
   const body = await boundedBody(request);

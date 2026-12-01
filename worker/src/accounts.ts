@@ -168,6 +168,21 @@ export class AccountService {
     return { site, ...minted, instructions: `${instructions} Never paste a password, token or code into this chat.` };
   }
 
+  async onboarding(onward: string, formTarget: string): Promise<string> {
+    if (!this.deps.secret || this.deps.secret.length < 32) return onward;
+    const open: SiteName[] = [];
+    for (const site of SITES) if ((await this.deps.storage.get(`vault:${site}`)) === undefined) open.push(site);
+    let next = onward;
+    for (let at = open.length - 1; at >= 0; at--) {
+      const minted = await mintLink(
+        { storage: this.deps.storage, index: this.deps.index, label: this.deps.label, baseUrl: this.baseUrl, now: this.now },
+        open[at], { onward: next, formTarget, step: `Step ${at + 1} of ${open.length}` },
+      );
+      next = new URL(minted.url).pathname;
+    }
+    return next;
+  }
+
   async logout(site: SiteName): Promise<{ site: SiteName; removed: boolean }> {
     return this.serial(site, async () => {
       let removed = false;

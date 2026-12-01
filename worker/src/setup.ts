@@ -3,6 +3,7 @@ import type { SiteName } from "./sites";
 import { SiteError } from "./web";
 
 export const LINK_TTL_SECONDS = 600;
+export const ONBOARDING_TTL_SECONDS = 1800;
 export const MAX_ATTEMPTS = 5;
 export const TOKEN_PATTERN = /^[A-Za-z0-9_-]{43}$/;
 const MAX_FORM_BYTES = 32 * 1024;
@@ -26,6 +27,15 @@ export interface Pending {
   site: SiteName;
   expiresAt: number;
   attempts: number;
+  onward?: string;
+  formTarget?: string;
+  step?: string;
+}
+
+export interface Onboarding {
+  onward: string;
+  formTarget: string;
+  step: string;
 }
 
 export interface Minted {
@@ -51,7 +61,7 @@ export async function hashToken(token: string): Promise<string> {
   return hex(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(token))));
 }
 
-function newToken(): string {
+export function newToken(): string {
   let text = "";
   for (const byte of crypto.getRandomValues(new Uint8Array(32))) text += String.fromCharCode(byte);
   return btoa(text).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
@@ -67,19 +77,20 @@ async function discard(deps: Pick<SetupDeps, "storage" | "index">, hash: string)
   await deps.index.delete(`setup:${hash}`);
 }
 
-export async function mintLink(deps: Pick<SetupDeps, "storage" | "index" | "label" | "baseUrl" | "now">, site: SiteName): Promise<Minted> {
+export async function mintLink(deps: Pick<SetupDeps, "storage" | "index" | "label" | "baseUrl" | "now">, site: SiteName, onboarding?: Onboarding): Promise<Minted> {
   const earlier = await deps.storage.get<string>(`pending-site:${site}`);
   if (earlier) await discard(deps, earlier);
   const token = newToken();
   const hash = await hashToken(token);
-  const pending: Pending = { site, expiresAt: deps.now() + LINK_TTL_SECONDS * 1000, attempts: 0 };
+  const ttl = onboarding ? ONBOARDING_TTL_SECONDS : LINK_TTL_SECONDS;
+  const pending: Pending = { site, expiresAt: deps.now() + ttl * 1000, attempts: 0, ...onboarding };
   await deps.storage.put(`pending:${hash}`, pending);
   await deps.storage.put(`pending-site:${site}`, hash);
-  await deps.index.put(`setup:${hash}`, deps.label, { expirationTtl: LINK_TTL_SECONDS });
-  return { url: `${deps.baseUrl}/account/${token}`, expires_in_seconds: LINK_TTL_SECONDS };
+  await deps.index.put(`setup:${hash}`, deps.label, { expirationTtl: ttl });
+  return { url: `${deps.baseUrl}/account/${token}`, expires_in_seconds: ttl };
 }
 
-const escape = (text: string): string => text.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+export const escape = (text: string): string => text.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
 
 const STYLE = `
@@ -98,9 +109,14 @@ label{display:block;margin:0 0 8px;font-weight:500;color:var(--fg);font-size:14p
 label .mono{display:block;margin-top:2px;font-weight:400;color:var(--muted)}
 input{display:block;width:100%;padding:10px 12px;border:1px solid var(--line-strong);border-radius:10px;background:var(--field);color:var(--fg);font:400 13px/1.4 ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;cursor:pointer;transition:border-color .15s ease}
 input:hover{border-color:var(--muted)}
+input[type=text]{cursor:text}
+.field{margin:0 0 16px}
+.lead{margin:0 0 20px;color:var(--soft);font-size:13px;overflow-wrap:anywhere}
 input::file-selector-button{margin-right:12px;padding:6px 12px;border:1px solid var(--line-strong);border-radius:8px;background:var(--card);color:var(--fg);font:inherit;cursor:pointer}
 button{display:flex;align-items:center;justify-content:center;width:100%;min-height:44px;margin-top:16px;padding:10px 20px;border-radius:10px;border:1px solid transparent;background:var(--solid);color:var(--solid-fg);font:500 14px/1.4 ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;cursor:pointer;transition:opacity .15s ease}
 button:hover{opacity:.88}
+button.quiet,a.quiet{margin-top:10px;border-color:var(--line-strong);background:transparent;color:var(--fg)}
+a.quiet{display:flex;align-items:center;justify-content:center;min-height:44px;margin-top:20px;padding:10px 20px;border:1px solid var(--line-strong);border-radius:10px;font-weight:500;text-decoration:none}
 :focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .notice{margin:0 0 20px;padding:12px 16px;border-radius:10px;border:1px solid var(--bad);background:var(--bad-bg);color:var(--bad);font-size:13px;font-weight:500;overflow-wrap:anywhere}
 .state{display:flex;align-items:center;gap:10px;margin:0 0 8px}
@@ -108,6 +124,10 @@ button:hover{opacity:.88}
 .dot{flex:none;width:8px;height:8px;border-radius:50%;background:var(--good)}
 .dot.bad{background:var(--bad)}
 .state+p{margin:0;color:var(--soft);font-size:13px}
+.invited{display:flex;align-items:center;gap:10px;color:var(--soft);font-size:13px}
+h2{margin:24px 0 6px;font-size:14px;line-height:1.4;font-weight:600;color:var(--fg)}
+.how{margin:0 0 10px;color:var(--soft);font-size:13px}
+pre{margin:0;padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:var(--field);color:var(--fg);white-space:pre-wrap;overflow-wrap:anywhere;-webkit-user-select:all;user-select:all}
 @media (max-width:480px){body{padding:16px 12px}main{padding:24px 20px;border-radius:14px}}
 @media (prefers-reduced-motion:reduce){*{transition:none}}
 `;
@@ -121,9 +141,9 @@ async function styleHash(): Promise<string> {
 
 const LOGO = `<svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">`
   + `<path d="M4 15 16 5l12 10"/><path d="M7.5 13v13h17V13"/><circle cx="15.25" cy="18.75" r="3.25"/><path d="m17.75 21.25 2.75 2.75"/></svg>`;
-const TOP = `<div class="top">${LOGO}<b>flatsearch</b></div>`;
+export const TOP = `<div class="top">${LOGO}<b>flatsearch</b></div>`;
 
-async function page(status: number, title: string, body: string): Promise<Response> {
+export async function page(status: number, title: string, body: string, formTarget = ""): Promise<Response> {
   const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">`
     + `<meta name="robots" content="noindex"><title>${escape(title)}</title><style>${STYLE}</style></head><body><main>${body}</main></body></html>`;
   return new Response(html, {
@@ -131,12 +151,12 @@ async function page(status: number, title: string, body: string): Promise<Respon
     headers: {
       "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff",
       "X-Frame-Options": "DENY", "Referrer-Policy": "no-referrer", "Cross-Origin-Resource-Policy": "same-origin",
-      "Content-Security-Policy": `default-src 'none'; style-src 'sha256-${await styleHash()}'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'`,
+      "Content-Security-Policy": `default-src 'none'; style-src 'sha256-${await styleHash()}'; form-action 'self'${formTarget ? ` ${formTarget}` : ""}; base-uri 'none'; frame-ancestors 'none'`,
     },
   });
 }
 
-const outcome = (good: boolean, heading: string, text: string): string =>
+export const outcome = (good: boolean, heading: string, text: string): string =>
   `${TOP}<div class="state"><span class="dot${good ? "" : " bad"}" aria-hidden="true"></span><h1>${heading}</h1></div><p>${text}</p>`;
 
 const gone = (): Promise<Response> => page(404, "Link not valid",
@@ -148,25 +168,33 @@ const fileField = (): string =>
   `<label for="cookies_file">Upload your EditThisCookie export (.json)<span class="mono">one file, nothing to copy</span></label>`
   + `<input id="cookies_file" name="cookies_file" type="file" accept="application/json,.json" required>`;
 
-function kaForm(error: string): string {
+const HOSTS: Record<SiteName, string> = { kleinanzeigen: "kleinanzeigen.de", wggesucht: "wg-gesucht.de" };
+
+function form(pending: Pending, error: string): string {
   const notice = error ? `<p class="notice" role="alert">${escape(error)}</p>` : "";
-  return `${TOP}<h1>Connect Kleinanzeigen</h1>${notice}`
+  const optional = pending.onward !== undefined;
+  const lead = optional
+    ? `<p class="lead">${escape(pending.step ?? "")}${pending.step ? ". " : ""}Optional. To read and send messages, sign in on ${HOSTS[pending.site]} in this browser, `
+      + `export its cookies with the EditThisCookie extension and upload the file. To do it later, skip this step and ask your assistant for account_login.</p>`
+    : "";
+  return `${TOP}<h1>${TITLES[pending.site]}</h1>${lead}${notice}`
     + `<form method="post" enctype="multipart/form-data">`
     + fileField()
-    + `<button type="submit">Connect</button></form>`;
+    + `<button type="submit">Connect</button>`
+    + (optional ? `<button class="quiet" type="submit" name="skip" value="1" formnovalidate>Skip for now</button>` : "")
+    + `</form>`;
 }
 
-function wgForm(error: string): string {
-  const notice = error ? `<p class="notice" role="alert">${escape(error)}</p>` : "";
-  return `${TOP}<h1>Connect WG-Gesucht</h1>${notice}`
-    + `<form method="post" enctype="multipart/form-data">`
-    + fileField()
-    + `<button type="submit">Connect</button></form>`;
-}
+const onwardLink = (pending: Pending): string =>
+  pending.onward === undefined ? "" : `<a class="quiet" href="${escape(pending.onward)}">Continue without connecting</a>`;
 
-function form(site: SiteName, error: string): string {
-  return site === "kleinanzeigen" ? kaForm(error) : wgForm(error);
-}
+const forward = (location: string): Response => new Response(null, {
+  status: 303,
+  headers: {
+    Location: location, "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", "X-Frame-Options": "DENY", "Referrer-Policy": "no-referrer",
+    "Content-Security-Policy": "default-src 'none'; frame-ancestors 'none'",
+  },
+});
 
 interface FormBody {
   fields: Record<string, string>;
@@ -212,17 +240,27 @@ export async function handleSetup(request: Request, token: string, deps: SetupDe
     if (pending) await discard(deps, hash);
     return gone();
   }
-  if (request.method === "GET") return page(200, TITLES[pending.site], form(pending.site, ""));
+  const target = pending.formTarget ?? "";
+  if (request.method === "GET") return page(200, TITLES[pending.site], form(pending, ""), target);
   if (request.method !== "POST") return page(405, "Not allowed", outcome(false, "Method not allowed", "Open the link again in your browser."));
+  const body = await readForm(request);
+  const finish = async (): Promise<void> => {
+    await discard(deps, hash);
+    await deps.storage.delete(`pending-site:${pending.site}`);
+  };
+  if (pending.onward !== undefined && body?.fields.skip) {
+    await finish();
+    return forward(pending.onward);
+  }
   pending.attempts += 1;
   if (pending.attempts > MAX_ATTEMPTS) {
     await discard(deps, hash);
-    return page(429, "Too many attempts", outcome(false, "Too many attempts", "Ask your assistant for a new link with account_login."));
+    const advice = pending.onward === undefined ? "Ask your assistant for a new link with account_login." : "Connect this site later with account_login.";
+    return page(429, "Too many attempts", outcome(false, "Too many attempts", advice) + onwardLink(pending));
   }
   await deps.storage.put(`pending:${hash}`, pending);
-  const body = await readForm(request);
-  if (!body) return page(413, "Too large", form(pending.site, "The upload is too large."));
-  const { fields, cookiesText } = body;
+  if (!body) return page(413, "Too large", form(pending, "The upload is too large."), target);
+  const { cookiesText } = body;
   try {
     const io = { fetcher: deps.fetcher, now: deps.now };
     if (pending.site === "kleinanzeigen") {
@@ -238,10 +276,10 @@ export async function handleSetup(request: Request, token: string, deps: SetupDe
     }
   } catch (error) {
     const message = error instanceof SiteError ? error.message : "The values could not be stored.";
-    return page(400, "Could not connect", form(pending.site, message));
+    return page(400, "Could not connect", form(pending, message), target);
   }
-  await discard(deps, hash);
-  await deps.storage.delete(`pending-site:${pending.site}`);
+  await finish();
+  if (pending.onward !== undefined) return forward(pending.onward);
   return page(200, "Connected", outcome(true, "Connected", "You can close this tab and go back to your assistant."));
 }
 

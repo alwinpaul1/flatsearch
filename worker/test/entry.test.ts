@@ -64,7 +64,7 @@ test("missing, malformed, wrong and revoked keys all get 401 and never reach the
     const response = await handle(call(header), s.env, new FailedAuthThrottle());
     expect(response.status).toBe(401);
     expect(await response.json()).toEqual({ error: "unauthorized" });
-    expect(response.headers.get("WWW-Authenticate")).toBe('Bearer realm="flatsearch"');
+    expect(response.headers.get("WWW-Authenticate")).toBe(`Bearer realm="flatsearch", resource_metadata="https://${HOST}/.well-known/oauth-protected-resource/mcp"`);
   }
   expect(s.forwarded).toHaveLength(0);
 });
@@ -185,4 +185,13 @@ test("plain http is refused before the key is looked at", async () => {
   expect(response.status).toBe(400);
   expect(s.store.counter.queries).toBe(0);
   expect(s.forwarded).toHaveLength(0);
+});
+
+test("setup pages reach the session without following its redirects, so the browser moves to the next onboarding link", async () => {
+  const s = setup();
+  const token = randomBytes(32).toString("base64url");
+  s.env.CACHE = { get: async () => "friend" };
+  await handle(call({}, { path: `/account/${token}`, method: "GET" }), s.env, s.throttle);
+  expect(s.forwarded).toHaveLength(1);
+  expect(s.forwarded[0].redirect).toBe("manual");
 });

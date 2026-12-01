@@ -37,8 +37,8 @@ class Statement {
   }
 }
 
-export function fakeD1(): { db: D1Database; raw: DatabaseSync; counter: { queries: number } } {
-  const raw = new DatabaseSync(":memory:");
+export function fakeD1(path = ":memory:"): { db: D1Database; raw: DatabaseSync; counter: { queries: number } } {
+  const raw = new DatabaseSync(path);
   for (const file of readdirSync(MIGRATIONS).sort()) raw.exec(readFileSync(join(MIGRATIONS, file), "utf8"));
   const counter = { queries: 0 };
   const db = {
