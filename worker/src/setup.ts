@@ -165,8 +165,11 @@ const gone = (): Promise<Response> => page(404, "Link not valid",
 const TITLES: Record<SiteName, string> = { kleinanzeigen: "Connect Kleinanzeigen", wggesucht: "Connect WG-Gesucht" };
 
 const fileField = (): string =>
-  `<label for="cookies_file">Upload your EditThisCookie export (.json)<span class="mono">one file, nothing to copy</span></label>`
+  `<label for="cookies_file">Upload your EditThisCookie (V3) export (.json)<span class="mono">on the site: extension icon, then Export</span></label>`
+  + `<p class="lead">No extension yet? Install <a href="${EXTENSION_URL}" target="_blank" rel="noopener noreferrer">EditThisCookie (V3)</a> from the Chrome Web Store.</p>`
   + `<input id="cookies_file" name="cookies_file" type="file" accept="application/json,.json" required>`;
+
+export const EXTENSION_URL = "https://chromewebstore.google.com/detail/editthiscookie-v3/ojfebgpkimhlhcblbalbfjblapadhbol";
 
 const HOSTS: Record<SiteName, string> = { kleinanzeigen: "kleinanzeigen.de", wggesucht: "wg-gesucht.de" };
 
@@ -175,7 +178,7 @@ function form(pending: Pending, error: string): string {
   const optional = pending.onward !== undefined;
   const lead = optional
     ? `<p class="lead">${escape(pending.step ?? "")}${pending.step ? ". " : ""}Optional. To read and send messages, sign in on ${HOSTS[pending.site]} in this browser, `
-      + `export its cookies with the EditThisCookie extension and upload the file. To do it later, skip this step and ask your assistant for account_login.</p>`
+      + `export its cookies with the EditThisCookie (V3) extension and upload the file. To do it later, skip this step and ask your assistant for account_login.</p>`
     : "";
   return `${TOP}<h1>${TITLES[pending.site]}</h1>${lead}${notice}`
     + `<form method="post" enctype="multipart/form-data">`
@@ -264,14 +267,14 @@ export async function handleSetup(request: Request, token: string, deps: SetupDe
   try {
     const io = { fetcher: deps.fetcher, now: deps.now };
     if (pending.site === "kleinanzeigen") {
-      if (!cookiesText) throw new SiteError("Choose your EditThisCookie export file, then press Connect.");
+      if (!cookiesText) throw new SiteError("Choose your EditThisCookie (V3) export file, then press Connect.");
       const jar = cookiesFromExport(cookiesText, KA_HOST);
       const access = jar.get("access_token");
       if (!access) throw new SiteError("The file has no access_token cookie for www.kleinanzeigen.de. Sign in and export again.");
       const userId = await kaFetchUserId(io, deps.kaVersion, jar);
       await deps.saveKa({ ...kaStateFromImport({ access_token: access, refresh_token: jar.get("refresh_token"), user_id: userId }), cookies: jar.header });
     } else {
-      if (!cookiesText) throw new SiteError("Choose your EditThisCookie export file, then press Connect.");
+      if (!cookiesText) throw new SiteError("Choose your EditThisCookie (V3) export file, then press Connect.");
       await deps.saveWg(await wgSessionFromCookies(io, cookiesFromExport(cookiesText, WG_HOST)));
     }
   } catch (error) {

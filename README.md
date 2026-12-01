@@ -10,19 +10,48 @@ Everything lives in `worker/` (TypeScript). The server is reached over Streamabl
 
 You need only the server address and an invite link from the person who runs the server. There is no key to copy and no header to set.
 
-1. Open the invite link (`https://flatsearch.alwinpaul.me/join/...`) in your browser. It shows these steps and remembers the invite.
-2. Add the server to your client:
+### 1. Before you start
 
-   | Client | How |
-   | --- | --- |
-   | Claude Code | `claude mcp add --transport http flatsearch https://flatsearch.alwinpaul.me/mcp`, then run `/mcp` in a session and choose flatsearch |
-   | Claude Desktop, claude.ai | Settings → Connectors → Add custom connector, URL `https://flatsearch.alwinpaul.me/mcp` |
-   | Codex | `codex mcp add flatsearch --url https://flatsearch.alwinpaul.me/mcp` |
-   | Other clients | `npx -y mcp-remote https://flatsearch.alwinpaul.me/mcp` as a stdio command |
+- Open your invite link (`https://flatsearch.alwinpaul.me/join/...`) in Chrome. It remembers the invite, so the sign-in page later asks only for a name.
+- To read and send messages from your own accounts, install the Chrome extension **[EditThisCookie (V3)](https://chromewebstore.google.com/detail/editthiscookie-v3/ojfebgpkimhlhcblbalbfjblapadhbol)** and sign in on [kleinanzeigen.de](https://www.kleinanzeigen.de) and [wg-gesucht.de](https://www.wg-gesucht.de) in the same Chrome. Searching works without it.
 
-3. Your client opens a sign-in page in the browser. Enter a name. With the invite link opened in the same browser the code is already accepted; otherwise type the code shown on the invite page.
-4. The next two pages connect your own Kleinanzeigen and WG-Gesucht accounts. Sign in on each site in the same browser, export its cookies with the EditThisCookie extension and upload the file. Press "Skip for now" to do it later with `account_login`.
-5. The browser hands back to your client. You can now search, read ads, check commutes, and read and send messages with your own accounts.
+### 2. Add the server
+
+**Any AI agent.** Paste this message into your agent and it adds the server for you:
+
+```text
+Add the remote MCP server "flatsearch" at https://flatsearch.alwinpaul.me/mcp (Streamable HTTP, no API key or header; it signs in with OAuth in my browser). For Claude Code run: claude mcp add --transport http flatsearch https://flatsearch.alwinpaul.me/mcp . For Codex run: codex mcp add flatsearch --url https://flatsearch.alwinpaul.me/mcp . Then start the sign-in so the browser page opens, and tell me when it is connected.
+```
+
+**Claude Code.** Run this in a terminal, then type `/mcp` in Claude Code and choose flatsearch:
+
+```sh
+claude mcp add --transport http flatsearch https://flatsearch.alwinpaul.me/mcp
+```
+
+**Codex.** Run this in a terminal. If no sign-in page opens, run `codex mcp login flatsearch`:
+
+```sh
+codex mcp add flatsearch --url https://flatsearch.alwinpaul.me/mcp
+```
+
+**Claude Desktop and claude.ai.** Open Settings, then Connectors, choose Add custom connector and paste this address:
+
+```text
+https://flatsearch.alwinpaul.me/mcp
+```
+
+**Other clients.** A client that only starts local servers can use this as the command:
+
+```sh
+npx -y mcp-remote https://flatsearch.alwinpaul.me/mcp
+```
+
+### 3. Sign in
+
+1. Your client opens a sign-in page in the browser. Enter a name. If the page asks for a code, type the one shown on your invite page.
+2. The next two pages connect your Kleinanzeigen and WG-Gesucht accounts. On each site, click the EditThisCookie (V3) icon, press **Export**, and upload the downloaded `.json` file. Press **Skip for now** to do it later by asking your agent for `account_login`.
+3. The browser hands back to your client. You can now search, read ads, check commutes, and read and send messages with your own accounts.
 
 Every person gets their own identity: saved statuses, seen ads and site sessions are never shared.
 
@@ -110,7 +139,7 @@ Returns the fastest connection per date with its legs, transfers and walking dis
 Both sites are signed in to with Google, which cannot be scripted, so connecting an account is a one-time step in your own browser. The sign-in pages above offer it right away. To connect or reconnect later:
 
 1. Call `account_login` for the site. It returns a link of the form `https://flatsearch.alwinpaul.me/account/<token>`, valid for 10 minutes and usable once.
-2. Sign in on the site in your browser, export its cookies with the EditThisCookie extension, open the link and upload the JSON file.
+2. Sign in on the site in your browser, export its cookies with the [EditThisCookie (V3)](https://chromewebstore.google.com/detail/editthiscookie-v3/ojfebgpkimhlhcblbalbfjblapadhbol) Chrome extension (icon, then Export), open the link and upload the JSON file.
 3. The Worker reads the session from the file and finds your user id itself. No password, token or code passes through the model.
 
 Sessions are stored per key, sealed with AES-GCM under the Worker secret `ACCOUNT_ENC_KEY`, in that key's Durable Object. Changing that secret makes every stored session unreadable. The server holds a copy of your site sessions, so it could act as your accounts if it were ever compromised.

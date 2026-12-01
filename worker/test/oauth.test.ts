@@ -547,6 +547,7 @@ test("with account storage configured, the sign-in walks through both site uploa
   expect(kaPage.headers.get("Content-Security-Policy")).toMatch(/^default-src 'none'; style-src 'sha256-[A-Za-z0-9+/=]+'; form-action 'self' http:\/\/localhost:53124; base-uri 'none'; frame-ancestors 'none'$/);
   expect(kaHtml).toContain("Connect Kleinanzeigen");
   expect(kaHtml).toContain("Step 1 of 2");
+  expect(kaHtml).toContain("https://chromewebstore.google.com/detail/editthiscookie-v3/ojfebgpkimhlhcblbalbfjblapadhbol");
   expect(kaHtml).toContain("Skip for now");
   expect(kaHtml).toContain("prefers-color-scheme:dark");
   expect(kaHtml).not.toMatch(/<script|<img|<link|\ssrc=|type="password"/i);
@@ -643,6 +644,8 @@ test("a join link shows how to add the server and stores the invite in a cookie 
   for (const text of [
     `claude mcp add --transport http flatsearch ${BASE}/mcp`, `codex mcp add flatsearch --url ${BASE}/mcp`, `npx -y mcp-remote ${BASE}/mcp`,
     "Add custom connector", invite, `works until ${new Date(expires * 1000).toISOString().slice(0, 10)}`,
+    "EditThisCookie (V3)", "https://chromewebstore.google.com/detail/editthiscookie-v3/ojfebgpkimhlhcblbalbfjblapadhbol",
+    `Add the remote MCP server &#34;flatsearch&#34; at ${BASE}/mcp`,
   ]) expect(html, text).toContain(text);
   expect(html).not.toMatch(/<script|<link|<img|javascript:|\son[a-z]+=/i);
   const csp = response.headers.get("Content-Security-Policy") as string;

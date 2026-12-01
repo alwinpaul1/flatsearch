@@ -163,7 +163,7 @@ export class AccountService {
     }
     const minted = await mintLink({ storage: this.deps.storage, index: this.deps.index, label: this.deps.label, baseUrl: this.baseUrl, now: this.now }, site);
     const host = site === "kleinanzeigen" ? "kleinanzeigen.de" : "wg-gesucht.de";
-    const instructions = `Sign in on ${host} in your own browser, export that site's cookies with the EditThisCookie extension, `
+    const instructions = `Sign in on ${host} in your own browser, export that site's cookies with the EditThisCookie (V3) Chrome extension (https://chromewebstore.google.com/detail/editthiscookie-v3/ojfebgpkimhlhcblbalbfjblapadhbol), `
       + "open the link, upload the JSON file and press Connect. The link works once for 10 minutes.";
     return { site, ...minted, instructions: `${instructions} Never paste a password, token or code into this chat.` };
   }

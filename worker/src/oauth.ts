@@ -1,7 +1,7 @@
 import { constantTimeEqual, digest, LABEL_PATTERN } from "./auth";
 import { allowed } from "./diagnostic";
 import { SECURITY_HEADERS } from "./guard";
-import { escape, hashToken, newToken, ONBOARDING_TTL_SECONDS, outcome, page, TOP } from "./setup";
+import { escape, EXTENSION_URL, hashToken, newToken, ONBOARDING_TTL_SECONDS, outcome, page, TOP } from "./setup";
 import type { FailedAuthThrottle, Limiter } from "./throttle";
 
 export const ACCESS_PREFIX = "fso_";
@@ -249,11 +249,20 @@ async function activeKey(ctx: OAuthContext, label: string): Promise<number | nul
 const step = (heading: string, how: string, command: string): string =>
   `<h2>${heading}</h2><p class="how">${how}</p><pre class="mono">${escape(command)}</pre>`;
 
+export const agentPrompt = (server: string): string =>
+  `Add the remote MCP server "flatsearch" at ${server} (Streamable HTTP, no API key or header; it signs in with OAuth in my browser). `
+  + `For Claude Code run: claude mcp add --transport http flatsearch ${server} . For Codex run: codex mcp add flatsearch --url ${server} . `
+  + "Then start the sign-in so the browser page opens, and tell me when it is connected.";
+
 function joinBody(server: string, code: string, expires: number | null): string {
   const until = expires === null ? "" : ` This invite works until ${new Date(expires * 1000).toISOString().slice(0, 10)}.`;
   return `${TOP}<h1>You are invited to flatsearch</h1>`
     + `<p class="lead">flatsearch lets your AI assistant search rental flats on Kleinanzeigen and WG-Gesucht. Add the server to your MCP client with one of the steps below. `
     + `The client then opens a sign-in page in this browser. Your invite is already filled in there, so you only choose a name.${until}</p>`
+    + `<h2>Before you start</h2><p class="how">To read and send messages from your own accounts, install the Chrome extension `
+    + `<a href="${EXTENSION_URL}" target="_blank" rel="noopener noreferrer">EditThisCookie (V3)</a> and sign in on kleinanzeigen.de and wg-gesucht.de in this browser. `
+    + `During sign-in you open the extension on each site, press Export and upload the file. Searching works without it.</p>`
+    + step("Any AI agent", "Paste this message into your agent and it adds the server for you.", agentPrompt(server))
     + step("Claude Code", `Run this in a terminal. Then type <span class="mono">/mcp</span> in Claude Code and choose flatsearch to sign in.`,
       `claude mcp add --transport http flatsearch ${server}`)
     + step("Claude Desktop and claude.ai", "Open Settings, then Connectors. Choose Add custom connector and paste this address.", server)
