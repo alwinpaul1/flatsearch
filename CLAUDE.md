@@ -2,7 +2,7 @@
 
 flatsearch is an MCP server for rental flats in Germany. It searches Kleinanzeigen and WG-Gesucht, reads single ads, computes public-transport commutes, and reads and sends messages on both sites with the owner's own accounts. The server holds no search criteria, so anyone can point their own accounts at it. Alwin's personal rules for budget, commute and lease live in Claude's memory, not in this file.
 
-The repo is private at github.com/alwinpaul1/flatsearch. Work on the branch `feat/flatsearch-mcp`. The `main` branch has only the initial commit.
+The repo is private at github.com/alwinpaul1/flatsearch. The `main` branch holds all merged work, fast-forwarded from `feat/flatsearch-mcp` on 2026-12-01. Work on `feat/flatsearch-mcp` and fast-forward `main` when the owner asks.
 
 ## Layout
 
