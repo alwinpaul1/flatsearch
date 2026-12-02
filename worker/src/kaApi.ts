@@ -155,6 +155,12 @@ function viewing(attribute: Attribute | undefined): boolean | null {
 const area = (ad: Json): string =>
   [text(ad, ["ad-address", "zip-code"], 10), text(ad, ["ad-address", "state"], 80)].filter(Boolean).join(" ");
 
+function streetWithArea(street: string, place: string, zip: string): string {
+  if (!street) return place;
+  if (!place || (zip && street.includes(zip))) return street;
+  return `${street}, ${place}`;
+}
+
 export function card(ad: Json): Card | null {
   const adId = String(ad.id ?? "");
   if (!/^\d{6,12}$/.test(adId)) return null;
@@ -210,7 +216,7 @@ export function parseAd(body: unknown): Record<string, unknown> {
   return {
     site: NAME, id: adId, url: publicUrl(ad, adId), title: text(ad, ["title"], 300),
     unavailable: value(ad, "ad-status") !== "ACTIVE",
-    address: text(ad, ["ad-address", "street"]) || area(ad),
+    address: streetWithArea(text(ad, ["ad-address", "street"]), area(ad), text(ad, ["ad-address", "zip-code"], 10)),
     coordinates: coordinates(ad),
     costs: {
       headline_price_eur: price, cold_rent_eur: price,

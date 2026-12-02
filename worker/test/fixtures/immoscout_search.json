@@ -1,0 +1,7 @@
+{"numberOfListings":2,"numberOfPages":1,"pageNumber":1,"pageSize":25,"totalResults":2,"searchRequestUUID":"00000000-0000-0000-0000-000000000000",
+"resultListItems":[
+{"type":"EXPOSE_RESULT","item":{"id":"170000001","title":"Helle 2-Zimmer-Wohnung mit Balkon","address":{"line":"Musterstraße 1, 10407 Berlin, Prenzlauer Berg","lat":52.53,"lon":13.43},"isPrivate":false,"listingType":"M","published":"vor einer Stunde","attributes":[{"label":"","value":"1.091,50 €"},{"label":"","value":"50,49 m²"},{"label":"","value":"2 Zi."}],"paywallListing":null,"tags":[]}},
+{"type":"ADVERTISEMENT","item":{}},
+{"type":"EXPOSE_RESULT","item":{"id":"170000002","title":"Möbliertes Apartment","address":{"line":"Beispielweg 2, 10623 Berlin, Charlottenburg"},"isPrivate":true,"attributes":[{"label":"","value":"850 €"},{"label":"","value":"35 m²"},{"label":"","value":"1,5 Zi."}],"paywallListing":{"isActive":true,"text":"Exklusiv für Plus","earlyAccessExpiresAt":"2026-12-05T10:00:00"}}},
+{"type":"EXPOSE_RESULT","item":{"id":"../etc","title":"bad id"}}
+]}

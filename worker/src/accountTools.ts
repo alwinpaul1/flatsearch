@@ -5,16 +5,17 @@ import { failureText, UNTRUSTED_NOTICE, type AccountService } from "./accounts";
 import { runProbes } from "./diagnostic";
 import type { Fetcher } from "./accountSites";
 
-const Site = z.enum(["kleinanzeigen", "wggesucht"]);
+const Site = z.enum(["kleinanzeigen", "wggesucht", "immoscout"]);
+const LoginSite = Site;
 const Text = z.string().min(1).max(5000).describe("The exact message text. Show it to the user and wait for approval before confirm=true.");
 
 export const accountInputs = {
   status: z.object({}),
   login: z.object({
-    site: Site,
+    site: LoginSite,
     method: z.enum(["setup_link"]).default("setup_link").describe("Only the single-use setup link exists. The user signs in on the real site himself."),
   }),
-  logout: z.object({ site: Site }),
+  logout: z.object({ site: LoginSite }),
   list: z.object({
     site: Site,
     page: z.number().int().min(1).max(20).default(1),
@@ -60,7 +61,7 @@ export const markUntrusted = (data: Record<string, unknown>): Record<string, unk
 export function registerAccountTools(server: McpServer, service: AccountService, options: { probeAllowed: boolean; fetcher?: Fetcher; kaVersion?: string }): void {
   server.registerTool("account_status", {
     title: "Account connection status",
-    description: "Whether the user's own Kleinanzeigen and WG-Gesucht accounts are connected to this server. Never returns tokens.",
+    description: "Whether the user's own Kleinanzeigen, WG-Gesucht and ImmoScout24 accounts are connected to this server, and whether each can send or only read. Never returns tokens.",
     inputSchema: accountInputs.status,
     annotations: { readOnlyHint: true, openWorldHint: false },
   }, () => respond(() => service.status()));
@@ -155,5 +156,15 @@ export function registerAccountTools(server: McpServer, service: AccountService,
       inputSchema: accountInputs.probe,
       annotations: { readOnlyHint: true, openWorldHint: true },
     }, () => respond(async () => ({ rows: await service.wgStructureProbe() })));
+
+    server.registerTool("diagnostic_is24_session", {
+      title: "Owner diagnostic: ImmoScout24 website session",
+      description: "Owner only. Replays the stored ImmoScout24 cookies, read-only, against the message endpoints, two account pages and a silent "
+        + "app sign-in request, and reports status, redirect target without values, response kind, JSON key names and set-cookie names. Sends nothing and returns no values.",
+      inputSchema: accountInputs.probe,
+      annotations: { readOnlyHint: true, openWorldHint: true },
+    }, () => respond(async () => ({ ...(await service.is24SessionProbe() as Record<string, unknown>) })));
+
+
   }
 }

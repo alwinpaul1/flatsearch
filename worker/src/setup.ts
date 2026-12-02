@@ -1,4 +1,4 @@
-import { cookiesFromExport, kaFetchUserId, kaStateFromImport, wgSessionFromCookies, KA_HOST, WG_HOST, type Fetcher, type KaState, type WgState } from "./accountSites";
+import { cookiesFromExport, kaFetchUserId, kaStateFromImport, wgSessionFromCookies, IS24_HOST, IS24_SSO_HOST, KA_HOST, WG_HOST, type Fetcher, type Is24State, type KaState, type WgState } from "./accountSites";
 import type { SiteName } from "./sites";
 import { SiteError } from "./web";
 
@@ -9,6 +9,8 @@ export const TOKEN_PATTERN = /^[A-Za-z0-9_-]{43}$/;
 const MAX_FORM_BYTES = 32 * 1024;
 const MAX_UPLOAD_BYTES = 256 * 1024;
 const FIELD_LIMIT = 9000;
+
+export type LoginSite = SiteName;
 
 export interface DurableStore {
   get<T>(key: string): Promise<T | undefined>;
@@ -24,7 +26,7 @@ export interface LinkIndex {
 }
 
 export interface Pending {
-  site: SiteName;
+  site: LoginSite;
   expiresAt: number;
   attempts: number;
   onward?: string;
@@ -53,6 +55,7 @@ export interface SetupDeps {
   kaVersion?: string;
   saveWg(state: WgState): Promise<void>;
   saveKa(state: KaState): Promise<void>;
+  saveIs24(state: Is24State): Promise<void>;
 }
 
 const hex = (bytes: Uint8Array): string => [...bytes].map((b) => b.toString(16).padStart(2, "0")).join("");
@@ -77,7 +80,7 @@ async function discard(deps: Pick<SetupDeps, "storage" | "index">, hash: string)
   await deps.index.delete(`setup:${hash}`);
 }
 
-export async function mintLink(deps: Pick<SetupDeps, "storage" | "index" | "label" | "baseUrl" | "now">, site: SiteName, onboarding?: Onboarding): Promise<Minted> {
+export async function mintLink(deps: Pick<SetupDeps, "storage" | "index" | "label" | "baseUrl" | "now">, site: LoginSite, onboarding?: Onboarding): Promise<Minted> {
   const earlier = await deps.storage.get<string>(`pending-site:${site}`);
   if (earlier) await discard(deps, earlier);
   const token = newToken();
@@ -162,7 +165,7 @@ export const outcome = (good: boolean, heading: string, text: string): string =>
 const gone = (): Promise<Response> => page(404, "Link not valid",
   outcome(false, "This link is not valid", "It has expired or was already used. Ask your assistant for a new one with account_login."));
 
-const TITLES: Record<SiteName, string> = { kleinanzeigen: "Connect Kleinanzeigen", wggesucht: "Connect WG-Gesucht" };
+const TITLES: Record<LoginSite, string> = { kleinanzeigen: "Connect Kleinanzeigen", wggesucht: "Connect WG-Gesucht", immoscout: "Connect ImmoScout24" };
 
 const fileField = (): string =>
   `<label for="cookies_file">Upload your EditThisCookie (V3) export (.json)<span class="mono">on the site: extension icon, then Export</span></label>`
@@ -171,13 +174,13 @@ const fileField = (): string =>
 
 export const EXTENSION_URL = "https://chromewebstore.google.com/detail/editthiscookie-v3/ojfebgpkimhlhcblbalbfjblapadhbol";
 
-const HOSTS: Record<SiteName, string> = { kleinanzeigen: "kleinanzeigen.de", wggesucht: "wg-gesucht.de" };
+export const LOGIN_HOSTS: Record<LoginSite, string> = { kleinanzeigen: "kleinanzeigen.de", wggesucht: "wg-gesucht.de", immoscout: "immobilienscout24.de" };
 
 function form(pending: Pending, error: string): string {
   const notice = error ? `<p class="notice" role="alert">${escape(error)}</p>` : "";
   const optional = pending.onward !== undefined;
   const lead = optional
-    ? `<p class="lead">${escape(pending.step ?? "")}${pending.step ? ". " : ""}Optional. To read and send messages, sign in on ${HOSTS[pending.site]} in this browser, `
+    ? `<p class="lead">${escape(pending.step ?? "")}${pending.step ? ". " : ""}Optional. To read and send messages, sign in on ${LOGIN_HOSTS[pending.site]} in this browser, `
       + `export its cookies with the EditThisCookie (V3) extension and upload the file. To do it later, skip this step and ask your assistant for account_login.</p>`
     : "";
   return `${TOP}<h1>${TITLES[pending.site]}</h1>${lead}${notice}`
@@ -266,16 +269,31 @@ export async function handleSetup(request: Request, token: string, deps: SetupDe
   const { cookiesText } = body;
   try {
     const io = { fetcher: deps.fetcher, now: deps.now };
-    if (pending.site === "kleinanzeigen") {
-      if (!cookiesText) throw new SiteError("Choose your EditThisCookie (V3) export file, then press Connect.");
-      const jar = cookiesFromExport(cookiesText, KA_HOST);
-      const access = jar.get("access_token");
-      if (!access) throw new SiteError("The file has no access_token cookie for www.kleinanzeigen.de. Sign in and export again.");
-      const userId = await kaFetchUserId(io, deps.kaVersion, jar);
-      await deps.saveKa({ ...kaStateFromImport({ access_token: access, refresh_token: jar.get("refresh_token"), user_id: userId }), cookies: jar.header });
-    } else {
-      if (!cookiesText) throw new SiteError("Choose your EditThisCookie (V3) export file, then press Connect.");
-      await deps.saveWg(await wgSessionFromCookies(io, cookiesFromExport(cookiesText, WG_HOST)));
+    if (!cookiesText) throw new SiteError("Choose your EditThisCookie (V3) export file, then press Connect.");
+    const site = pending.site;
+    switch (site) {
+      case "kleinanzeigen": {
+        const jar = cookiesFromExport(cookiesText, KA_HOST);
+        const access = jar.get("access_token");
+        if (!access) throw new SiteError("The file has no access_token cookie for www.kleinanzeigen.de. Sign in and export again.");
+        const userId = await kaFetchUserId(io, deps.kaVersion, jar);
+        await deps.saveKa({ ...kaStateFromImport({ access_token: access, refresh_token: jar.get("refresh_token"), user_id: userId }), cookies: jar.header });
+        break;
+      }
+      case "wggesucht":
+        await deps.saveWg(await wgSessionFromCookies(io, cookiesFromExport(cookiesText, WG_HOST)));
+        break;
+      case "immoscout": {
+        const web = cookiesFromExport(cookiesText, IS24_HOST);
+        const sso = cookiesFromExport(cookiesText, IS24_SSO_HOST);
+        if (!web.header && !sso.header) throw new SiteError("The file has no cookies for immobilienscout24.de. Sign in there and export again.");
+        await deps.saveIs24({ cookies: web.header, sso_cookies: sso.header, user_id: "", saved_at: new Date(deps.now()).toISOString() });
+        break;
+      }
+      default: {
+        const unhandled: never = site;
+        throw new SiteError(`Unknown site ${String(unhandled)}.`);
+      }
     }
   } catch (error) {
     const message = error instanceof SiteError ? error.message : "The values could not be stored.";

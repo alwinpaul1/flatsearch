@@ -350,13 +350,18 @@ test("the diagnostic is gated by the allowlist and probes with bogus tokens", as
   expect(allowed("other", "me")).toBe(false);
   const { fetcher, calls } = scriptedFetch((call) => (call.url.includes("wg-gesucht") ? { status: 401, json: { error: "x" } } : { status: 403, text: "<html>blocked</html>" }));
   const results = await runProbes(fetcher);
-  expect(results.map((r) => [r.status, r.jsonOrHtml])).toEqual([[401, "json"], [403, "html"], [403, "html"]]);
+  expect(results.map((r) => [r.status, r.jsonOrHtml])).toEqual([[401, "json"], [403, "html"], [403, "html"], [403, "html"], [403, "html"], [403, "html"], [403, "html"]]);
   expect(calls.map((c) => `${c.method} ${c.url}`)).toEqual([
     "GET https://www.wg-gesucht.de/api/conversations/user/1?page=1&limit=1",
     "GET https://gateway.kleinanzeigen.de/messagebox/api/users/1/conversations?page=0&size=1",
     "POST https://gateway.kleinanzeigen.de/auth/refresh",
+    "GET https://api.mobile.immobilienscout24.de/geo/autocomplete?nextgen=true&i=Berlin",
+    "POST https://api.mobile.immobilienscout24.de/search/list?searchType=region&realestatetype=apartmentrent&geocodes=%2Fde%2Fberlin%2Fberlin&pagesize=1",
+    "GET https://www.immobilienscout24.de/nachrichten-manager/api/mobile/v1/seeker/conversations?limit=1",
+    "GET https://www.immobilienscout24.de/nachrichten-manager/",
   ]);
   expect(calls[2].body).toEqual({ refreshToken: "bogus" });
+  expect(calls[4].body).toEqual({ supportedResultListTypes: [], userData: {} });
 });
 
 test("KA with an access token but no refresh token asks to connect again once it expires", async () => {

@@ -6,6 +6,7 @@ import { registerAccountTools } from "./accountTools";
 import * as commuteMod from "./commute";
 import { allowed } from "./diagnostic";
 import * as guide from "./guide";
+import * as immoscout from "./immoscout";
 import * as kleinanzeigen from "./kleinanzeigen";
 import * as models from "./models";
 import { searchQuery, type SiteSearch } from "./query";
@@ -29,6 +30,7 @@ const READ_WEB = { readOnlyHint: true, openWorldHint: true };
 export interface Sessions {
   kleinanzeigen: Session;
   wggesucht: Session;
+  immoscout: Session;
   kleinanzeigenApi?: Session;
 }
 
@@ -52,6 +54,7 @@ class ToolError extends Error {}
 const SearchInput = z.object({
   kleinanzeigen_location_id: z.number().int().min(1).max(MAX_ID).nullish().describe("Kleinanzeigen location id, e.g. 3331 for Berlin. Find one with find_kleinanzeigen_location. Omit to skip Kleinanzeigen."),
   wggesucht_city_id: z.number().int().min(1).max(MAX_ID).nullish().describe("WG-Gesucht city id, e.g. 8 for Berlin. Find one with find_wggesucht_location. Omit to skip WG-Gesucht."),
+  immoscout_geocode: z.string().max(200).regex(/^\/de(\/[a-z0-9-]{1,80}){1,4}$/).nullish().describe("ImmoScout24 geocode path, e.g. /de/berlin/berlin. Find one with find_immoscout_location. Omit to skip ImmoScout24."),
   radius_km: z.number().int().min(1).max(200).nullish().describe("Search radius around the Kleinanzeigen location. WG-Gesucht ignores it."),
   price_max: z.number().int().min(1).max(MAX_AMOUNT).nullish().describe("Highest monthly rent in EUR as the site lists it."),
   price_min: z.number().int().min(0).max(MAX_AMOUNT).nullish().describe("Lowest monthly rent in EUR."),
@@ -69,7 +72,7 @@ const SearchInput = z.object({
   exclude_keywords: z.array(z.string().max(80)).max(50).nullish().describe("Drop cards whose title or advertiser name contains any of these words, ignoring case."),
 });
 
-const ListingInput = z.object({ url: z.string().max(MAX_URL_LENGTH).describe("Full https URL of the ad on kleinanzeigen.de or wg-gesucht.de, as returned by search_listings. No other host is ever fetched.") });
+const ListingInput = z.object({ url: z.string().max(MAX_URL_LENGTH).describe("Full https URL of the ad on kleinanzeigen.de, wg-gesucht.de or immobilienscout24.de (/expose/<id>), as returned by search_listings. No other host is ever fetched.") });
 
 const PLACE_HELP = "Street address with postcode and city, a named place with its city, or 'latitude,longitude'.";
 const MODE_HELP = "transit: public transport door to door, and it answers with the walk when walking the whole way is faster. "
@@ -96,6 +99,8 @@ const CommuteManyInput = z.object({
 
 const LocationInput = z.object({ query: z.string().min(2).max(60).describe("City, district or postcode.") });
 
+const PlaceInput = z.object({ query: z.string().min(2).max(60).describe("City, district or postcode, e.g. Berlin or Berlin Charlottenburg.") });
+
 const CityInput = z.object({ query: z.string().min(2).max(60).describe("City name, e.g. Cottbus. WG-Gesucht has no district or postcode lookup.") });
 
 const SetStatusInput = z.object({
@@ -117,13 +122,14 @@ const FindArgs = z.object({
   criteria: z.string().max(MAX_PROMPT_LENGTH).describe("Your rules in plain words, including the city."),
   kleinanzeigen_location_id: z.string().max(20).default("").describe("Kleinanzeigen location id, if known."),
   wggesucht_city_id: z.string().max(20).default("").describe("WG-Gesucht city id, if known."),
+  immoscout_geocode: z.string().max(200).default("").describe("ImmoScout24 geocode, if known."),
 });
 
-export const inputs = { SearchInput, ListingInput, CommuteInput, CommuteManyInput, LocationInput, CityInput, SetStatusInput, ClearStatusInput, ListStatusInput, ScreenArgs, FindArgs };
+export const inputs = { SearchInput, ListingInput, CommuteInput, CommuteManyInput, LocationInput, CityInput, PlaceInput, SetStatusInput, ClearStatusInput, ListStatusInput, ScreenArgs, FindArgs };
 
 function ad(url: string): AdRef {
   const found = adRef(url);
-  if (!found) throw new ToolError("The URL is not a single ad on https://www.kleinanzeigen.de or https://www.wg-gesucht.de. Pass the full https URL of one ad.");
+  if (!found) throw new ToolError("The URL is not a single ad on https://www.kleinanzeigen.de, https://www.wg-gesucht.de or https://www.immobilienscout24.de/expose/<id>. Pass the full https URL of one ad.");
   return found;
 }
 
@@ -149,7 +155,7 @@ export function buildServer(env: Env, owner: string, version: string, sessions: 
   const server = new McpServer(
     {
       name: "flatsearch", title: "Flat Search Germany", version,
-      description: "Search rental flats on Kleinanzeigen and WG-Gesucht, read single ads and compute commutes.",
+      description: "Search rental flats on Kleinanzeigen, WG-Gesucht and ImmoScout24, read single ads and compute commutes.",
     },
     { instructions: guide.INSTRUCTIONS },
   );
@@ -158,20 +164,22 @@ export function buildServer(env: Env, owner: string, version: string, sessions: 
 
   server.registerTool("search_listings", {
     title: "Search rental listings",
-    description: "Search flats for rent on Kleinanzeigen and WG-Gesucht and return the result cards, newest first by default. "
+    description: "Search flats for rent on Kleinanzeigen, WG-Gesucht and ImmoScout24 and return the result cards, newest first by default. "
       + "A site is searched when its location id is given. Every filter is optional and unset by default. "
       + "Cards hold headline data only: call get_listing before judging an ad. "
       + "Filters a site cannot apply are listed in that site's notes. A site that fails (captcha, block) is reported "
       + "in sites[] while the other site's results are still returned. "
-      + "Records which ads were returned so that is_new and only_new work on later calls. " + UNTRUSTED,
+      + "Records which ads were returned so that is_new and only_new work on later calls. "
+      + "An ImmoScout24 card with contact=plus_only can only be contacted by paying MieterPlus members. " + UNTRUSTED,
     inputSchema: SearchInput,
     outputSchema: models.SearchResult,
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
   }, answer(models.SearchResult, async (args: z.infer<typeof SearchInput>) => {
-    const targets: [SiteName, number][] = [];
+    const targets: [SiteName, number | string][] = [];
     if (args.kleinanzeigen_location_id != null) targets.push(["kleinanzeigen", args.kleinanzeigen_location_id]);
     if (args.wggesucht_city_id != null) targets.push(["wggesucht", args.wggesucht_city_id]);
-    if (!targets.length) throw new ToolError("Give kleinanzeigen_location_id, wggesucht_city_id, or both. Find them with find_kleinanzeigen_location and find_wggesucht_location.");
+    if (args.immoscout_geocode != null) targets.push(["immoscout", args.immoscout_geocode]);
+    if (!targets.length) throw new ToolError("Give kleinanzeigen_location_id, wggesucht_city_id, immoscout_geocode, or several. Find them with find_kleinanzeigen_location, find_wggesucht_location and find_immoscout_location.");
     if (args.price_min != null && args.price_max != null && args.price_min > args.price_max) {
       throw new ToolError("price_min is above price_max.");
     }
@@ -189,13 +197,22 @@ export function buildServer(env: Env, owner: string, version: string, sessions: 
     const reports: Record<string, unknown>[] = [];
     const statuses = new Map((await store.allStatus()).map((s) => [`${s.site}:${s.id}`, s]));
     let excluded = 0;
+    const searchSite = async (name: SiteName, location: number | string): Promise<SiteSearch> => {
+      switch (name) {
+        case "kleinanzeigen": return kleinanzeigen.search(sessions.kleinanzeigen, Number(location), query, sessions.kleinanzeigenApi);
+        case "wggesucht": return wggesucht.search(sessions.wggesucht, slugs, Number(location), query);
+        case "immoscout": return immoscout.search(sessions.immoscout, String(location), query);
+        default: {
+          const unknown: never = name;
+          throw new ToolError(`Unknown site ${String(unknown)}.`);
+        }
+      }
+    };
     for (const [name, location] of targets) {
       let found: SiteSearch;
       const before = sessions[name].requests;
       try {
-        found = name === "kleinanzeigen"
-          ? await kleinanzeigen.search(sessions.kleinanzeigen, location, query, sessions.kleinanzeigenApi)
-          : await wggesucht.search(sessions.wggesucht, slugs, location, query);
+        found = await searchSite(name, location);
       } catch (error) {
         if (!(error instanceof SiteError)) throw error;
         console.warn(`key=${owner} search ${name} failed kind=${error.kind} requests=${sessions[name].requests - before}`);
@@ -223,7 +240,7 @@ export function buildServer(env: Env, owner: string, version: string, sessions: 
 
   server.registerTool("get_listing", {
     title: "Read one listing",
-    description: "Fetch a single ad from kleinanzeigen.de or wg-gesucht.de and return its normalised fields: cost breakdown "
+    description: "Fetch a single ad from kleinanzeigen.de, wg-gesucht.de or immobilienscout24.de and return its normalised fields: cost breakdown "
       + "(cold, warm, extra, heating, deposit, buyout), size, rooms, furnished flag, availability and fixed-term dates, "
       + "seller account age, plus the full description text. Fields the ad does not state are null. "
       + "The description holds the most detail about the offer; read it before drawing conclusions about the flat. " + UNTRUSTED,
@@ -234,7 +251,9 @@ export function buildServer(env: Env, owner: string, version: string, sessions: 
     const target = ad(url);
     const data = target.site === "kleinanzeigen"
       ? await kleinanzeigen.listing(sessions.kleinanzeigen, target.url, sessions.kleinanzeigenApi)
-      : await wggesucht.listing(sessions.wggesucht, target.url);
+      : target.site === "immoscout"
+        ? await immoscout.listing(sessions.immoscout, target.id)
+        : await wggesucht.listing(sessions.wggesucht, target.url);
     return { ...data, status: await store.getStatus(target.site, (data.id as string) || target.id) } as z.input<typeof models.Listing>;
   }));
 
@@ -296,6 +315,17 @@ export function buildServer(env: Env, owner: string, version: string, sessions: 
     query, matches: await wggesucht.findCities(sessions.wggesucht, slugs, query),
   })));
 
+  server.registerTool("find_immoscout_location", {
+    title: "Find an ImmoScout24 geocode",
+    description: "Look up ImmoScout24 geocode paths for a city, district or postcode, for use as immoscout_geocode in search_listings. "
+      + "Berlin is /de/berlin/berlin. Answers are cached.",
+    inputSchema: PlaceInput,
+    outputSchema: models.GeoResult,
+    annotations: READ_WEB,
+  }, answer(models.GeoResult, async ({ query }: z.infer<typeof PlaceInput>) => ({
+    query, matches: await immoscout.findLocations(sessions.immoscout, slugs, query),
+  })));
+
   server.registerTool("set_listing_status", {
     title: "Set a listing's status",
     description: "Remember what happened with an ad, e.g. contacted, viewing, declined. Stored on the server for your access key. "
@@ -335,7 +365,7 @@ export function buildServer(env: Env, owner: string, version: string, sessions: 
 
   server.registerResource("location-ids", "flatsearch://guide/locations", {
     title: "How to find location ids",
-    description: "How to find the Kleinanzeigen location id and the WG-Gesucht city id for a place, and what the commute tool covers.",
+    description: "How to find the Kleinanzeigen location id, the WG-Gesucht city id and the ImmoScout24 geocode for a place, and what the commute tool covers.",
     mimeType: "text/markdown",
   }, async (uri) => ({ contents: [{ uri: uri.href, mimeType: "text/markdown", text: guide.LOCATIONS }] }));
 
@@ -350,10 +380,10 @@ export function buildServer(env: Env, owner: string, version: string, sessions: 
 
   server.registerPrompt("find_flats", {
     title: "Find flats that match my criteria",
-    description: "Run a low-volume search on both sites, read the promising ads and report the ones that fit criteria you supply.",
+    description: "Run a low-volume search on every site, read the promising ads and report the ones that fit criteria you supply.",
     argsSchema: FindArgs,
-  }, ({ criteria, kleinanzeigen_location_id, wggesucht_city_id }) => userPrompt(guide.findPrompt(
-    criteria.trim(), kleinanzeigen_location_id.trim() || "unknown", wggesucht_city_id.trim() || "unknown")));
+  }, ({ criteria, kleinanzeigen_location_id, wggesucht_city_id, immoscout_geocode }) => userPrompt(guide.findPrompt(
+    criteria.trim(), kleinanzeigen_location_id.trim() || "unknown", wggesucht_city_id.trim() || "unknown", immoscout_geocode.trim() || "unknown")));
 
   return server;
 }

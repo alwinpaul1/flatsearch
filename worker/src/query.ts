@@ -25,7 +25,7 @@ export const DEFAULT_QUERY: SearchQuery = {
 export const searchQuery = (overrides: Partial<SearchQuery> = {}): SearchQuery => ({ ...DEFAULT_QUERY, ...overrides });
 
 export interface Card {
-  site: "kleinanzeigen" | "wggesucht";
+  site: "kleinanzeigen" | "wggesucht" | "immoscout";
   id: string;
   url: string;
   title: string;

@@ -31,6 +31,11 @@ export interface Page {
   text: string;
 }
 
+export interface Call {
+  headers?: Record<string, string>;
+  body?: string;
+}
+
 export interface SessionOptions {
   botCheck?: RegExp;
   userAgent?: string;
@@ -106,16 +111,19 @@ export class Session {
     return text + decoder.decode();
   }
 
-  private async request(url: string): Promise<Response> {
+  private async request(url: string, call: Call = {}): Promise<Response> {
     if (!this.allowed(url)) throw new SiteError(`${this.site}: refused to fetch a URL outside ${this.origin}`);
     const headers: Record<string, string> = {
-      "User-Agent": this.userAgent, Accept: ACCEPT, "Accept-Language": ACCEPT_LANGUAGE, ...this.extraHeaders,
+      "User-Agent": this.userAgent, Accept: ACCEPT, "Accept-Language": ACCEPT_LANGUAGE, ...this.extraHeaders, ...call.headers,
     };
     if (this.cookies.size) headers.Cookie = [...this.cookies].map(([name, value]) => `${name}=${value}`).join("; ");
+    if (call.body !== undefined) headers["Content-Type"] = "application/json";
     this.requests += 1;
     let response: Response;
     try {
-      response = await this.fetcher(url, { headers, redirect: "manual", signal: AbortSignal.timeout(TIMEOUT_MS) });
+      response = await this.fetcher(url, {
+        method: call.body === undefined ? "GET" : "POST", headers, body: call.body, redirect: "manual", signal: AbortSignal.timeout(TIMEOUT_MS),
+      });
     } catch {
       throw new SiteError(`${this.site}: network error while fetching ${url}`);
     }
@@ -123,23 +131,27 @@ export class Session {
     return response;
   }
 
-  get(url: string, maxRedirects: number): Promise<Page> {
+  get(url: string, maxRedirects: number, call: Call = {}): Promise<Page> {
     if (this.waiting >= MAX_WAITING) {
       return Promise.reject(new SiteError(`${this.site}: too many requests are waiting for this access key. Wait for them to finish.`));
     }
     this.waiting += 1;
-    const turn = this.queue.then(() => this.load(url, maxRedirects)).finally(() => {
+    const turn = this.queue.then(() => this.load(url, maxRedirects, call)).finally(() => {
       this.waiting -= 1;
     });
     this.queue = turn.catch(() => undefined);
     return turn;
   }
 
-  private async load(url: string, maxRedirects: number): Promise<Page> {
+  post(url: string, body: unknown, call: Call = {}): Promise<Page> {
+    return this.get(url, 0, { ...call, body: JSON.stringify(body) });
+  }
+
+  private async load(url: string, maxRedirects: number, call: Call): Promise<Page> {
     await this.pace();
     let current = url;
     for (let hop = 0; hop <= maxRedirects; hop++) {
-      const response = await this.request(current);
+      const response = await this.request(current, hop === 0 ? call : { headers: call.headers });
       if (!REDIRECT_STATUSES.includes(response.status)) {
         return { status: response.status, url: current, text: await this.text(response) };
       }

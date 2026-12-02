@@ -251,3 +251,26 @@ test("wgLoginTokenUserId takes the leading digits of a <id>-<hash> login token o
   expect(wgLoginTokenUserId(jar("0-deadbeef") as any)).toBe("");
   expect(wgLoginTokenUserId(jar("") as any)).toBe("");
 });
+
+test("an ImmoScout24 upload seals the website and sign-in cookies separately and the session check sends only read-only GETs", async () => {
+  const { service, storage, calls } = setup((call) => {
+    if (call.url.endsWith("/.well-known/openid-configuration")) return { json: { authorization_endpoint: "https://sso.immobilienscout24.de/oauth2/v1/authorize" } };
+    if (call.url.includes("/oauth2/v1/authorize")) return { status: 302, headers: { Location: "immobilienscout24.de:/loginCallback?code=secret-code&state=s" } };
+    return { status: 401, json: { error: "x" } };
+  });
+  const { url } = await service.login("immoscout");
+  const items = [cookie("reese84", "web-value", ".immobilienscout24.de"), cookie("sid", "sso-value", "sso.immobilienscout24.de"), cookie("other", "x", ".example.com")];
+  const done = await service.setupPage(upload(url, items), tokenOf(url));
+  expect(done.status).toBe(200);
+  expect(calls).toHaveLength(0);
+  const stored = await unseal<Record<string, string>>(SECRET, "me", "immoscout", (await storage.get<string>("vault:immoscout"))!);
+  expect(stored).toMatchObject({ cookies: "reese84=web-value", sso_cookies: "reese84=web-value; sid=sso-value" });
+  const report = await service.is24SessionProbe() as { rows: { label: string; location: string }[] };
+  expect(calls.every((c) => c.method === "GET")).toBe(true);
+  expect(calls.find((c) => c.url.includes("/oauth2/v1/authorize"))?.url).toMatch(/client_id=is24-android-de.*prompt=none/);
+  expect(JSON.stringify(report)).not.toMatch(/secret-code|web-value|sso-value/);
+  expect(calls.some((c) => String(c.headers.Cookie ?? "").includes("reese84"))).toBe(false);
+  expect(report.rows.at(-1)).toMatchObject({ label: "silent app sign-in with sso cookies", location: expect.stringContaining("code,state") });
+  expect((await service.status() as any).sites.immoscout.connected).toBe(true);
+  expect(await service.logout("immoscout")).toEqual({ site: "immoscout", removed: true });
+});

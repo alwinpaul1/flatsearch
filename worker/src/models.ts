@@ -1,6 +1,7 @@
 import { z } from "zod";
 
-export const SiteName = z.enum(["kleinanzeigen", "wggesucht"]);
+export const SiteName = z.enum(["kleinanzeigen", "wggesucht", "immoscout"]);
+export const ContactAccess = z.enum(["free", "plus_only"]);
 export const Furnished = z.enum(["furnished", "partly_furnished", "furnished_or_partly", "unfurnished"]);
 export const PropertyType = z.enum(["flat", "one_room_flat", "shared_room", "house"]);
 
@@ -31,6 +32,7 @@ export const ListingCard = z.object({
   fixed_term: nullable(z.boolean()).describe("True when the card shows an end date, false when the site marks it open-ended, null when the card does not say."),
   provider: z.string().default("").describe(`Name of the advertiser as printed on the card. ${UNTRUSTED_TEXT}`),
   online_viewing: nullable(z.boolean()),
+  contact: nullable(ContactAccess).describe("ImmoScout24 only. plus_only: only paying MieterPlus members can contact the advertiser, so skip it to keep contacting free. Null when the card does not say; get_listing tells."),
   is_new: z.boolean().describe("True when no earlier search with this access key returned this ad."),
   status: nullable(TrackedStatus).describe("Status recorded earlier with set_listing_status."),
 });
@@ -95,6 +97,7 @@ export const Listing = z.object({
   photos: z.array(z.string()).default([]).describe("Image URLs of the ad, largest size the site offers."),
   source: nullable(z.enum(["app_api", "json_api", "website"])).describe("Where the data came from: the site's JSON interface or its HTML page. HTML gives fewer fields."),
   seller: Seller,
+  contact: nullable(ContactAccess).describe("ImmoScout24 only. plus_only: only paying MieterPlus members can contact the advertiser. free: any account can. Null on other sites."),
   status: nullable(TrackedStatus),
 });
 
@@ -189,4 +192,14 @@ export const StatusChange = z.object({
   id: z.string(),
   status: z.string().nullable().describe("Null after the status was cleared."),
   changed: z.boolean(),
+});
+
+export const GeoResult = z.object({
+  query: z.string(),
+  matches: z.array(z.object({
+    geocode: z.string().describe("Pass this as immoscout_geocode."),
+    name: z.string(),
+    parent: z.string().default(""),
+    type: z.string().default(""),
+  })),
 });

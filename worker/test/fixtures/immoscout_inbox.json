@@ -1,0 +1,4 @@
+{"conversations":[
+{"conversationId":"abc-123","participantName":"Frau Beispiel","salutation":"Frau","referenceStatus":"ACTIVE","lastUpdateDateTime":"2026-12-01T10:00:00.000+01:00","previewMessage":"Gern können Sie besichtigen.","read":false,"referenceId":"170000001","address":{"street":"Musterstraße","houseNumber":"1","city":"Berlin","postcode":"10407"},"shortDetails":{"sort":["price","livingSpace","numberOfRooms"],"details":{"price":"750 €","numberOfRooms":"2 Zi.","livingSpace":"50 m²"}},"participantSsoId":"x","communicationType":"CONVERSATION","originUseCase":"CONTACT_REQUEST"},
+{"conversationId":"def-456","participantName":"Herr Muster","read":true,"referenceId":"not-a-number","previewMessage":"Danke.","lastUpdateDateTime":"2026-11-30T09:00:00.000+01:00"}
+],"metadata":{"token":null}}

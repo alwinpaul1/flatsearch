@@ -14,6 +14,21 @@ export const WG_APP_CLIENT_ID = "wg_mobile_app";
 export const WG_WEB_CLIENT_ID = "wg_desktop_website";
 export const WG_PAGE_USER_AGENT = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Safari/537.36";
 export const WG_CLIENT_IDS = [WG_WEB_CLIENT_ID, WG_APP_CLIENT_ID] as const;
+export const IS24_HOST = "www.immobilienscout24.de";
+export const IS24_SSO_HOST = "sso.immobilienscout24.de";
+
+export interface Is24State {
+  cookies: string;
+  sso_cookies: string;
+  user_id: string;
+  saved_at?: string;
+}
+
+const BOT_TOKEN_COOKIES = /^(aws-waf-token|reese84|datadome|incap_ses_\w*|visid_incap_\w*|_abck|bm_\w+|ak_bmsc)$/i;
+
+export const withoutBotTokens = (header: string): string =>
+  header.split(/;\s*/).filter((pair) => pair && !BOT_TOKEN_COOKIES.test(pair.split("=")[0].trim())).join("; ");
+
 export const KA_HOST = "www.kleinanzeigen.de";
 export const KA_BASE = `https://${KA_HOST}`;
 const KA_PAGE_HOPS = 3;
@@ -176,7 +191,7 @@ const flag = (value: unknown): boolean | null => (typeof value === "boolean" ? v
 const count = (value: unknown): number | null => (typeof value === "number" && Number.isInteger(value) ? value : null);
 
 export interface ConversationHead {
-  site: "kleinanzeigen" | "wggesucht";
+  site: "kleinanzeigen" | "wggesucht" | "immoscout";
   id: string;
   ad_id: string | null;
   ad_url: string | null;
@@ -203,7 +218,7 @@ export interface ConversationList {
 }
 
 export interface ConversationDetail {
-  site: "kleinanzeigen" | "wggesucht";
+  site: "kleinanzeigen" | "wggesucht" | "immoscout";
   id: string;
   ad_id: string | null;
   ad_url: string | null;
@@ -852,6 +867,110 @@ export class KaAccount implements Account<KaState> {
   async keepAlive(): Promise<void> {
     const expires = this.state.expires_at;
     if (!this.state.access_token || !expires || expires - this.io.now() / 1000 < KEEPALIVE_RENEW_SECONDS) await this.refresh();
+  }
+
+  async logout(): Promise<void> {
+    return;
+  }
+}
+
+const IS24_INBOX = `https://${IS24_HOST}/nachrichten-manager/api/seeker/conversations`;
+const IS24_THREAD_ID = /^[A-Za-z0-9_-]{1,80}$/;
+const IS24_MAX_LIST = 100;
+const IS24_SELF = /^seeker$/i;
+
+const is24Address = (value: unknown): string => {
+  if (!isObject(value)) return "";
+  const street = [clean(value.street, 120), clean(value.houseNumber, 20)].filter(Boolean).join(" ");
+  const city = [clean(value.postcode, 10), clean(value.city, 120)].filter(Boolean).join(" ");
+  return [street, city].filter(Boolean).join(", ");
+};
+
+function is24Head(item: Json): ConversationHead {
+  const reference = clean(item.referenceId, 20);
+  const details = isObject(item.shortDetails) && isObject(item.shortDetails.details) ? item.shortDetails.details : {};
+  const facts = [clean(details.price, 40), clean(details.livingSpace, 40), clean(details.numberOfRooms, 40)].filter(Boolean).join(", ");
+  return {
+    site: "immoscout", id: clean(item.conversationId, 80), ad_id: /^\d{6,12}$/.test(reference) ? reference : null,
+    ad_url: /^\d{6,12}$/.test(reference) ? `https://${IS24_HOST}/expose/${reference}` : null,
+    title: [is24Address(item.address), facts].filter(Boolean).join(" | "),
+    counterpart: clean(item.participantName, 200), last_message: clean(item.previewMessage, 500),
+    last_message_at: clean(item.lastUpdateDateTime, 40) || null,
+    unread: typeof item.read === "boolean" ? !item.read : null, unread_count: null,
+  };
+}
+
+export function parseIs24Conversations(body: unknown): ConversationList {
+  const items = isObject(body) && Array.isArray(body.conversations) ? body.conversations : [];
+  const conversations = items.filter(isObject).slice(0, MAX_ITEMS).map(is24Head).filter((c) => c.id);
+  return { conversations, unread_total: conversations.filter((c) => c.unread === true).length };
+}
+
+export function parseIs24Conversation(body: unknown, id: string): ConversationDetail {
+  const root = isObject(body) ? body : {};
+  const head = isObject(root.conversation) ? is24Head(root.conversation) : null;
+  const reference = isObject(root.referenceData) ? clean(root.referenceData.title, 300) : "";
+  const realtor = isObject(root.realtorData) ? clean(root.realtorData.realtorName, 200) : "";
+  const counterpart = head?.counterpart || realtor;
+  const messages: Message[] = [];
+  for (const item of (Array.isArray(root.messages) ? root.messages : []).filter(isObject).slice(0, MAX_ITEMS)) {
+    const role = clean(item.userType, 40);
+    const mine = role ? IS24_SELF.test(role) : null;
+    messages.push({
+      id: clean(item.id, 80), from_me: mine, sender: mine === true ? "me" : counterpart,
+      text: clean(item.message, 20000), sent_at: clean(item.creationDateTime, 40) || null,
+      kind: [clean(item.messageType, 40), item.autoReply === true ? "auto_reply" : ""].filter(Boolean).join(" ") || "text",
+    });
+  }
+  return {
+    site: "immoscout", id, ad_id: head?.ad_id ?? null, ad_url: head?.ad_url ?? null,
+    title: reference || head?.title || "", counterpart, messages,
+  };
+}
+
+export class Is24Account implements Account<Is24State> {
+  constructor(public state: Is24State, private readonly io: Io, private readonly persist: Persist<Is24State>) {}
+
+  private async read(url: string): Promise<unknown> {
+    const reply = await exchange(this.io.fetcher, "GET", url, {
+      Accept: "application/json", "User-Agent": WG_PAGE_USER_AGENT, Cookie: withoutBotTokens(this.state.cookies),
+    });
+    if (reply.status === 401 || reply.status === 403 || (reply.status >= 300 && reply.status < 400)) {
+      throw new NotLoggedIn(`The ImmoScout24 session has expired. ${LOGIN_HINT}`);
+    }
+    if (reply.json === undefined && /awswaf|captcha|kein roboter/i.test(reply.text)) {
+      throw new SiteError("immobilienscout24 answered with a bot check. Do not retry; this server never solves captchas.");
+    }
+    if (reply.status !== 200 || reply.json === undefined) throw new SiteError(`immobilienscout24 answered HTTP ${reply.status}.`);
+    const merged = withoutBotTokens(mergeCookies(this.state.cookies, reply.setCookies));
+    if (merged !== withoutBotTokens(this.state.cookies)) {
+      this.state = { ...this.state, cookies: merged, saved_at: new Date(this.io.now()).toISOString() };
+      await this.persist(this.state);
+    }
+    return reply.json;
+  }
+
+  async conversations(page: number, limit: number): Promise<ConversationList> {
+    const want = Math.min(page * limit, IS24_MAX_LIST);
+    const all = parseIs24Conversations(await this.read(`${IS24_INBOX}?limit=${want}`));
+    return { ...all, conversations: all.conversations.slice((page - 1) * limit, page * limit) };
+  }
+
+  async conversation(id: string): Promise<ConversationDetail> {
+    if (!IS24_THREAD_ID.test(id)) throw new SiteError("That is not an ImmoScout24 conversation id. Take it from list_conversations.");
+    return parseIs24Conversation(await this.read(`${IS24_INBOX}/${encodeURIComponent(id)}`), id);
+  }
+
+  async reply(): Promise<void> {
+    throw new NotAttempted("Sending on ImmoScout24 is not available yet.");
+  }
+
+  async contact(): Promise<string | null> {
+    throw new NotAttempted("Sending on ImmoScout24 is not available yet.");
+  }
+
+  async keepAlive(): Promise<void> {
+    await this.read(`${IS24_INBOX}?limit=1`);
   }
 
   async logout(): Promise<void> {

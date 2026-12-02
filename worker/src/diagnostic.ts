@@ -1,14 +1,16 @@
-import { exchange, kaHeaders, mergeCookies, KA_BASE, KA_GATEWAY, KA_HOST, WG_API, WG_APP_USER_AGENT, WG_APP_VERSION, WG_BASE, WG_PAGE_USER_AGENT, WG_WEB_CLIENT_ID, type Fetcher, type WgState } from "./accountSites";
-
+import { exchange, kaHeaders, mergeCookies, withoutBotTokens, IS24_HOST, IS24_SSO_HOST, KA_BASE, KA_GATEWAY, KA_HOST, WG_API, WG_APP_USER_AGENT, WG_APP_VERSION, WG_BASE, WG_PAGE_USER_AGENT, WG_WEB_CLIENT_ID, type Fetcher, type Is24State, type WgState } from "./accountSites";
 export interface ProbeResult {
   probe: string;
   status: number | null;
   contentType: string;
   server: string;
-  jsonOrHtml: "json" | "html" | "empty" | "other" | "network_error";
+  jsonOrHtml: "json" | "html" | "challenge" | "empty" | "other" | "network_error";
 }
 
 export const BOGUS = "bogus-diagnostic-token";
+const IS24_API = "https://api.mobile.immobilienscout24.de";
+const IS24_WEB = "https://www.immobilienscout24.de";
+const IS24_HEADERS ={ Accept: "application/json", "User-Agent": "ImmoScout_28.9_27.2_._" };
 
 export function allowed(list: string | undefined, label: string): boolean {
   return (list ?? "").split(",").map((v) => v.trim().toLowerCase()).filter(Boolean).includes(label.toLowerCase());
@@ -17,6 +19,7 @@ export function allowed(list: string | undefined, label: string): boolean {
 function shape(text: string, json: unknown): ProbeResult["jsonOrHtml"] {
   if (json !== undefined) return "json";
   if (!text.trim()) return "empty";
+  if (/awswaf|captcha|challenge\.js|kein roboter|incapsula|_Incapsula_Resource/i.test(text)) return "challenge";
   return /<html|<!doctype/i.test(text.slice(0, 2000)) ? "html" : "other";
 }
 
@@ -30,6 +33,12 @@ export async function runProbes(fetcher: Fetcher, kaVersion?: string): Promise<P
     ["wg conversations", "GET", `${WG_API}/conversations/user/1?page=1&limit=1`, wgHeaders],
     ["ka inbox", "GET", `${KA_GATEWAY}/messagebox/api/users/1/conversations?page=0&size=1`, kaBearer],
     ["ka auth refresh", "POST", `${KA_GATEWAY}/auth/refresh`, kaHeaders(kaVersion), { refreshToken: "bogus" }],
+    ["is24 geo autocomplete", "GET", `${IS24_API}/geo/autocomplete?nextgen=true&i=Berlin`, IS24_HEADERS],
+    ["is24 search list", "POST", `${IS24_API}/search/list?searchType=region&realestatetype=apartmentrent&geocodes=%2Fde%2Fberlin%2Fberlin&pagesize=1`,
+      IS24_HEADERS, { supportedResultListTypes: [], userData: {} }],
+    ["is24 web messages api", "GET", `${IS24_WEB}/nachrichten-manager/api/mobile/v1/seeker/conversations?limit=1`,
+      { ...IS24_HEADERS, Authorization: `Bearer ${BOGUS}` }],
+    ["is24 web page", "GET", `${IS24_WEB}/nachrichten-manager/`, { Accept: "text/html", "User-Agent": WG_PAGE_USER_AGENT }],
   ];
   const results: ProbeResult[] = [];
   for (const [probe, method, url, headers, payload] of plan) {
@@ -281,3 +290,62 @@ export async function runKaSessionProbes(fetcher: Fetcher, cookies: string, now:
 }
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
+
+export interface Is24Row {
+  label: string;
+  status: number | null;
+  location: string;
+  kind: WgRow["kind"] | "challenge";
+  jsonKeys: string[];
+  setCookieNames: string[];
+  loggedInMarker: boolean | null;
+}
+
+const IS24_APP_CLIENT = "is24-android-de";
+const IS24_APP_REDIRECT = "immobilienscout24.de:/loginCallback";
+
+const base64url = (bytes: Uint8Array): string => {
+  let raw = "";
+  for (const byte of bytes) raw += String.fromCharCode(byte);
+  return btoa(raw).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+};
+
+export async function runIs24SessionProbes(fetcher: Fetcher, state: Is24State): Promise<{ storedCookieNames: string[]; storedSsoCookieNames: string[]; rows: Is24Row[] }> {
+  const rows: Is24Row[] = [];
+  const session = withoutBotTokens(state.cookies);
+  const ssoSession = withoutBotTokens(state.sso_cookies);
+  const web = `https://${IS24_HOST}`;
+  const sso = `https://${IS24_SSO_HOST}`;
+  const step = async (label: string, url: string, accept: string, cookies: string): Promise<unknown> => {
+    try {
+      const reply = await exchange(fetcher, "GET", url, { Accept: accept, "User-Agent": WG_PAGE_USER_AGENT, Cookie: cookies });
+      const kind = /awswaf|captcha|challenge\.js|kein roboter|incapsula/i.test(reply.text) ? "challenge" : classify(reply.text, reply.json);
+      rows.push({
+        label, status: reply.status, location: safeLocation(reply.headers.get("location"), url), kind,
+        jsonKeys: isRecord(reply.json) ? Object.keys(reply.json).slice(0, 20) : Array.isArray(reply.json) ? ["<array>"] : [],
+        setCookieNames: reply.setCookies.map(setCookieName),
+        loggedInMarker: kind === "html" ? /abmelden|ausloggen|logout|mein konto|meinkonto/i.test(reply.text) : null,
+      });
+      return reply.json;
+    } catch {
+      rows.push({ label, status: null, location: "", kind: "network_error", jsonKeys: [], setCookieNames: [], loggedInMarker: null });
+      return undefined;
+    }
+  };
+  await step("messages mobile api with cookies", `${web}/nachrichten-manager/api/mobile/v1/seeker/conversations?limit=1`, "application/json", session);
+  await step("messages web api guess", `${web}/nachrichten-manager/api/seeker/conversations?limit=1`, "application/json", session);
+  await step("nachrichten-manager page", `${web}/nachrichten-manager/`, "text/html", session);
+  await step("meinkonto page", `${web}/meinkonto/`, "text/html", session);
+  const discovery = await step("sso discovery", `${sso}/.well-known/openid-configuration`, "application/json", "");
+  const endpoint = isRecord(discovery) && typeof discovery.authorization_endpoint === "string" ? discovery.authorization_endpoint : "";
+  if (endpoint.startsWith(`${sso}/`)) {
+    const verifier = base64url(crypto.getRandomValues(new Uint8Array(32)));
+    const challenge = base64url(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier))));
+    const query = new URLSearchParams({
+      client_id: IS24_APP_CLIENT, response_type: "code", redirect_uri: IS24_APP_REDIRECT, scope: "openid profile offline_access",
+      code_challenge: challenge, code_challenge_method: "S256", state: base64url(crypto.getRandomValues(new Uint8Array(12))), prompt: "none",
+    });
+    await step("silent app sign-in with sso cookies", `${endpoint}?${query}`, "text/html", ssoSession);
+  }
+  return { storedCookieNames: cookieNames(state.cookies), storedSsoCookieNames: cookieNames(state.sso_cookies), rows };
+}

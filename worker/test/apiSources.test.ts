@@ -256,3 +256,9 @@ test("wggesucht city lookup reports a block or an unreadable answer and caches n
   await expect(wggesucht.findCities(wggesucht.session(moved.options), cache, "Cottbus")).rejects.toThrow(CaptchaRequired);
   expect(cache.entries.size).toBe(0);
 });
+
+test("kleinanzeigen api address adds postcode and district when the street line lacks them", () => {
+  const body = json("kleinanzeigen_api_ad.json");
+  body[`${kaApi.NS}ad`].value["ad-address"].street = { value: "Storkwinkel 2" };
+  expect(Listing.parse(kaApi.parseAd(body)).address).toBe("Storkwinkel 2, 13089 Pankow");
+});

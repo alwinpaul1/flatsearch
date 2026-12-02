@@ -1,0 +1,4 @@
+{"results":[{"displayName":"Berlin","geopath":"/de/berlin/berlin","lat":52.5,"lon":13.4,"type":"city","searchType":"region"},
+{"displayName":"Charlottenburg","parentName":"Berlin","geopath":"/de/berlin/berlin/charlottenburg-charlottenburg","type":"quarter","searchType":"region"},
+{"displayName":"Musterstraße","geopath":"/de/berlin/berlin/../../x","type":"street","searchType":"region"},
+{"displayName":"Radius","geopath":"/de/berlin/berlin","searchType":"radius"}],"invalid":[]}

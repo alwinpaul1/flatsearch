@@ -6,6 +6,7 @@ import { AccountService } from "./accounts";
 import { LABEL_PATTERN, verify } from "./auth";
 import { bodyProblem, boundedBody, MAX_BODY_BYTES, SECURITY_HEADERS } from "./guard";
 import { accessToken, authorize, AUTHORIZE_PATH, FINISH_PREFIX, isResourcePath, join, JOIN_PREFIX, MAX_OAUTH_BODY_BYTES, oauthRoute, resourceMetadataUrl, verifyAccess, type OAuthContext } from "./oauth";
+import * as immoscout from "./immoscout";
 import * as kaApi from "./kaApi";
 import * as kleinanzeigen from "./kleinanzeigen";
 import { buildServer, type Env, type Sessions } from "./server";
@@ -37,6 +38,7 @@ export class FlatsearchSession extends DurableObject<Env> {
   private readonly sessions: Sessions = {
     kleinanzeigen: kleinanzeigen.session({ userAgent: this.env.BROWSER_USER_AGENT }),
     wggesucht: wggesucht.session({ userAgent: this.env.BROWSER_USER_AGENT }),
+    immoscout: immoscout.session(),
     kleinanzeigenApi: kaApi.session({}, this.env.KA_APP_VERSION),
   };
 
