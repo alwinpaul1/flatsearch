@@ -21,8 +21,16 @@ export const IS24_TOKEN = "https://login.immobilienscout24.de/oauth2/aus1227au6o
 export const IS24_SCOPE = "openid profile offline_access";
 export const IS24_MSG_API = `https://${IS24_HOST}/nachrichten-manager/api/mobile/v1`;
 export const IS24_MOBILE_API = "https://api.mobile.immobilienscout24.de";
-export const IS24_APP_USER_AGENT = "ImmoScout_28.9_27.2_._";
-export const IS24_DEFAULT_REAL_ESTATE_TYPE = "APARTMENT_RENT";
+export const IS24_APP_USER_AGENT = "ImmoScout24_1583_34_._";
+export const IS24_DEFAULT_REAL_ESTATE_TYPE = "ApartmentRent";
+const IS24_REAL_ESTATE_TYPES = [
+  "ApartmentBuy", "ApartmentRent", "AssistedLiving", "CompulsoryAuction", "FlatShareRoom", "GarageBuy", "GarageRent",
+  "Gastronomy", "HouseBuy", "HouseRent", "HouseType", "Industry", "Investment", "LivingBuySite", "LivingRentSite", "Office",
+  "SeniorCare", "ShortTermAccommodation", "SpecialPurpose", "Store", "TradeSite",
+] as const;
+const IS24_SUPPORTED_SCREENS = ["recommendations", "saveSearch", "registration", "valuation", "tenantNetwork", "plus"] as const;
+const IS24_DELIVERY_SLACK_MS = 60_000;
+const IS24_SAFE_HEADERS = ["content-type", "content-length", "server", "via", "x-cache", "x-amzn-waf-action", "x-amzn-errortype", "location"];
 const IS24_CONTACT_FORM_FIELDS = [
   "address", "applicationPackageCompleted", "buyReason", "commercialPurposes", "commercialUsage", "company",
   "depositGuaranteeAccepted", "emailAddress", "employmentRelationship", "employmentStatus", "entOfApartment",
@@ -1007,6 +1015,35 @@ export function is24RefreshToken(io: Io, refresh: string): Promise<Is24Tokens> {
   return is24TokenCall(io, { grant_type: "refresh_token", refresh_token: refresh, scope: IS24_SCOPE });
 }
 
+interface Is24ContactVariant {
+  userAgent?: string;
+  query?: string;
+  bodyPatch?: Record<string, unknown>;
+  formPatch?: Record<string, unknown>;
+  headers?: Record<string, string>;
+}
+
+function jsonRecord(text: string | undefined): Record<string, unknown> | undefined {
+  if (!text) return undefined;
+  try {
+    const parsed: unknown = JSON.parse(text);
+    return isObject(parsed) ? parsed : undefined;
+  } catch {
+    throw new SiteError("A probe patch is not valid JSON.");
+  }
+}
+
+export function is24RealEstateType(expose: unknown): string {
+  const header = isObject(expose) && isObject(expose.header) ? expose.header : {};
+  const raw = typeof header.realEstateType === "string" ? header.realEstateType.toLowerCase() : "";
+  return IS24_REAL_ESTATE_TYPES.find((name) => name.toLowerCase() === raw) ?? IS24_DEFAULT_REAL_ESTATE_TYPE;
+}
+
+function stringRecord(record: Record<string, unknown> | undefined): Record<string, string> | undefined {
+  if (!record) return undefined;
+  return Object.fromEntries(Object.entries(record).flatMap(([name, value]) => (typeof value === "string" ? [[name, value]] : [])));
+}
+
 export class Is24Account implements Account<Is24State> {
   constructor(public state: Is24State, private readonly io: Io, private readonly persist: Persist<Is24State>) {}
 
@@ -1141,15 +1178,23 @@ export class Is24Account implements Account<Is24State> {
     form.sendProfile = false;
     return {
       "expose.contactForm": form, ssoId: ident.ssoId, realEstateType,
-      supportedScreens: [], requestCount: 0, doNotSend, entitlements: [], isTenantNetworkListing: false,
+      supportedScreens: [...IS24_SUPPORTED_SCREENS], requestCount: 0, doNotSend, entitlements: [], isTenantNetworkListing: false,
     };
   }
 
-  private async postContact(adId: string, text: string, doNotSend: boolean, ident: Is24ContactIdentity): Promise<Reply> {
-    const body = this.contactBody(text, ident, IS24_DEFAULT_REAL_ESTATE_TYPE, doNotSend);
+  private async realEstateType(adId: string): Promise<string> {
+    const expose = await beforeSend(() => this.appGet(`expose/${encodeURIComponent(adId)}`));
+    return is24RealEstateType(expose.status === 200 ? expose.json : undefined);
+  }
+
+  private async postContact(adId: string, text: string, doNotSend: boolean, ident: Is24ContactIdentity, realEstateType: string, variant: Is24ContactVariant = {}): Promise<Reply> {
+    const built = this.contactBody(text, ident, realEstateType, doNotSend) as Record<string, unknown>;
+    const form = { ...(built["expose.contactForm"] as Record<string, unknown>), ...variant.formPatch };
+    const body = { ...built, ...variant.bodyPatch, "expose.contactForm": form, doNotSend };
     const token = await beforeSend(() => this.bearer());
-    return exchange(this.io.fetcher, "POST", `${IS24_MOBILE_API}/expose/${encodeURIComponent(adId)}/contact`, {
-      Accept: "application/json", "User-Agent": IS24_APP_USER_AGENT, Authorization: `Bearer ${token}`,
+    const url = `${IS24_MOBILE_API}/expose/${encodeURIComponent(adId)}/contact${variant.query ? `?${variant.query}` : ""}`;
+    return exchange(this.io.fetcher, "POST", url, {
+      Accept: "application/json", "User-Agent": variant.userAgent ?? IS24_APP_USER_AGENT, Authorization: `Bearer ${token}`, ...variant.headers,
     }, body);
   }
 
@@ -1159,20 +1204,53 @@ export class Is24Account implements Account<Is24State> {
       throw new NotAttempted(`First contact on ImmoScout24 needs the one-time app sign-in. ${LOGIN_HINT}`);
     }
     const ident = await this.identity(fields);
-    const json = interpret(await beforeSend(() => this.postContact(adId, text, false, ident)), "immobilienscout24");
+    const realEstateType = await this.realEstateType(adId);
+    const sentAt = this.io.now();
+    const reply = await this.postContact(adId, text, false, ident, realEstateType);
+    if (reply.status >= 500) {
+      const delivered = await this.deliveredConversation(adId, sentAt);
+      if (delivered !== null) return delivered;
+    }
+    const json = interpret(reply, "immobilienscout24");
+    if (!isObject(json) || json.confirmationScreen === undefined) {
+      const keys = isObject(json) ? Object.keys(json).slice(0, 12).join(",") : "none";
+      throw new ServerFailure(`immobilienscout24 answered without a contact confirmation (HTTP ${reply.status}, ${reply.contentType || "no type"}, ${reply.text.length} chars, keys ${keys}).`);
+    }
     return firstString(json, ["id"]);
+  }
+
+  private async deliveredConversation(adId: string, sentAt: number): Promise<string | null> {
+    if (!this.state.cookies) return null;
+    try {
+      const { conversations } = await this.conversations(1, 5);
+      const match = conversations.find((c) => c.ad_id === adId && c.last_message_at !== null && Date.parse(c.last_message_at) >= sentAt - IS24_DELIVERY_SLACK_MS);
+      return match ? match.id : null;
+    } catch {
+      return null;
+    }
   }
 
   async contactProbe(adId: string, text: string, fields: Record<string, string> = {}): Promise<Record<string, unknown>> {
     if (!IS24_AD_ID.test(adId)) throw new SiteError("That is not an ImmoScout24 ad id.");
     const ident = await this.identity(fields);
-    const reply = await this.postContact(adId, text, true, ident);
+    const realEstateType = fields.realEstateType ?? await this.realEstateType(adId);
+    const variant: Is24ContactVariant = {
+      userAgent: fields.user_agent, query: fields.query,
+      bodyPatch: jsonRecord(fields.body_patch), formPatch: jsonRecord(fields.form_patch), headers: stringRecord(jsonRecord(fields.headers)),
+    };
+    const reply = await this.postContact(adId, text, true, ident, realEstateType, variant);
     return {
+      user_agent: variant.userAgent ?? IS24_APP_USER_AGENT, realEstateType,
       identity: {
         ssoId: ident.ssoId, has_email: Boolean(ident.email),
         firstname: ident.firstname, lastname: ident.lastname, salutation: ident.salutation,
       },
       status: reply.status, response: clean(reply.text, 1200),
+      header_names: [...reply.headers.keys()].sort(),
+      headers: Object.fromEntries(IS24_SAFE_HEADERS.flatMap((name) => {
+        const value = reply.headers.get(name);
+        return value === null ? [] : [[name, clean(value, 120)]];
+      })),
     };
   }
 

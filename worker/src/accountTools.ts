@@ -183,7 +183,9 @@ export function registerAccountTools(server: McpServer, service: AccountService,
       title: "Owner diagnostic: ImmoScout24 first-contact dry run",
       description: "Owner only. Posts a first-contact request for one ImmoScout24 ad with the stored app token and the doNotSend flag set, so the "
         + "server validates the request without delivering anything, and reports the HTTP status, a trimmed response body and which identity "
-        + "fields were resolved. Delivers no message.",
+        + "fields were resolved. Delivers no message. "
+        + "For this probe only, contact_fields also takes realEstateType, user_agent, query, and JSON object strings body_patch, form_patch and headers "
+        + "that change the dry-run request; doNotSend always stays set.",
       inputSchema: accountInputs.is24ContactProbe,
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
     }, ({ ad, text, contact_fields }) => respond(async () => ({ ...(await service.is24ContactProbe(ad, text, contact_fields ?? {}) as Record<string, unknown>) })));

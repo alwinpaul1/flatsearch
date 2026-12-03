@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 import { expect, test } from "vitest";
 
 import { AccountService } from "../src/accounts";
-import { withoutBotTokens } from "../src/accountSites";
+import { is24RealEstateType, withoutBotTokens } from "../src/accountSites";
 import * as immoscout from "../src/immoscout";
 import { GeoResult, Listing, ListingCard } from "../src/models";
 import { searchQuery } from "../src/query";
@@ -219,7 +219,8 @@ test("a first contact posts the expose contact body to the mobile API with the a
   const { fetcher, calls } = scriptedFetch((call) => {
     if (call.url.endsWith("/account/v2.0/user/me")) return { json: { ssoId: "sso-9", email: "me@example.com" } };
     if (call.url.endsWith("/searcher/me/userprofile")) return { json: { personalInformation: { firstname: "Alwin", lastname: "Paul", salutation: "MALE" } } };
-    return { status: 201, json: { id: "conv-1" } };
+    if (call.url.endsWith("/expose/170000001")) return { json: { header: { id: "170000001", realEstateType: "houserent" } } };
+    return { status: 201, json: { confirmationScreen: "DEFAULT", id: "conv-1" } };
   });
   const service = new AccountService({ storage, index: memoryIndex(), label: "me", secret: SECRET, fetcher, now: () => 1_800_000_000_000 });
   const sent = await service.contact("immoscout", "https://www.immobilienscout24.de/expose/170000001", "Guten Tag", true, {});
@@ -227,14 +228,61 @@ test("a first contact posts the expose contact body to the mobile API with the a
   const post = calls.find((c) => c.method === "POST")!;
   expect(post.url).toBe("https://api.mobile.immobilienscout24.de/expose/170000001/contact");
   expect(post.headers.Authorization).toBe("Bearer app-access");
-  expect(post.headers["User-Agent"]).toBe("ImmoScout_28.9_27.2_._");
+  expect(post.headers["User-Agent"]).toBe("ImmoScout24_1583_34_._");
   const body = post.body as any;
-  expect(body).toMatchObject({ ssoId: "sso-9", realEstateType: "APARTMENT_RENT", doNotSend: false, supportedScreens: [], entitlements: [], isTenantNetworkListing: false });
+  expect(body).toMatchObject({ ssoId: "sso-9", realEstateType: "HouseRent", doNotSend: false, supportedScreens: ["recommendations", "saveSearch", "registration", "valuation", "tenantNetwork", "plus"], entitlements: [], isTenantNetworkListing: false });
   expect(body["expose.contactForm"]).toMatchObject({
     firstname: "Alwin", lastname: "Paul", salutation: "MALE", emailAddress: "me@example.com",
     message: "Guten Tag", privacyPolicyAccepted: true, sendProfile: false, phoneNumber: null, income: null,
   });
   expect(Object.keys(body["expose.contactForm"])).toHaveLength(42);
+});
+
+test("the contact request names the ad's type as the app does and falls back to a flat for rent", () => {
+  expect(is24RealEstateType({ header: { realEstateType: "apartmentrent" } })).toBe("ApartmentRent");
+  expect(is24RealEstateType({ header: { realEstateType: "FLATSHAREROOM" } })).toBe("FlatShareRoom");
+  expect(is24RealEstateType({ header: { realEstateType: "castle" } })).toBe("ApartmentRent");
+  expect(is24RealEstateType(undefined)).toBe("ApartmentRent");
+});
+
+test("a first contact answered with an empty 200 is reported as outcome unknown, not as sent", async () => {
+  const storage = memoryStorage();
+  await storage.put("vault:immoscout", await seal(SECRET, "me", "immoscout", {
+    cookies: "", sso_cookies: "", user_id: "",
+    access_token: "app-access", refresh_token: "app-refresh", expires_at: 1_900_000_000, saved_at: "2026-12-02T00:00:00.000Z",
+  }));
+  const { fetcher } = scriptedFetch((call) => {
+    if (call.url.endsWith("/account/v2.0/user/me")) return { json: { ssoId: 9, email: "me@example.com" } };
+    if (call.method === "GET") return { status: 404, json: {} };
+    return { status: 200, text: "" };
+  });
+  const service = new AccountService({ storage, index: memoryIndex(), label: "me", secret: SECRET, fetcher, now: () => 1_800_000_000_000 });
+  await expect(service.contact("immoscout", "170000001", "Guten Tag", true, {})).rejects.toThrow(/Outcome unknown: immobilienscout24 answered without a contact confirmation/);
+});
+
+async function contactAfter500(inbox: unknown) {
+  const storage = memoryStorage();
+  await storage.put("vault:immoscout", await seal(SECRET, "me", "immoscout", {
+    cookies: "SSO=1", sso_cookies: "", user_id: "",
+    access_token: "app-access", refresh_token: "app-refresh", expires_at: 1_900_000_000, saved_at: "2026-12-02T00:00:00.000Z",
+  }));
+  const { fetcher } = scriptedFetch((call) => {
+    if (call.url.endsWith("/account/v2.0/user/me")) return { json: { ssoId: 9, email: "me@example.com" } };
+    if (call.url.includes("/nachrichten-manager/api/seeker/conversations")) return { json: inbox };
+    if (call.method === "GET") return { status: 404, json: {} };
+    return { status: 500, json: { error: "Cannot read properties of undefined (reading 'toLowerCase')" } };
+  });
+  return new AccountService({ storage, index: memoryIndex(), label: "me", secret: SECRET, fetcher, now: () => 1_800_000_000_000 });
+}
+
+test("a first contact answered with 500 counts as sent when the inbox shows the new conversation for that ad", async () => {
+  const service = await contactAfter500({ conversations: [{ conversationId: "conv-7", referenceId: "170000001", lastUpdateDateTime: "2027-01-15T08:00:02.000Z" }] });
+  expect(await service.contact("immoscout", "170000001", "Guten Tag", true, {})).toMatchObject({ sent: true, conversation_id: "conv-7" });
+});
+
+test("a first contact answered with 500 stays outcome unknown when the inbox has no fresh conversation for that ad", async () => {
+  const service = await contactAfter500({ conversations: [{ conversationId: "old", referenceId: "170000001", lastUpdateDateTime: "2026-11-01T08:00:00.000Z" }] });
+  await expect(service.contact("immoscout", "170000001", "Guten Tag", true, {})).rejects.toThrow(/Outcome unknown/);
 });
 
 test("a first contact without an app token tells the user to do the one-time app sign-in", async () => {

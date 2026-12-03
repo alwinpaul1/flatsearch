@@ -11,7 +11,7 @@ const closedObjects = (node: unknown, path: string): string[] => {
 };
 
 test("no output schema forbids extra fields, so a client holding an older schema accepts new ones", () => {
-  const schemas = Object.entries(models).filter((entry): entry is [string, z.ZodObject] => entry[1] instanceof z.ZodObject);
+  const schemas = Object.entries(models).flatMap(([name, value]) => (value instanceof z.ZodObject ? [[name, value] as const] : []));
   expect(schemas.length).toBeGreaterThan(10);
   const closed = schemas.flatMap(([name, schema]) => closedObjects(z.toJSONSchema(schema, { io: "output" }), name));
   expect(closed).toEqual([]);
