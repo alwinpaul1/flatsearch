@@ -313,12 +313,12 @@ export async function listing(web: Session, urlOrId: string): Promise<Record<str
   return { ...parseListing(response.text, m[1], response.status), source: "website" };
 }
 
-export interface CityMatch {
+export type CityMatch = {
   city_id: number;
   name: string;
   state: string;
   country_code: string;
-}
+};
 
 export function parseCities(body: unknown): CityMatch[] {
   const embedded = isObject(body) && isObject(body._embedded) ? body._embedded : {};

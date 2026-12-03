@@ -270,12 +270,12 @@ export async function listing(api: Session, adId: string): Promise<Record<string
   return parseExpose(checkPage(page, "ad"), adId);
 }
 
-export interface GeoMatch {
+export type GeoMatch = {
   geocode: string;
   name: string;
   parent: string;
   type: string;
-}
+};
 
 export function parseGeo(body: unknown): GeoMatch[] {
   const matches: GeoMatch[] = [];

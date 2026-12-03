@@ -7,13 +7,13 @@ export const MAX_STATUSES = 1000;
 
 export class StoreFull extends Error {}
 
-export interface TrackedStatus {
+export type TrackedStatus = {
   site: SiteName;
   id: string;
   status: string;
   note: string;
   updated: string;
-}
+};
 
 interface StatusRow {
   site: SiteName;
