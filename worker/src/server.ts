@@ -170,7 +170,7 @@ export function buildServer(env: Env, owner: string, version: string, sessions: 
       + "Filters a site cannot apply are listed in that site's notes. A site that fails (captcha, block) is reported "
       + "in sites[] while the other site's results are still returned. "
       + "Records which ads were returned so that is_new and only_new work on later calls. "
-      + "An ImmoScout24 card with contact=plus_only can only be contacted by paying MieterPlus members. " + UNTRUSTED,
+      + "An ImmoScout24 card with contact=plus_only asks the contacter to hold a MieterPlus membership; contact_listing still tries it and the send is rejected when the account is not eligible. " + UNTRUSTED,
     inputSchema: SearchInput,
     outputSchema: models.SearchResult,
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },

@@ -170,13 +170,76 @@ test("the ImmoScout24 inbox and a thread are read with the website cookies minus
   await expect(service.getConversation("immoscout", "../x")).rejects.toThrow(/not an ImmoScout24 conversation id/);
 });
 
-test("ImmoScout24 sending is refused before any request, and status says read only", async () => {
-  const { service, calls, storage } = await connected(() => ({ json: {} }));
-  await expect(service.reply("immoscout", "abc-123", "Hallo", true)).rejects.toThrow(/Nothing was sent.*immobilienscout24\.de/);
-  await expect(service.contact("immoscout", "170000001", "Hallo", true, {})).rejects.toThrow(/Nothing was sent/);
-  expect(calls).toHaveLength(0);
-  expect([...storage.data.keys()].some((k) => k.startsWith("sent:"))).toBe(false);
-  expect((await service.status() as any).sites.immoscout).toMatchObject({ connected: true, messaging: "read only", renewal: "website_cookies" });
+test("a reply goes through the website route with the cookies and the form token from a preceding read", async () => {
+  const { service, calls, storage } = await connected((call) => call.method === "GET"
+    ? { json: json("immoscout_inbox.json"), headers: { "x-xsrf-communication-mgr-token": "form-token" } }
+    : { status: 201, json: { id: "m1" } });
+  const sent = await service.reply("immoscout", "abc-123", "Guten Tag", true);
+  expect(sent).toMatchObject({ sent: true, site: "immoscout", conversation_id: "abc-123", text: "Guten Tag" });
+  expect(calls.map((c) => [c.method, c.url])).toEqual([
+    ["GET", "https://www.immobilienscout24.de/nachrichten-manager/api/seeker/conversations?limit=1"],
+    ["POST", "https://www.immobilienscout24.de/nachrichten-manager/api/seeker/conversations/abc-123/messages?type=CONVERSATION"],
+  ]);
+  expect(calls[1].headers["x-xsrf-communication-mgr-token"]).toBe("form-token");
+  expect(calls[1].headers.Cookie).toBe("SSO=web-secret; IS24VisitId=v");
+  expect(calls[1].body).toEqual({ message: "Guten Tag" });
+  await expect(service.contact("immoscout", "170000001", "Hallo", true, {})).rejects.toThrow(/needs the one-time app sign-in/);
+  expect([...storage.data.keys()].filter((k) => k.startsWith("sent:"))).toHaveLength(1);
+  expect((await service.status() as any).sites.immoscout).toMatchObject({ connected: true, messaging: "read and send", renewal: "website_cookies" });
+});
+
+test("a reply is not sent when ImmoScout24 hands out no form token", async () => {
+  const { service, calls } = await connected(() => ({ json: json("immoscout_inbox.json") }));
+  await expect(service.reply("immoscout", "abc-123", "Hallo", true)).rejects.toThrow(/Nothing was sent.*form token/);
+  expect(calls.every((c) => c.method === "GET")).toBe(true);
+});
+
+test("with only an app token, a reply posts to the mobile messenger API", async () => {
+  const storage = memoryStorage();
+  await storage.put("vault:immoscout", await seal(SECRET, "me", "immoscout", {
+    cookies: "", sso_cookies: "", user_id: "",
+    access_token: "app-access", refresh_token: "app-refresh", expires_at: 1_900_000_000, saved_at: "2026-12-02T00:00:00.000Z",
+  }));
+  const { fetcher, calls } = scriptedFetch(() => ({ status: 201, json: { messages: [{ id: "m1" }] } }));
+  const service = new AccountService({ storage, index: memoryIndex(), label: "me", secret: SECRET, fetcher, now: () => 1_800_000_000_000 });
+  await service.reply("immoscout", "abc-123", "Guten Tag", true);
+  expect(calls).toHaveLength(1);
+  expect(calls[0].url).toBe("https://www.immobilienscout24.de/nachrichten-manager/api/mobile/v1/seeker/conversations/abc-123/messages?type=CONVERSATION");
+  expect(calls[0].headers.Authorization).toBe("Bearer app-access");
+  expect(calls[0].body).toEqual({ sendMail: true, text: "Guten Tag", uploadIds: [] });
+  expect((await service.status() as any).sites.immoscout).toMatchObject({ messaging: "read and send", renewal: "app_token" });
+});
+
+test("a first contact posts the expose contact body to the mobile API with the app token and identity", async () => {
+  const storage = memoryStorage();
+  await storage.put("vault:immoscout", await seal(SECRET, "me", "immoscout", {
+    cookies: "", sso_cookies: "", user_id: "",
+    access_token: "app-access", refresh_token: "app-refresh", expires_at: 1_900_000_000, saved_at: "2026-12-02T00:00:00.000Z",
+  }));
+  const { fetcher, calls } = scriptedFetch((call) => {
+    if (call.url.endsWith("/account/v2.0/user/me")) return { json: { ssoId: "sso-9", email: "me@example.com" } };
+    if (call.url.endsWith("/searcher/me/userprofile")) return { json: { personalInformation: { firstname: "Alwin", lastname: "Paul", salutation: "MALE" } } };
+    return { status: 201, json: { id: "conv-1" } };
+  });
+  const service = new AccountService({ storage, index: memoryIndex(), label: "me", secret: SECRET, fetcher, now: () => 1_800_000_000_000 });
+  const sent = await service.contact("immoscout", "https://www.immobilienscout24.de/expose/170000001", "Guten Tag", true, {});
+  expect(sent).toMatchObject({ sent: true, site: "immoscout", ad_id: "170000001", conversation_id: "conv-1", text: "Guten Tag" });
+  const post = calls.find((c) => c.method === "POST")!;
+  expect(post.url).toBe("https://api.mobile.immobilienscout24.de/expose/170000001/contact");
+  expect(post.headers.Authorization).toBe("Bearer app-access");
+  expect(post.headers["User-Agent"]).toBe("ImmoScout_28.9_27.2_._");
+  const body = post.body as any;
+  expect(body).toMatchObject({ ssoId: "sso-9", realEstateType: "APARTMENT_RENT", doNotSend: false, supportedScreens: [], entitlements: [], isTenantNetworkListing: false });
+  expect(body["expose.contactForm"]).toMatchObject({
+    firstname: "Alwin", lastname: "Paul", salutation: "MALE", emailAddress: "me@example.com",
+    message: "Guten Tag", privacyPolicyAccepted: true, sendProfile: false, phoneNumber: null, income: null,
+  });
+  expect(Object.keys(body["expose.contactForm"])).toHaveLength(42);
+});
+
+test("a first contact without an app token tells the user to do the one-time app sign-in", async () => {
+  const { service } = await connected(() => ({ json: {} }));
+  await expect(service.contact("immoscout", "170000001", "Hallo", true, {})).rejects.toThrow(/needs the one-time app sign-in/);
 });
 
 test("an expired ImmoScout24 session reports ended in keepalive and asks to connect again", async () => {

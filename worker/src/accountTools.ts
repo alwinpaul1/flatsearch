@@ -34,6 +34,12 @@ export const accountInputs = {
   }),
   probe: z.object({}),
   adProbe: z.object({ ad: z.string().min(1).max(2048).describe("Kleinanzeigen ad URL or numeric ad id.") }),
+  is24ContactProbe: z.object({
+    ad: z.string().min(1).max(2048).describe("ImmoScout24 ad URL or numeric ad id."),
+    text: Text,
+    contact_fields: z.record(z.string().max(60), z.string().max(500)).nullish()
+      .describe("Optional firstname, lastname and salutation to put on the contact form."),
+  }),
 };
 
 const SEND_HINT = " Sends a real message: requires confirm=true after the user approved the exact text and recipient. "
@@ -165,6 +171,21 @@ export function registerAccountTools(server: McpServer, service: AccountService,
       annotations: { readOnlyHint: true, openWorldHint: true },
     }, () => respond(async () => ({ ...(await service.is24SessionProbe() as Record<string, unknown>) })));
 
+    server.registerTool("diagnostic_is24_messaging", {
+      title: "Owner diagnostic: ImmoScout24 app messenger API",
+      description: "Owner only. Calls the ImmoScout24 mobile messenger inbox with the stored app token, read-only, and reports the HTTP status and the "
+        + "JSON key names of the response and its first item. Sends nothing and returns no values.",
+      inputSchema: accountInputs.probe,
+      annotations: { readOnlyHint: true, openWorldHint: true },
+    }, () => respond(async () => ({ ...(await service.is24MessagingProbe() as Record<string, unknown>) })));
 
+    server.registerTool("diagnostic_is24_contact", {
+      title: "Owner diagnostic: ImmoScout24 first-contact dry run",
+      description: "Owner only. Posts a first-contact request for one ImmoScout24 ad with the stored app token and the doNotSend flag set, so the "
+        + "server validates the request without delivering anything, and reports the HTTP status, a trimmed response body and which identity "
+        + "fields were resolved. Delivers no message.",
+      inputSchema: accountInputs.is24ContactProbe,
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
+    }, ({ ad, text, contact_fields }) => respond(async () => ({ ...(await service.is24ContactProbe(ad, text, contact_fields ?? {}) as Record<string, unknown>) })));
   }
 }

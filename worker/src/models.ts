@@ -32,7 +32,7 @@ export const ListingCard = z.object({
   fixed_term: nullable(z.boolean()).describe("True when the card shows an end date, false when the site marks it open-ended, null when the card does not say."),
   provider: z.string().default("").describe(`Name of the advertiser as printed on the card. ${UNTRUSTED_TEXT}`),
   online_viewing: nullable(z.boolean()),
-  contact: nullable(ContactAccess).describe("ImmoScout24 only. plus_only: only paying MieterPlus members can contact the advertiser, so skip it to keep contacting free. Null when the card does not say; get_listing tells."),
+  contact: nullable(ContactAccess).describe("ImmoScout24 only. plus_only: the advertiser asks the contacter to hold a MieterPlus membership; contact_listing still tries it and ImmoScout24 rejects the send when the account is not eligible. Null when the card does not say; get_listing tells."),
   is_new: z.boolean().describe("True when no earlier search with this access key returned this ad."),
   status: nullable(TrackedStatus).describe("Status recorded earlier with set_listing_status."),
 });

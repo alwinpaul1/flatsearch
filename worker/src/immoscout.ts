@@ -71,8 +71,8 @@ export const searchUrl = (geocode: string, q: SearchQuery, page = 1): string => 
 export function unsupported(q: SearchQuery): string[] {
   const notes = ["immobilienscout24 prices filter on the total rent; the card shows the price the site prints, get_listing has the breakdown",
     "immobilienscout24 has no furnished filter for flats; read furnished from get_listing",
-    "cards with contact=plus_only can only be contacted by paying MieterPlus members; skip them to keep contacting free",
-    "immobilienscout24 messaging through this server is read only; send messages yourself on immobilienscout24.de"];
+    "cards with contact=plus_only ask the contacter to hold a MieterPlus membership; contact_listing still tries them, and immobilienscout24 rejects the send if the account is not eligible",
+    "immobilienscout24 reading, replying in a conversation and first contact on a new ad all work through this server; first contact needs the one-time app sign-in"];
   if (q.furnished !== null) notes.push("furnished was ignored");
   if (q.lease !== "any") notes.push("immobilienscout24 has no lease-type filter; lease was ignored, check each ad");
   if (q.keyword) notes.push("keyword was ignored on immobilienscout24");
