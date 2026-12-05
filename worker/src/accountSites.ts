@@ -63,6 +63,25 @@ interface Is24ContactIdentity {
   firstname: string | null;
   lastname: string | null;
   salutation: string | null;
+  phone: string | null;
+  address: Is24Address | null;
+}
+
+interface Is24Address {
+  street: string | null;
+  houseNumber: string | null;
+  postcode: string | null;
+  city: string | null;
+}
+
+function is24ContactAddress(source: Json): Is24Address | null {
+  const address = {
+    street: firstString(source, ["street"]),
+    houseNumber: firstString(source, ["house_number", "houseNumber"]),
+    postcode: firstString(source, ["postcode", "postal_code", "postalCode"]),
+    city: firstString(source, ["city"]),
+  };
+  return Object.values(address).some((value) => value !== null) ? address : null;
 }
 
 const BOT_TOKEN_COOKIES = /^(aws-waf-token|reese84|datadome|incap_ses_\w*|visid_incap_\w*|_abck|bm_\w+|ak_bmsc)$/i;
@@ -182,7 +201,7 @@ export function interpret(reply: Reply, label: string): unknown {
 
 function errorHint(json: unknown): string {
   if (!isObject(json)) return "";
-  const text = clean(pick(json, ["message", "error", "error_description", "title"]), 160);
+  const text = clean(pick(json, ["message", "error", "error_description", "title"]), 700);
   return text ? `: ${text}` : "";
 }
 
@@ -1163,6 +1182,8 @@ export class Is24Account implements Account<Is24State> {
       firstname: firstString(override, ["firstname", "firstName"]) ?? firstString(personal, ["firstname", "firstName"]),
       lastname: firstString(override, ["lastname", "lastName"]) ?? firstString(personal, ["lastname", "lastName"]),
       salutation: firstString(override, ["salutation"]) ?? firstString(personal, ["salutation", "title"]),
+      phone: firstString(override, ["phone", "phoneNumber", "phone_number"]) ?? firstString(personal, ["phoneNumber", "phone"]),
+      address: is24ContactAddress(override) ?? (isObject(personal.address) ? is24ContactAddress(personal.address) : null),
     };
   }
 
@@ -1173,6 +1194,8 @@ export class Is24Account implements Account<Is24State> {
     form.firstname = ident.firstname;
     form.lastname = ident.lastname;
     form.emailAddress = ident.email;
+    form.phoneNumber = ident.phone;
+    form.address = ident.address;
     form.message = text;
     form.privacyPolicyAccepted = true;
     form.sendProfile = false;

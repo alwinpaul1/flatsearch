@@ -285,6 +285,26 @@ test("a first contact answered with 500 stays outcome unknown when the inbox has
   await expect(service.contact("immoscout", "170000001", "Guten Tag", true, {})).rejects.toThrow(/Outcome unknown/);
 });
 
+test("a first contact puts the address and phone from contact_fields on the form", async () => {
+  const storage = memoryStorage();
+  await storage.put("vault:immoscout", await seal(SECRET, "me", "immoscout", {
+    cookies: "", sso_cookies: "", user_id: "",
+    access_token: "app-access", refresh_token: "app-refresh", expires_at: 1_900_000_000, saved_at: "2026-12-02T00:00:00.000Z",
+  }));
+  const { fetcher, calls } = scriptedFetch((call) => {
+    if (call.url.endsWith("/account/v2.0/user/me")) return { json: { ssoId: 9, email: "me@example.com" } };
+    if (call.method === "GET") return { status: 404, json: {} };
+    return { status: 201, json: { confirmationScreen: "DEFAULT" } };
+  });
+  const service = new AccountService({ storage, index: memoryIndex(), label: "me", secret: SECRET, fetcher, now: () => 1_800_000_000_000 });
+  await service.contact("immoscout", "170000001", "Guten Tag", true, {
+    firstname: "A", lastname: "B", street: "Musterweg", house_number: "5a", postcode: "03046", city: "Cottbus", phone: "+49 1",
+  });
+  const form = (calls.find((c) => c.method === "POST")!.body as any)["expose.contactForm"];
+  expect(form.address).toEqual({ street: "Musterweg", houseNumber: "5a", postcode: "03046", city: "Cottbus" });
+  expect(form.phoneNumber).toBe("+49 1");
+});
+
 test("a first contact without an app token tells the user to do the one-time app sign-in", async () => {
   const { service } = await connected(() => ({ json: {} }));
   await expect(service.contact("immoscout", "170000001", "Hallo", true, {})).rejects.toThrow(/needs the one-time app sign-in/);
