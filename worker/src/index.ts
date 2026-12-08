@@ -13,6 +13,7 @@ import { BROKER_LABEL, BROKER_PREFIX, MAX_BROKER_BODY_BYTES, REDEEM_PATH, RESULT
 import { buildServer, type Env, type Sessions } from "./server";
 import { AUTH_FAILED_HEADER, hashToken, lookupLabel, TOKEN_PATTERN, type LoginSite } from "./setup";
 import { clientKey, FailedAuthThrottle } from "./throttle";
+import { d1LinkIndex } from "./linkIndex";
 import * as wggesucht from "./wggesucht";
 
 const ROUTE = "/mcp";
@@ -48,11 +49,7 @@ export class FlatsearchSession extends DurableObject<Env> {
       storage: this.ctx.storage, label: owner, secret: this.env.ACCOUNT_ENC_KEY, baseUrl: this.env.PUBLIC_BASE_URL,
       loginBrowserUrl: this.env.LOGIN_BROKER_HMAC ? this.env.LOGIN_BROWSER_URL : undefined,
       kaVersion: this.env.KA_APP_VERSION,
-      index: {
-        get: (key) => this.env.CACHE.get(key),
-        put: (key, value, options) => this.env.CACHE.put(key, value, options),
-        delete: (key) => this.env.CACHE.delete(key),
-      },
+      index: d1LinkIndex(this.env.DB),
     });
   }
 
@@ -116,9 +113,7 @@ async function setupRoute(request: Request, env: Env, url: URL, guard: FailedAut
   const wait = request.method === "POST" ? guard.retryAfter(client) : 0;
   if (wait) return reply(429, "too many failed attempts", { "Retry-After": String(wait) });
   const token = url.pathname.slice(ACCOUNT_PREFIX.length);
-  const label = TOKEN_PATTERN.test(token) ? await lookupLabel({
-    get: (key) => env.CACHE.get(key), put: async () => undefined, delete: async () => undefined,
-  }, token) : null;
+  const label = TOKEN_PATTERN.test(token) ? await lookupLabel(d1LinkIndex(env.DB), token) : null;
   if (label === null || !LABEL_PATTERN.test(label)) return reply(404, "not found");
   const headers = new Headers({ [OWNER_HEADER]: label });
   const type = request.headers.get("Content-Type");
@@ -154,7 +149,7 @@ async function brokerRoute(request: Request, env: Env, url: URL, guard: FailedAu
   const message = await verifiedBrokerMessage(env.LOGIN_BROKER_HMAC, request.headers, body, Date.now());
   if (!message) return refuse(401, "unauthorized");
   const hash = await hashToken(message.ticket);
-  const label = await ticketLabel({ get: (key) => env.CACHE.get(key) }, hash);
+  const label = await ticketLabel(d1LinkIndex(env.DB), hash);
   if (label === null || !LABEL_PATTERN.test(label) || label === BROKER_LABEL) return reply(404, "unknown ticket");
   const session = env.SESSIONS.get(env.SESSIONS.idFromName(label)) as unknown as LoginSession;
   if (url.pathname === REDEEM_PATH) {

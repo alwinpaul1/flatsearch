@@ -1,0 +1,51 @@
+#!/bin/sh
+export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+export LANG=C.UTF-8 TZ=Europe/Berlin
+BROWSER=64101
+
+if [ "$$" = 1 ]; then
+  mount -t proc -o nosuid,nodev,noexec proc /proc
+  mount -t sysfs -o nosuid,nodev,noexec sysfs /sys
+  grep -q ' /dev devtmpfs ' /proc/mounts || mount -t devtmpfs -o nosuid devtmpfs /dev
+  mkdir -p /dev/pts /dev/shm
+  mount -t devpts -o nosuid,noexec,gid=5,mode=620,ptmxmode=666 devpts /dev/pts
+  mount -t tmpfs -o nosuid,nodev,size=128m,mode=1777 tmpfs /dev/shm
+  mount -t tmpfs -o nosuid,nodev,size=8m,mode=755 tmpfs /run
+  mount -t tmpfs -o nosuid,nodev,size=32m,mode=1777 tmpfs /tmp
+  mount -t tmpfs -o nosuid,nodev,size=32m,uid=$BROWSER,gid=$BROWSER,mode=700 tmpfs /home/browser
+  mount -t tmpfs -o nosuid,nodev,size=160m,uid=$BROWSER,gid=$BROWSER,mode=700 tmpfs /profile
+  ln -sf /proc/self/fd /dev/fd
+  echo 1 > /proc/sys/vm/overcommit_memory
+  busybox mkswap /dev/vdc >/dev/null 2>&1 && busybox swapon /dev/vdc && echo 1 > /sys/module/zswap/parameters/enabled
+  exec /usr/bin/tini -- "$0" run
+fi
+
+while IFS='=' read -r key value; do
+  case "$value" in ''|*[!A-Za-z0-9.:]*) continue ;; esac
+  case "$key" in
+    FSB_WIDTH|FSB_HEIGHT|FSB_TOKEN|FSB_VNC_PASSWORD|FSB_PROXY|FSB_ADDRESS|FSB_MODE|FSB_HOST_IP) export "$key=$value" ;;
+  esac
+done <<CONF
+$(head -c 4096 /dev/vdb | tr -d '\000')
+CONF
+
+busybox hostname signin
+busybox ip link set lo up
+busybox ip addr add "$FSB_ADDRESS/24" dev eth0
+busybox ip link set eth0 up
+
+drop() {
+  setpriv --reuid $BROWSER --regid $BROWSER --clear-groups --no-new-privs --bounding-set=-all --inh-caps=-all "$@"
+}
+
+cd /home/browser
+if [ "$FSB_MODE" = verify ]; then
+  drop /usr/local/bin/entrypoint.sh </dev/null >/dev/null 2>&1 &
+  echo FSB-VERIFY-BEGIN >/dev/console
+  drop /usr/local/bin/fsb-verify-inside vm </dev/null >/dev/console 2>&1
+  echo "FSB-VERIFY-END $?" >/dev/console
+  sleep 30
+else
+  drop /usr/local/bin/entrypoint.sh </dev/null >/dev/null 2>&1
+fi
+busybox reboot -f

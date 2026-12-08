@@ -8,25 +8,26 @@ inside() {
   "$@" || status=1
 }
 if timeout 2 bash -c "exec 3<>/dev/tcp/$HOST_IP/22" 2>/dev/null; then echo "control: from the host itself $HOST_IP:22 accepts a connection, so the probe can see open ports"; fi
-COMMON="--rm --read-only --cap-drop ALL --security-opt no-new-privileges --cgroup-parent=fsb.slice --pids-limit 256 --memory 64m -e FSB_HOST_IP=$HOST_IP --entrypoint /usr/local/bin/fsb-verify-inside"
-inside "broker context (networks fsb-edge + fsb-slots, uid 64100)" docker run $COMMON --user 64100:64100 --network name=fsb-edge --network name=fsb-slots fsb-browser edge
-inside "tunnel context (network fsb-edge, uid 65532)" docker run $COMMON --user 65532:65532 --network fsb-edge fsb-browser edge
-slot=$(docker ps --filter label=fsb --format '{{.Names}}' | head -1)
-if [ -n "$slot" ]; then
-  inside "live browser container $slot" docker exec -e FSB_HOST_IP="$HOST_IP" "$slot" /usr/local/bin/fsb-verify-inside slot
-else
-  inside "browser context (network fsb-slots, uid 64101, Chrome profiles; no live session right now)" docker run $COMMON --user 64101:64101 --network fsb-slots \
-    --security-opt seccomp=$LIB/seccomp-chrome.json --security-opt apparmor=fsb-chrome fsb-browser slot
-fi
+COMMON="--rm --read-only --cap-drop ALL --security-opt no-new-privileges --cgroup-parent=fsb.slice --pids-limit 256 --memory 64m -e FSB_HOST_IP=$HOST_IP"
+inside "broker context (networks fsb-edge + fsb-slots, uid 64100)" docker run $COMMON --user 64100:64100 --network name=fsb-edge --network name=fsb-slots fsb-probe edge
+inside "tunnel context (network fsb-edge, uid 65532)" docker run $COMMON --user 65532:65532 --network fsb-edge fsb-probe edge
+inside "browser microVM (its own guest kernel, jailed Firecracker, network fsb-slots; a fresh one is booted for this check)" env FSB_HOST_IP="$HOST_IP" "$LIB/fsb-ctl" verify
 printf '== container configuration\n'
-for name in fs-broker fs-tunnel $slot; do
+for name in fs-broker fs-tunnel; do
   mounts=$(docker inspect -f '{{range .Mounts}}{{.Source}} {{end}}' "$name" 2>/dev/null)
   nets=$(docker inspect -f '{{range $k, $v := .NetworkSettings.Networks}}{{$k}} {{end}}' "$name" 2>/dev/null)
-  flags=$(docker inspect -f 'readonly={{.HostConfig.ReadonlyRootfs}} capdrop={{.HostConfig.CapDrop}} privileged={{.HostConfig.Privileged}} user={{.Config.User}} pids={{.HostConfig.PidsLimit}} mem={{.HostConfig.Memory}} cgroup={{.HostConfig.CgroupParent}} secopt={{.HostConfig.SecurityOpt}}' "$name" 2>/dev/null | sed 's/seccomp={.*} apparmor/seccomp=<custom profile> apparmor/')
+  flags=$(docker inspect -f 'readonly={{.HostConfig.ReadonlyRootfs}} capdrop={{.HostConfig.CapDrop}} privileged={{.HostConfig.Privileged}} user={{.Config.User}} pids={{.HostConfig.PidsLimit}} mem={{.HostConfig.Memory}} cgroup={{.HostConfig.CgroupParent}} secopt={{.HostConfig.SecurityOpt}}' "$name" 2>/dev/null)
   printf '%s: mounts=[%s] networks=[%s] %s\n' "$name" "$mounts" "$nets" "$flags"
-  case "$mounts" in *docker.sock*|*/root*) echo "FAIL $name mounts a forbidden path"; status=1 ;; esac
+  case "$mounts" in *docker.sock*|*/root*|*/srv/jailer*|*/dev/kvm*) echo "FAIL $name mounts a forbidden path"; status=1 ;; esac
 done
-printf 'docker group members: [%s]\n' "$(getent group docker | cut -d: -f4)"
-printf 'firewall: '; iptables -S FSB-FWD | grep -c DROP | tr '\n' ' '; echo "forward DROP rules, $(iptables -S INPUT | grep -c FSB-IN) INPUT jumps, $(iptables -S DOCKER-USER | grep -c FSB-FWD) DOCKER-USER jumps"
+printf '== microVM host state\n'
+live=$(systemctl list-units 'fsb-vm@*' --no-legend --plain --state=active | wc -l)
+printf 'live microVMs: %s, jails: %s, network namespaces: %s, fsbv links: %s\n' "$live" "$(ls /srv/jailer/firecracker 2>/dev/null | wc -l)" "$(ls /run/netns 2>/dev/null | grep -c '^fsb-')" "$(ls /sys/class/net | grep -c '^fsbv')"
+if [ "$(stat -c '%U %a' "$LIB/firecracker" "$LIB/jailer" | sort -u)" = "root 755" ]; then echo "PASS firecracker and jailer are root-owned and not writable by others"; else echo "FAIL firecracker or jailer has the wrong owner or mode"; status=1; fi
+if [ "$(cat "$LIB/firecracker.version" 2>/dev/null | cut -d' ' -f1)" = "$("$LIB/firecracker" --version 2>/dev/null | sed -n 's/^Firecracker //p')" ]; then echo "PASS firecracker is the pinned release $(cut -d' ' -f1 "$LIB/firecracker.version")"; else echo "FAIL firecracker is not the pinned release"; status=1; fi
+if [ "$(stat -c '%U %a' /var/lib/flatsearch-login/rootfs.ext4 /var/lib/flatsearch-login/vmlinux | sort -u)" = "root 444" ]; then echo "PASS the guest kernel and root image are root-owned and read-only"; else echo "FAIL the guest images have the wrong owner or mode"; status=1; fi
+printf 'docker group members: [%s] kvm group members: [%s]\n' "$(getent group docker | cut -d: -f4)" "$(getent group kvm | cut -d: -f4)"
+printf 'firewall: '; iptables -S FSB-FWD | grep -c DROP | tr '\n' ' '; echo "forward DROP rules, $(iptables -S INPUT | grep -c FSB-IN) INPUT jumps, $(iptables -S DOCKER-USER | grep -c -E 'FSB-FWD|fsb-slots0') DOCKER-USER rules, $(nft list table bridge fsb 2>/dev/null | grep -c -E 'drop|accept') bridge filter verdicts"
+if nft list chain bridge fsb input 2>/dev/null | grep -q 'iifname "fsbv\*" drop' && nft list chain bridge fsb from_vm 2>/dev/null | grep -q 'dport 3128'; then echo "PASS the bridge filter lets a microVM reach only the broker proxy"; else echo "FAIL the bridge filter is missing"; status=1; fi
 [ "$status" -eq 0 ] && echo "RESULT: all checks passed" || echo "RESULT: FAILED"
 exit $status

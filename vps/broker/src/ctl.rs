@@ -1,12 +1,30 @@
 use std::net::Ipv4Addr;
 use std::time::Duration;
 
-use fsb_common::{CtlReply, SlotInfo};
+use fsb_common::{CtlReply, SlotInfo, BUSY};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::UnixStream;
 use tokio::time::timeout;
 
 const TIMEOUT: Duration = Duration::from_secs(45);
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Started {
+    Ready(Ipv4Addr),
+    Busy,
+    Failed,
+}
+
+fn started(reply: &CtlReply) -> Started {
+    if reply.ok {
+        return reply.ip.as_deref().and_then(|ip| ip.parse().ok()).map_or(Started::Failed, Started::Ready);
+    }
+    if reply.error.as_deref() == Some(BUSY) {
+        Started::Busy
+    } else {
+        Started::Failed
+    }
+}
 
 pub struct CtlClient {
     socket: String,
@@ -28,12 +46,11 @@ impl CtlClient {
         timeout(TIMEOUT, work).await.ok().flatten()
     }
 
-    pub async fn start(&self, id: &str, width: u32, height: u32, token: &str, vnc_password: &str) -> Option<Ipv4Addr> {
-        let reply = self.call(format!("start {id} {width} {height} {token} {vnc_password}")).await?;
-        if !reply.ok {
-            return None;
+    pub async fn start(&self, id: &str, width: u32, height: u32, token: &str, vnc_password: &str) -> Started {
+        match self.call(format!("start {id} {width} {height} {token} {vnc_password}")).await {
+            Some(reply) => started(&reply),
+            None => Started::Failed,
         }
-        reply.ip?.parse().ok()
     }
 
     pub async fn destroy(&self, id: &str) -> bool {
@@ -42,5 +59,21 @@ impl CtlClient {
 
     pub async fn list(&self) -> Option<Vec<SlotInfo>> {
         self.call("list".to_string()).await?.slots
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_busy_launcher_means_wait_and_any_other_refusal_means_failed() {
+        let reply = |ok: bool, ip: Option<&str>, error: Option<&str>| CtlReply { ok, ip: ip.map(str::to_string), error: error.map(str::to_string), ..CtlReply::default() };
+        assert_eq!(started(&reply(true, Some("172.31.250.100"), None)), Started::Ready(Ipv4Addr::new(172, 31, 250, 100)));
+        assert_eq!(started(&reply(true, None, None)), Started::Failed);
+        assert_eq!(started(&reply(true, Some("not an address"), None)), Started::Failed);
+        assert_eq!(started(&reply(false, None, Some(BUSY))), Started::Busy);
+        assert_eq!(started(&reply(false, None, Some("slot exists"))), Started::Failed);
+        assert_eq!(started(&reply(false, None, None)), Started::Failed);
     }
 }

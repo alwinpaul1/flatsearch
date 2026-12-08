@@ -162,7 +162,7 @@ export function buildServer(env: Env, owner: string, version: string, sessions: 
     { instructions: guide.INSTRUCTIONS },
   );
   const store = new Store(env.DB, owner);
-  const slugs = { get: (key: string) => env.CACHE.get(key), put: (key: string, value: string) => env.CACHE.put(key, value, { expirationTtl: SLUG_SECONDS }).catch(() => undefined) };
+  const slugs = { get: (key: string) => env.CACHE.get(key).catch(() => null), put: (key: string, value: string) => env.CACHE.put(key, value, { expirationTtl: SLUG_SECONDS }).catch(() => undefined) };
 
   server.registerTool("search_listings", {
     title: "Search rental listings",
@@ -261,8 +261,8 @@ export function buildServer(env: Env, owner: string, version: string, sessions: 
 
   const transit = (): commuteMod.CommuteDeps => ({
     fetchJson: commuteMod.transitFetcher(commuteMod.userAgent(version, env.FLATSEARCH_CONTACT)),
-    cacheGet: (key) => env.CACHE.get(key, "json"),
-    cachePut: (key, value) => env.CACHE.put(key, JSON.stringify(value), { expirationTtl: commuteMod.CACHE_SECONDS }),
+    cacheGet: (key) => env.CACHE.get<Record<string, unknown>>(key, "json").catch(() => null),
+    cachePut: (key, value) => env.CACHE.put(key, JSON.stringify(value), { expirationTtl: commuteMod.CACHE_SECONDS }).catch(() => undefined),
   });
 
   server.registerTool("commute", {

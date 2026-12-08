@@ -1,0 +1,24 @@
+[Unit]
+Description=flatsearch sign-in microVM %i
+After=fsb-firewall.service
+Requires=fsb-firewall.service
+StopWhenUnneeded=no
+CollectMode=inactive-or-failed
+
+[Service]
+Type=forking
+Slice=fsb.slice
+MemoryMax=588M
+MemorySwapMax=0
+CPUQuota=150%
+TasksMax=64
+IOWeight=50
+OOMPolicy=kill
+RuntimeMaxSec=1440
+TimeoutStartSec=20
+TimeoutStopSec=10
+KillMode=control-group
+KillSignal=SIGKILL
+ExecStartPre=/usr/local/lib/flatsearch-login/fsb-firewall
+ExecStart=/usr/local/lib/flatsearch-login/fsb-ctl boot %i
+ExecStopPost=/usr/local/lib/flatsearch-login/fsb-ctl cleanup %i

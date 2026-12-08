@@ -3,7 +3,7 @@
   "URLAllowlist": [
     "kleinanzeigen.de", "wg-gesucht.de", "immobilienscout24.de", "static-immobilienscout24.de",
     "accounts.google.com", "accounts.youtube.com", "myaccount.google.com", "google.com/recaptcha", "recaptcha.net", "gstatic.com",
-    "appleid.apple.com", "idmsa.apple.com", "facebook.com", "hcaptcha.com", "challenges.cloudflare.com", "awswaf.com", "oktacdn.com",
+    "appleid.apple.com", "idmsa.apple.com", "facebook.com", "hcaptcha.com", "challenges.cloudflare.com", "awswaf.com", "oktacdn.com", "cdn.auth0.com", "cdn.consentmanager.net",
     "about:blank", "about:srcdoc"
   ],
   "SyncDisabled": true,

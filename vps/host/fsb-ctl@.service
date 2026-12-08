@@ -1,6 +1,7 @@
 [Unit]
 Description=flatsearch sign-in: launcher request
 After=docker.service
+CollectMode=inactive-or-failed
 
 [Service]
 ExecStart=/usr/local/lib/flatsearch-login/fsb-ctl

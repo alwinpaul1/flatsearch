@@ -260,8 +260,8 @@ The secure browser window needs a small service next to the Worker. Its code is 
 |---|---|
 | `fs-tunnel` | cloudflared tunnel for the viewer host, so the server opens no port |
 | `fs-broker` | Rust service: viewer page, ticket check, VNC proxy, allowlist proxy, hand-over to the Worker |
-| `fsb-ctl` | Root launcher behind a unix socket. It starts and removes one container per sign-in, so no container holds the Docker socket |
-| `fsb-slot@<id>` | One Chrome under Xvnc per user session, with Chrome's own sandbox on |
+| `fsb-ctl` | Root launcher behind a unix socket. It starts and removes one Firecracker microVM per sign-in, so no container holds the Docker socket or `/dev/kvm` |
+| `fsb-vm@<id>` | One jailed Firecracker microVM per user session, with its own guest kernel. Inside it runs one Chrome under Xvnc, with Chrome's own sandbox on |
 | `fsb-firewall`, `fsb.slice` | Firewall rules and the memory and CPU cap for all of it |
 
 Set it up as root on the server:
@@ -271,12 +271,12 @@ rsync -a --exclude target vps/ <server>:/opt/flatsearch-login/src/
 ssh <server> 'cd /opt/flatsearch-login/src && sh host/install.sh'
 ```
 
-The installer runs `cargo clippy` and `cargo test` in Docker, builds the images and installs the systemd units. It starts the two services once these root-only files exist in `/etc/flatsearch-login/`, both with mode 0400:
+The server needs `/dev/kvm`. The installer downloads the pinned Firecracker release and guest kernel and checks their SHA-256, runs `cargo clippy` and `cargo test` in Docker, builds the images and the guest's read-only root disk, and installs the systemd units. It starts the two services once these root-only files exist in `/etc/flatsearch-login/`, both with mode 0400:
 
 - `broker.env` with `FSB_BROKER_KEY` (from `node scripts/keys.mjs add login-broker`) and `FSB_HMAC` (the same value as the Worker secret `LOGIN_BROKER_HMAC`).
 - `tunnel.env` with `TUNNEL_TOKEN` of a Cloudflare tunnel whose public hostname points at `http://fs-broker:8080`.
 
-No browser runs while nobody signs in. Every sign-in gets its own container, and the container is removed when the sign-in ends for any reason, including a crash of the broker. `docker ps -a --filter label=fsb` shows the running sign-ins and is empty otherwise. `/usr/local/lib/flatsearch-login/fsb-verify` checks from inside the containers that the host, other Docker networks and private ranges cannot be reached. `node --openssl-legacy-provider vps/tests/lifecycle.mjs <scenario>` runs the lifecycle tests against the live service.
+No browser runs while nobody signs in. Every sign-in gets its own microVM, and the microVM, its jail and its network namespace are removed when the sign-in ends for any reason, including a crash of the broker. `pgrep -a firecracker` and `ls /srv/jailer/firecracker` show the running sign-ins and are empty otherwise. `/usr/local/lib/flatsearch-login/fsb-verify` boots a microVM and checks from inside the guest that the host, other Docker networks and private ranges cannot be reached. `node --openssl-legacy-provider vps/tests/lifecycle.mjs <scenario>` runs the lifecycle tests against the live service.
 
 The service never solves or avoids a robot check and uses no stealth settings. The person at the window does every step of the sign-in.
 
@@ -369,4 +369,4 @@ Files in `worker/`:
 - `src/loginTicket.ts` holds the login tickets and the signed messages of the sign-in browser.
 - `migrations/` holds the D1 schema, and `scripts/keys.mjs` manages keys and invites.
 
-Files in `vps/`: `broker/` (the service and the viewer page in `broker/assets/`), `agent/` (runs inside the browser container), `ctl/` (the root launcher), `common/` (shared types), `docker/browser/` (image files, Chrome policy, seccomp profile) and `host/` (systemd units, firewall, installer).
+Files in `vps/`: `broker/` (the service and the viewer page in `broker/assets/`), `agent/` (runs inside the browser microVM), `ctl/` (the root launcher), `common/` (shared types), `docker/browser/` (guest files: init, Chrome policy, checks) and `host/` (systemd units, firewall, installer).

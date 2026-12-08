@@ -12,7 +12,7 @@ use tokio::sync::{mpsc, watch};
 use tokio::time::{interval, sleep, Instant, MissedTickBehavior};
 
 use crate::allow::Allowlist;
-use crate::ctl::CtlClient;
+use crate::ctl::{CtlClient, Started};
 use crate::worker::{Redeemed, WorkerClient};
 
 pub const HARD_CAP: Duration = Duration::from_secs(20 * 60);
@@ -21,8 +21,9 @@ pub const ABANDON_LIMIT: Duration = Duration::from_secs(45);
 pub const REAP_AGE_SECONDS: u64 = 22 * 60;
 pub const MAX_SESSIONS: usize = 24;
 const KEEP_ENDED: Duration = Duration::from_secs(120);
+const BUSY_RETRY: Duration = Duration::from_secs(3);
 const AGENT_BOOT: Duration = Duration::from_secs(25);
-const AGENT_CALL: Duration = Duration::from_secs(30);
+const AGENT_CALL: Duration = Duration::from_secs(45);
 const HARVEST_CALL: Duration = Duration::from_secs(50);
 const TITLE_STABLE_POLLS: u8 = 2;
 const DEAD_BROWSER_POLLS: u8 = 3;
@@ -274,7 +275,8 @@ impl App {
         let mut sessions = self.lock();
         let busy = sessions.values().filter(|session| session.holds_slot()).count();
         let first = sessions.values().filter(|session| session.phase == Phase::Waiting).min_by_key(|session| session.created).map(|session| session.id.clone());
-        if first.as_deref() != Some(id) || busy >= self.config.max_slots || (self.memory)() < self.config.min_free_mb {
+        let booting = sessions.values().any(|session| session.phase == Phase::Starting);
+        if first.as_deref() != Some(id) || booting || busy >= self.config.max_slots || (self.memory)() < self.config.min_free_mb {
             return false;
         }
         if let Some(session) = sessions.get_mut(id) {
@@ -421,22 +423,37 @@ impl App {
         self.lock().remove(&id);
     }
 
+    async fn queued(&self, inbox: &mut mpsc::UnboundedReceiver<Command>, deadline: Instant, pause: Duration) -> Option<Outcome> {
+        tokio::select! {
+            command = inbox.recv() => match command.map(|command| command.action) {
+                Some(Action::Cancel | Action::Done) | None => return Some(Outcome::Cancelled),
+                Some(Action::Select | Action::Signed | Action::Skip) => {}
+            },
+            () = sleep(pause) => {}
+        }
+        (Instant::now() >= deadline).then_some(Outcome::Expired)
+    }
+
     async fn run(&self, id: &str, inbox: &mut mpsc::UnboundedReceiver<Command>) -> Outcome {
         let Some(deadline) = self.edit(id, |session| session.deadline) else { return Outcome::Failed };
-        while !self.reserve(id) {
-            tokio::select! {
-                command = inbox.recv() => match command.map(|command| command.action) {
-                    Some(Action::Cancel | Action::Done) | None => return Outcome::Cancelled,
-                    Some(Action::Select | Action::Signed | Action::Skip) => {}
-                },
-                () = sleep(Duration::from_secs(1)) => {}
-            }
-            if Instant::now() >= deadline {
-                return Outcome::Expired;
-            }
-        }
         let Some((token, password)) = self.edit(id, |session| (session.agent_token.clone(), session.vnc_password.clone())) else { return Outcome::Failed };
-        let Some(ip) = self.ctl.start(id, START_WIDTH, START_HEIGHT, &token, &password).await else { return Outcome::Failed };
+        let ip = loop {
+            while !self.reserve(id) {
+                if let Some(outcome) = self.queued(inbox, deadline, Duration::from_secs(1)).await {
+                    return outcome;
+                }
+            }
+            match self.ctl.start(id, START_WIDTH, START_HEIGHT, &token, &password).await {
+                Started::Ready(ip) => break ip,
+                Started::Failed => return Outcome::Failed,
+                Started::Busy => {
+                    self.edit(id, |session| session.phase = Phase::Waiting);
+                    if let Some(outcome) = self.queued(inbox, deadline, BUSY_RETRY).await {
+                        return outcome;
+                    }
+                }
+            }
+        };
         self.edit(id, |session| {
             session.slot_ip = Some(ip);
             session.online.send_replace(true);
@@ -613,6 +630,18 @@ mod tests {
         assert_eq!(phase(&app, &second), Some(Phase::Ended(Outcome::Cancelled)));
         sleep(HARD_CAP).await;
         assert_eq!(phase(&app, &first), Some(Phase::Ended(Outcome::Expired)));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn only_one_browser_boots_at_a_time() {
+        let app = app(5, || 4000);
+        let (first, _) = app.open("a".repeat(43), redeemed(vec![Site::Wggesucht])).unwrap();
+        assert!(app.reserve(&first));
+        let (second, _) = app.open("b".repeat(43), redeemed(vec![Site::Wggesucht])).unwrap();
+        assert!(!app.reserve(&second));
+        app.edit(&first, |session| session.phase = Phase::Ready);
+        assert!(app.reserve(&second));
+        assert_eq!(phase(&app, &second), Some(Phase::Starting));
     }
 
     #[tokio::test(start_paused = true)]

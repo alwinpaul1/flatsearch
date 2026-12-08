@@ -1,9 +1,11 @@
 #!/usr/bin/env -S node --openssl-legacy-provider
-import { execFileSync } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import { createCipheriv } from "node:crypto";
+import { writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { crc32, deflateSync } from "node:zlib";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const WebSocket = createRequire(join(ROOT, "worker", "package.json"))("ws");
@@ -18,20 +20,49 @@ function vps(command) {
   return execFileSync("ssh", [VPS, command], { encoding: "utf8" }).trim();
 }
 
+function vpsLater(command) {
+  return new Promise((resolve) => execFile("ssh", [VPS, command], { encoding: "utf8" }, (_error, out) => resolve(String(out).trim())));
+}
+
 function measure() {
   const text = vps(
-    "echo containers=$(docker ps -a --filter label=fsb -q | wc -l) chrome=$(for p in $(cat /sys/fs/cgroup/fsb.slice/*/cgroup.procs 2>/dev/null); do cat /proc/$p/comm 2>/dev/null; done | grep -c chrome) "
+    "echo vms=$(pgrep -c -x firecracker) jails=$(ls /srv/jailer/firecracker | wc -l) netns=$(ls /run/netns 2>/dev/null | grep -c '^fsb-') links=$(ls /sys/class/net | grep -c '^fsbv') "
+    + "units=$(systemctl list-units 'fsb-vm@*' --no-legend --all | wc -l) cgroups=$(ls -d /sys/fs/cgroup/fsb.slice/fsb-vm@* 2>/dev/null | wc -l) records=$(ls /run/fsb | grep -c '^vm-') "
     + "slice_mb=$(( $(systemctl show fsb.slice -p MemoryCurrent --value) / 1048576 )) "
     + "slice_rss_mb=$(awk '/^(anon|shmem) / {s+=$2} END {print int(s/1048576)}' /sys/fs/cgroup/fsb.slice/memory.stat) "
-    + "units=$(systemctl list-units 'fsb-slot@*' --no-legend --all | wc -l) envfiles=$(ls /run/fsb | wc -l) "
     + "available_mb=$(awk '/MemAvailable/ {print int($2/1024)}' /proc/meminfo)",
   );
   return Object.fromEntries(text.split(" ").map((pair) => pair.split("=")).map(([name, value]) => [name, Number(value)]));
 }
 
+const LEFTOVERS = ["vms", "jails", "netns", "links", "units", "cgroups", "records"];
+const leftover = (now) => LEFTOVERS.some((name) => now[name]);
+
 function peaks() {
-  return vps("for f in /sys/fs/cgroup/fsb.slice/docker-*.scope; do n=$(docker ps --no-trunc --filter label=fsb --format '{{.ID}} {{.Names}}' | grep \"$(basename $f .scope | cut -c8-)\" | cut -d' ' -f2); "
-    + "[ -n \"$n\" ] && echo \"$n now=$(( $(cat $f/memory.current) / 1048576 ))MB peak=$(( $(cat $f/memory.peak) / 1048576 ))MB procs=$(cat $f/pids.current)\"; done; true");
+  return vps("for f in /sys/fs/cgroup/fsb.slice/fsb-vm@*.service; do [ -d \"$f\" ] && echo \"$(basename $f .service | cut -c8-15) now=$(( $(cat $f/memory.current) / 1048576 ))MB "
+    + "rss=$(awk '/^(anon|shmem) / {s+=$2} END {print int(s/1048576)}' $f/memory.stat)MB peak=$(( $(cat $f/memory.peak) / 1048576 ))MB tasks=$(cat $f/pids.current)\"; done; true");
+}
+
+function firewall() {
+  return vps("{ iptables -S FSB-FWD; iptables -S FSB-IN; iptables -S DOCKER-USER; iptables -S INPUT | grep -E 'FSB|fsb'; nft list table bridge fsb; } | sha256sum | cut -c1-16");
+}
+
+function png(width, height, rgb) {
+  const chunk = (kind, data) => {
+    const body = Buffer.concat([Buffer.from(kind, "latin1"), data]);
+    const frame = Buffer.alloc(body.length + 8);
+    frame.writeUInt32BE(data.length, 0);
+    body.copy(frame, 4);
+    frame.writeUInt32BE(crc32(body), body.length + 4);
+    return frame;
+  };
+  const head = Buffer.alloc(13);
+  head.writeUInt32BE(width, 0);
+  head.writeUInt32BE(height, 4);
+  head.set([8, 2, 0, 0, 0], 8);
+  const rows = Buffer.alloc((width * 3 + 1) * height);
+  for (let y = 0; y < height; y++) rgb.copy(rows, y * (width * 3 + 1) + 1, y * width * 3, (y + 1) * width * 3);
+  return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk("IHDR", head), chunk("IDAT", deflateSync(rows)), chunk("IEND", Buffer.alloc(0))]);
 }
 
 async function tool(name, args) {
@@ -143,6 +174,8 @@ class Viewer {
     request.writeUInt16BE(init.readUInt16BE(0), 6);
     request.writeUInt16BE(init.readUInt16BE(2), 8);
     socket.send(request);
+    this.take = take;
+    this.screen = { width: init.readUInt16BE(0), height: init.readUInt16BE(2), bytes: init[4] / 8, big: init[6] === 1, shifts: [init[14], init[15], init[16]], updates: 1 };
     return `${greeting.trim()}, password accepted, screen ${init.readUInt16BE(0)}x${init.readUInt16BE(2)}`;
   }
 
@@ -162,6 +195,63 @@ class Viewer {
     });
   }
 
+  async screenshot(file) {
+    const { width, height, bytes, big, shifts } = this.screen;
+    const request = Buffer.alloc(10);
+    request[0] = 3;
+    request.writeUInt16BE(width, 6);
+    request.writeUInt16BE(height, 8);
+    this.socket.send(request);
+    this.screen.updates += 1;
+    const rgb = Buffer.alloc(width * height * 3);
+    while (this.screen.updates > 0) {
+      const kind = (await this.take(1))[0];
+      if (kind === 2) continue;
+      if (kind === 3) {
+        await this.take((await this.take(7)).readUInt32BE(3));
+        continue;
+      }
+      if (kind !== 0) throw new Error(`vnc sent message type ${kind}`);
+      const rects = (await this.take(3)).readUInt16BE(1);
+      for (let at = 0; at < rects; at++) {
+        const head = await this.take(12);
+        const [x, y, w, h] = [head.readUInt16BE(0), head.readUInt16BE(2), head.readUInt16BE(4), head.readUInt16BE(6)];
+        if (head.readInt32BE(8) !== 0) throw new Error(`vnc sent encoding ${head.readInt32BE(8)}`);
+        const raw = await this.take(w * h * bytes);
+        for (let row = 0; row < h && y + row < height; row++) {
+          for (let col = 0; col < w && x + col < width; col++) {
+            const pixel = big ? raw.readUInt32BE((row * w + col) * bytes) : raw.readUInt32LE((row * w + col) * bytes);
+            const to = ((y + row) * width + x + col) * 3;
+            rgb[to] = (pixel >>> shifts[0]) & 255;
+            rgb[to + 1] = (pixel >>> shifts[1]) & 255;
+            rgb[to + 2] = (pixel >>> shifts[2]) & 255;
+          }
+        }
+      }
+      this.screen.updates -= 1;
+    }
+    writeFileSync(file, png(width, height, rgb));
+    const shades = new Set();
+    for (let at = 0; at < rgb.length; at += 3 * 97) shades.add((rgb[at] << 16) | (rgb[at + 1] << 8) | rgb[at + 2]);
+    return shades.size;
+  }
+
+  pointer(x, y) {
+    const event = Buffer.alloc(6);
+    event[0] = 5;
+    event.writeUInt16BE(x, 2);
+    event.writeUInt16BE(y, 4);
+    this.socket.send(event);
+  }
+
+  key(symbol, down) {
+    const event = Buffer.alloc(8);
+    event[0] = 4;
+    event[1] = down ? 1 : 0;
+    event.writeUInt32BE(symbol, 4);
+    this.socket.send(event);
+  }
+
   disconnect() {
     this.socket?.terminate();
     this.socket = null;
@@ -171,12 +261,12 @@ class Viewer {
 async function settled(label, seconds = 20) {
   const started = Date.now();
   let now = measure();
-  while ((now.containers || now.chrome || now.units || now.envfiles) && Date.now() - started < seconds * 1000) {
+  while (leftover(now) && Date.now() - started < seconds * 1000) {
     await sleep(1000);
     now = measure();
   }
-  const clean = !now.containers && !now.chrome && !now.units && !now.envfiles;
-  console.log(`  after ${label}: ${JSON.stringify(now)} ${clean ? "CLEAN" : "LEFTOVER"}`);
+  const clean = !leftover(now);
+  console.log(`  after ${label}: ${JSON.stringify(now)} firewall=${firewall()} ${clean ? "CLEAN" : "LEFTOVER"}`);
   if (!clean) process.exitCode = 1;
   return now;
 }
@@ -235,11 +325,11 @@ const scenarios = {
     vps("docker kill fs-broker >/dev/null");
     const started = Date.now();
     let now = measure();
-    while (now.containers && Date.now() - started < 30000) {
+    while (now.vms && Date.now() - started < 30000) {
       await sleep(500);
       now = measure();
     }
-    console.log(`  browser container gone ${Math.round((Date.now() - started) / 100) / 10}s after the broker was killed`);
+    console.log(`  microVM gone ${Math.round((Date.now() - started) / 100) / 10}s after the broker was killed`);
     await sleep(8000);
     console.log(`  broker ${vps("systemctl is-active fs-broker")} again; the old page sees ${(await viewer.state()).phase}`);
   },
@@ -256,12 +346,12 @@ const scenarios = {
       const now = measure();
       const wait = Date.now();
       let after = now;
-      while ((after.containers || after.units) && Date.now() - wait < 15000) {
+      while (leftover(after) && Date.now() - wait < 15000) {
         await sleep(500);
         after = measure();
       }
-      console.log(`  cycle ${String(at).padStart(2)} ${at % 2 ? "opened, login page up, cancelled" : "cancelled while starting       "} ${String(times.at(-1)).padStart(5)}ms -> containers=${after.containers} chrome=${after.chrome} slice_mb=${after.slice_mb}`);
-      if (after.containers) process.exitCode = 1;
+      console.log(`  cycle ${String(at).padStart(2)} ${at % 2 ? "opened, login page up, cancelled" : "cancelled while starting       "} ${String(times.at(-1)).padStart(5)}ms -> vms=${after.vms} jails=${after.jails} links=${after.links} slice_mb=${after.slice_mb}`);
+      if (leftover(after)) process.exitCode = 1;
     }
   },
 
@@ -278,7 +368,7 @@ const scenarios = {
     await sleep(20000);
     console.log(`  all running: ${JSON.stringify(measure())}`);
     console.log(peaks().split("\n").map((line) => `  ${line}`).join("\n"));
-    console.log(vps("for c in $(docker ps --filter label=fsb --format '{{.Names}}'); do echo \"  $c: $(docker exec -e DISPLAY=:1 $c wmctrl -l | cut -d' ' -f5- | tr '\\n' ';')\"; done"));
+    console.log(`  ${(await Promise.all(viewers.map((viewer) => viewer.state()))).map((view) => `${view.active}:${view.phase}`).join(" ")}`);
     await Promise.all(viewers.map((viewer) => viewer.command("cancel")));
     await Promise.all(viewers.map((viewer) => viewer.ended()));
     viewers.forEach((viewer) => viewer.disconnect());
@@ -289,7 +379,7 @@ const scenarios = {
     if (!link) throw new Error("set FLATSEARCH_CHAIN_LINK to the first /account/ link of an onboarding chain");
     const viewer = await Viewer.fromSetupLink(link);
     const first = await viewer.ready();
-    const names = () => vps("c=$(docker ps --filter label=fsb --format '{{.Names}}'); echo \"containers=$(echo $c | wc -w) windows: $(docker exec -e DISPLAY=:1 $c wmctrl -l | cut -d' ' -f5- | tr '\\n' ';')\"");
+    const names = () => `vms=${measure().vms}`;
     const steps = (view) => view.steps.map((step) => `${step.site}=${step.state}`).join(" ");
     console.log(`  one ticket, sites ${first.view.steps.map((step) => step.site).join(", ")}; ready after ${first.seconds}s`);
     await viewer.connect();
@@ -317,6 +407,213 @@ const scenarios = {
     const { view } = await viewer.ended();
     viewer.disconnect();
     console.log(`  Done pressed: outcome ${view.outcome}, next ${view.next ? new URL(view.next).pathname.replace(/[A-Za-z0-9_-]{43}$/, "<token>") : "none"}`);
+  },
+  async pages() {
+    for (const site of SITES) {
+      const viewer = await Viewer.open(site);
+      const { seconds } = await viewer.ready();
+      await viewer.connect();
+      await sleep(Number(process.env.FLATSEARCH_PAGE_SECONDS ?? 12) * 1000);
+      const file = join(process.env.FLATSEARCH_SHOTS ?? ".", `${site}.png`);
+      const shades = await viewer.screenshot(file);
+      console.log(`  ${site}: ready after ${seconds}s, screenshot ${file} with ${shades} sampled colours ${shades > 8 ? "RENDERED" : "BLANK"}; ${peaks()}`);
+      if (shades <= 8) process.exitCode = 1;
+      await viewer.command("cancel");
+      await viewer.ended();
+      viewer.disconnect();
+      await settled(site);
+    }
+  },
+
+  async harvests() {
+    const viewer = await Viewer.open("wggesucht");
+    await viewer.ready();
+    await viewer.connect();
+    for (let at = 1; at <= Number(process.env.FLATSEARCH_HARVESTS ?? 5); at++) {
+      await sleep(at % 2 ? 9000 : 3000);
+      await viewer.command("signed", "wggesucht");
+      await viewer.until((now) => now.steps[0].state === "saving", 10, "saving").catch(() => null);
+      const { view, seconds } = await viewer.until((now) => now.phase === "ended" || (now.steps[0].state !== "saving" && now.steps[0].message), 90, "harvest");
+      const message = view.steps[0].message ?? "";
+      const read = message.includes("X-Access-Token");
+      console.log(`  harvest ${at} after ${seconds}s: ${read ? "cookies were read (the site says not signed in)" : `UNEXPECTED ${view.phase} ${message}`}`);
+      if (!read) process.exitCode = 1;
+      if (view.phase === "ended") return;
+    }
+    await viewer.command("cancel");
+    await viewer.ended();
+    viewer.disconnect();
+  },
+
+  async cap() {
+    const viewer = await Viewer.open("wggesucht");
+    await viewer.ready();
+    await viewer.connect();
+    const started = Date.now();
+    let view = await viewer.state();
+    console.log(`  session open with ${view.seconds_left}s left; moving the pointer every 45s so it never counts as idle`);
+    while (view.phase !== "ended" && Date.now() - started < 23 * 60 * 1000) {
+      viewer.pointer(200 + Math.round((Date.now() - started) / 1000) % 400, 300);
+      await sleep(45000);
+      view = await viewer.state();
+    }
+    viewer.disconnect();
+    console.log(`  outcome ${view.outcome} after ${Math.round((Date.now() - started) / 1000)}s (cap 20 min)`);
+    if (view.outcome !== "expired") process.exitCode = 1;
+  },
+
+  async killvm() {
+    const viewer = await Viewer.open("wggesucht");
+    await viewer.ready();
+    await viewer.connect();
+    console.log(`  before: ${JSON.stringify(measure())}`);
+    vps("pkill -9 -x firecracker");
+    const started = Date.now();
+    const { view } = await viewer.ended(40);
+    viewer.disconnect();
+    console.log(`  outcome ${view.outcome} ${Math.round((Date.now() - started) / 100) / 10}s after kill -9 of the Firecracker process`);
+    if (view.outcome !== "failed") process.exitCode = 1;
+  },
+
+  async killctl() {
+    for (let at = 1; at <= 4; at++) {
+      const killing = vpsLater("end=$(( $(date +%s) + 7 )); n=0; while [ $(date +%s) -lt $end ]; do pkill -9 -x fsb-ctl && n=$((n + 1)); done; echo $n");
+      await sleep(1200);
+      const viewer = await Viewer.open(SITES[at % 3]);
+      const killed = await killing;
+      const { view } = await viewer.until((now) => now.phase === "ended" || now.phase === "ready", 60, "ended or ready");
+      console.log(`  round ${at}: fsb-ctl killed ${killed} times while the session started; the session is ${view.phase}${view.outcome ? ` (${view.outcome})` : ""}; ${JSON.stringify(measure())}`);
+      await viewer.command("cancel");
+      await viewer.ended();
+      await settled(`round ${at}`, 90);
+    }
+  },
+
+  async chromegone() {
+    const viewer = await Viewer.open("wggesucht");
+    await viewer.ready();
+    await viewer.connect();
+    await sleep(4000);
+    viewer.pointer(400, 300);
+    for (const [symbol, down] of [[0xffe3, true], [0x77, true], [0x77, false], [0xffe3, false]]) viewer.key(symbol, down);
+    const started = Date.now();
+    const { view } = await viewer.ended(40);
+    viewer.disconnect();
+    console.log(`  outcome ${view.outcome} ${Math.round((Date.now() - started) / 100) / 10}s after Chrome's last window was closed inside the microVM (Ctrl+W)`);
+    if (view.outcome !== "failed") process.exitCode = 1;
+  },
+
+  async sameticket() {
+    const { url } = await tool("account_login", { site: "wggesucht" });
+    const pressed = await fetch(url, { method: "POST", redirect: "manual", headers: { "Content-Type": "application/x-www-form-urlencoded" }, body: "method=browser" });
+    const ticketUrl = pressed.headers.get("location") ?? "";
+    const answers = await Promise.all([0, 1].map(() => fetch(ticketUrl, { redirect: "manual" })));
+    const cookies = answers.map((answer) => (answer.headers.get("set-cookie") ?? "").split(";")[0]).filter((cookie) => cookie.startsWith("__Host-fsb="));
+    console.log(`  two tabs redeemed one ticket at the same moment: statuses ${answers.map((answer) => answer.status).join(" and ")}, ${cookies.length} session cookie`);
+    const later = await fetch(ticketUrl, { redirect: "manual" });
+    console.log(`  a third try answers ${later.status} ${later.headers.get("set-cookie") ? "WITH a cookie" : "without a cookie"}`);
+    if (cookies.length !== 1 || later.headers.get("set-cookie")) process.exitCode = 1;
+    const viewer = new Viewer(cookies[0]);
+    await viewer.ready();
+    console.log(`  the one session is ready: ${JSON.stringify(measure())}`);
+    if (measure().vms !== 1) process.exitCode = 1;
+    await viewer.command("cancel");
+    await viewer.ended();
+  },
+
+  async seven() {
+    const viewers = [];
+    const started = Date.now();
+    for (let at = 0; at < 7; at++) viewers.push(await Viewer.open(SITES[at % 3]));
+    const phases = async () => (await Promise.all(viewers.map((viewer) => viewer.state()))).map((view) => view.phase);
+    let now = await phases();
+    const linked = new Set();
+    const link = async () => {
+      now = await phases();
+      for (const [at, viewer] of viewers.entries()) {
+        if (now[at] === "ready" && !linked.has(at)) {
+          linked.add(at);
+          await viewer.connect();
+        }
+      }
+    };
+    while (now.filter((phase) => phase === "ready").length < 5 && Date.now() - started < 120000) {
+      await sleep(1000);
+      await link();
+    }
+    await sleep(20000);
+    await link();
+    const failed = (await Promise.all(viewers.map((viewer) => viewer.state()))).flatMap((view) => view.steps.filter((step) => step.message).map((step) => `${step.site}: ${step.message}`));
+    if (failed.length) console.log(`  step messages: ${failed.join(" | ")}`);
+    const load = measure();
+    console.log(`  7 sessions opened: ${now.join(" ")} after ${Math.round((Date.now() - started) / 1000)}s; ${JSON.stringify(load)}`);
+    console.log(peaks().split("\n").map((line) => `  ${line}`).join("\n"));
+    console.log(`  host: ${vps("uptime | sed 's/.*load/load/'; awk '/MemAvailable/ {print int($2/1024) \" MB available\"}' /proc/meminfo; grep -E '^(nr_throttled|throttled_usec)' /sys/fs/cgroup/fsb.slice/cpu.stat | tr '\\n' ' '").replace(/\n/g, "; ")}`);
+    if (now.filter((phase) => phase === "ready").length !== 5 || now.filter((phase) => phase === "waiting").length !== 2 || load.vms !== 5) process.exitCode = 1;
+    const ready = viewers.filter((_, at) => now[at] === "ready");
+    const queued = viewers.filter((_, at) => now[at] === "waiting");
+    for (const [at, viewer] of queued.entries()) {
+      await ready[at].command("cancel");
+      await ready[at].ended();
+      const { seconds } = await viewer.ready(60);
+      await viewer.connect();
+      console.log(`  one session cancelled; queued session ${at + 1} became ready ${seconds}s later; vms=${measure().vms}`);
+    }
+    await Promise.all(viewers.map((viewer) => viewer.command("cancel")));
+    await Promise.all(viewers.map((viewer) => viewer.ended()));
+    viewers.forEach((viewer) => viewer.disconnect());
+  },
+
+  async pressure() {
+    const megabytes = Number(process.env.FLATSEARCH_STRESS_MB ?? 2700);
+    console.log(`  before: ${JSON.stringify(measure())}`);
+    vps(`systemd-run --quiet --unit fsb-stress --slice fsb.slice -p MemoryMax=${megabytes + 60}M -p MemorySwapMax=0 -p RuntimeMaxSec=75 python3 -c "import time; block = b'x' * (${megabytes} << 20); time.sleep(70)"`);
+    await sleep(6000);
+    console.log(`  ${megabytes} MB held inside fsb.slice: ${JSON.stringify(measure())}`);
+    const viewer = await Viewer.open("wggesucht");
+    await sleep(15000);
+    const held = await viewer.state();
+    console.log(`  a session opened under pressure is ${held.phase}; vms=${measure().vms}`);
+    if (held.phase !== "waiting" || measure().vms !== 0) process.exitCode = 1;
+    const { seconds } = await viewer.ready(120);
+    console.log(`  it became ready ${seconds}s later, after the pressure ended: ${JSON.stringify(measure())}`);
+    await viewer.command("cancel");
+    await viewer.ended();
+    vps("systemctl stop fsb-stress 2>/dev/null; systemctl reset-failed fsb-stress 2>/dev/null; true");
+    console.log(`  kernel oom-kill lines in the last 5 minutes: ${vps("journalctl -k --since -5min | grep -ci 'oom-kill\\|out of memory' || true")}`);
+  },
+
+  async soak() {
+    const rounds = Number(process.env.FLATSEARCH_SOAK ?? 40);
+    const probe = () => vps("b=$(docker inspect -f '{{.State.Pid}}' fs-broker); echo broker_fds=$(ls /proc/$b/fd | wc -l) broker_rss_kb=$(awk '/VmRSS/ {print $2}' /proc/$b/status) "
+      + "pid1_fds=$(ls /proc/1/fd | wc -l) links=$(ls /sys/class/net | wc -l) netns=$(ls /run/netns 2>/dev/null | wc -l) cgroups=$(find /sys/fs/cgroup/fsb.slice -maxdepth 1 -type d | wc -l) "
+      + "run_files=$(ls /run/fsb | wc -l) jail_kb=$(du -sk /srv/jailer | cut -f1) loaded_units=$(systemctl list-units 'fsb-*' --all --no-legend | wc -l) slab_mb=$(awk '/^Slab/ {print int($2/1024)}' /proc/meminfo)");
+    console.log(`  start: ${probe()} ${JSON.stringify(measure())}`);
+    for (let at = 1; at <= rounds; at++) {
+      if (at % 10 === 0) {
+        const viewers = await Promise.all(SITES.map((site) => Viewer.open(site)));
+        await Promise.all(viewers.map((viewer) => viewer.ready(90)));
+        await sleep(3000);
+        await Promise.all(viewers.map((viewer) => viewer.command("cancel")));
+        await Promise.all(viewers.map((viewer) => viewer.ended()));
+      } else {
+        const viewer = await Viewer.open(SITES[at % 3]);
+        await viewer.ready();
+        if (at % 3 === 0) await viewer.connect();
+        await sleep(1500);
+        await viewer.command("cancel");
+        await viewer.ended();
+        viewer.disconnect();
+      }
+      let now = measure();
+      const wait = Date.now();
+      while (leftover(now) && Date.now() - wait < 15000) {
+        await sleep(500);
+        now = measure();
+      }
+      if (leftover(now)) process.exitCode = 1;
+      if (at % 5 === 0) console.log(`  round ${String(at).padStart(2)}${at % 10 === 0 ? " (burst of 3)" : "            "}: ${probe()} slice_mb=${now.slice_mb} slice_rss_mb=${now.slice_rss_mb} available_mb=${now.available_mb} ${leftover(now) ? "LEFTOVER" : "clean"}`);
+    }
   },
 };
 

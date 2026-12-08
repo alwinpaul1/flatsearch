@@ -1,9 +1,9 @@
 use serde::{Deserialize, Serialize};
 
-pub const SLOT_LABEL: &str = "fsb";
 pub const AGENT_PORT: u16 = 7000;
 pub const VNC_PORT: u16 = 5900;
 pub const PROXY_PORT: u16 = 3128;
+pub const BUSY: &str = "busy";
 pub const TOKEN_HEADER: &str = "x-fsb-token";
 pub const MIN_WIDTH: u32 = 320;
 pub const MAX_WIDTH: u32 = 1920;
@@ -66,7 +66,8 @@ impl Site {
     pub fn signed_in_title(self, title: &str) -> bool {
         let lower = title.to_lowercase();
         let blocked = ["einloggen", "anmelden", "login", "log in", "sign in", "registrier", "passwort", "password", "captcha", "roboter", "google", "apple"];
-        if blocked.iter().any(|word| lower.contains(word)) {
+        let address = lower.contains("://") || lower.contains(".de/") || lower.starts_with("www.") || lower.ends_with(".html") || lower.ends_with('/');
+        if address || blocked.iter().any(|word| lower.contains(word)) {
             return false;
         }
         match self {
@@ -164,6 +165,11 @@ mod tests {
         assert!(!Site::Kleinanzeigen.signed_in_title("Einloggen | kleinanzeigen.de"));
         assert!(!Site::Kleinanzeigen.signed_in_title("Anmelden – Google Konten"));
         assert!(!Site::Kleinanzeigen.signed_in_title(""));
+        assert!(!Site::Kleinanzeigen.signed_in_title("www.kleinanzeigen.de/m-nachrichten.html"));
+        assert!(!Site::Kleinanzeigen.signed_in_title("https://www.kleinanzeigen.de/m-nachrichten.html"));
+        assert!(!Site::Wggesucht.signed_in_title("www.wg-gesucht.de/nachrichten.html"));
+        assert!(!Site::Wggesucht.signed_in_title("wg-gesucht.de/nachrichten.html"));
+        assert!(!Site::Immoscout.signed_in_title("www.immobilienscout24.de/nachrichten-manager/"));
         assert!(Site::Wggesucht.signed_in_title("Nachrichten - WG-Gesucht.de"));
         assert!(!Site::Wggesucht.signed_in_title("WG Zimmer und Wohnungen : WG-Gesucht.de"));
         assert!(Site::Immoscout.signed_in_title("Nachrichten | ImmoScout24"));

@@ -1,6 +1,8 @@
 import { createHash, randomBytes } from "node:crypto";
 import { beforeEach, expect, test, vi } from "vitest";
 
+import { d1LinkIndex } from "../src/linkIndex";
+import { hashToken } from "../src/setup";
 import { fakeD1 } from "./helpers/d1";
 
 vi.mock("cloudflare:workers", () => ({ DurableObject: class {} }));
@@ -190,7 +192,7 @@ test("plain http is refused before the key is looked at", async () => {
 test("setup pages reach the session without following its redirects, so the browser moves to the next onboarding link", async () => {
   const s = setup();
   const token = randomBytes(32).toString("base64url");
-  s.env.CACHE = { get: async () => "friend" };
+  await d1LinkIndex(s.env.DB).put(`setup:${await hashToken(token)}`, "friend", { expirationTtl: 600 });
   await handle(call({}, { path: `/account/${token}`, method: "GET" }), s.env, s.throttle);
   expect(s.forwarded).toHaveLength(1);
   expect(s.forwarded[0].redirect).toBe("manual");
@@ -199,7 +201,7 @@ test("setup pages reach the session without following its redirects, so the brow
 test("refused sign-ins on a setup page count in the failed-auth throttle and the marker header never leaves the Worker", async () => {
   const s = setup();
   const token = randomBytes(32).toString("base64url");
-  s.env.CACHE = { get: async () => "friend" };
+  await d1LinkIndex(s.env.DB).put(`setup:${await hashToken(token)}`, "friend", { expirationTtl: 600 });
   s.env.SESSIONS.get = () => ({ fetch: async () => new Response("<p>refused</p>", { status: 400, headers: { "X-Flatsearch-Auth-Failed": "1", "Content-Type": "text/html" } }) });
   const attempt = () => handle(call({ "Content-Type": "application/x-www-form-urlencoded" }, { path: `/account/${token}`, body: "method=password" }), s.env, s.throttle);
   for (let count = 0; count < FAILURES_PER_WINDOW; count++) {

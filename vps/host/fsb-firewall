@@ -2,6 +2,8 @@
 set -eu
 EDGE=172.31.249.0/24
 SLOTS=172.31.250.0/24
+BRIDGE=fsb-slots0
+BROKER=172.31.250.2
 HOST_IP=$(ip -4 route get 1.1.1.1 | sed -n 's/.* src \([0-9.]*\).*/\1/p')
 if ! { iptables -C FSB-FWD -d "$HOST_IP/32" -j DROP && iptables -C FSB-FWD -d 172.16.0.0/12 -j DROP && iptables -C FSB-IN -j DROP; } 2>/dev/null; then
 iptables -N FSB-FWD 2>/dev/null || iptables -F FSB-FWD
@@ -18,3 +20,50 @@ for net in "$EDGE" "$SLOTS"; do
   iptables -C DOCKER-USER -s "$net" -j FSB-FWD 2>/dev/null || iptables -I DOCKER-USER 1 -s "$net" -j FSB-FWD
   iptables -C INPUT -s "$net" -j FSB-IN 2>/dev/null || iptables -I INPUT 1 -s "$net" -j FSB-IN
 done
+iptables -C INPUT -i "$BRIDGE" -j FSB-IN 2>/dev/null || iptables -I INPUT 1 -i "$BRIDGE" -j FSB-IN
+iptables -C DOCKER-USER -i "$BRIDGE" ! -o "$BRIDGE" -j DROP 2>/dev/null || iptables -I DOCKER-USER 1 -i "$BRIDGE" ! -o "$BRIDGE" -j DROP
+if ip6tables -L INPUT -n >/dev/null 2>&1; then
+  ip6tables -C INPUT -i "$BRIDGE" -j DROP 2>/dev/null || ip6tables -I INPUT 1 -i "$BRIDGE" -j DROP
+  ip6tables -C FORWARD -i "$BRIDGE" -j DROP 2>/dev/null || ip6tables -I FORWARD 1 -i "$BRIDGE" -j DROP
+fi
+vms=""
+for index in 0 1 2 3 4 5 6 7; do
+  vms="$vms${vms:+, }\"fsbv$index\" . 06:fb:00:00:00:0$index . 172.31.250.$((100 + index))"
+done
+wanted="table bridge fsb {
+  set vm {
+    type ifname . ether_addr . ipv4_addr
+    elements = { $vms }
+  }
+  chain from_vm {
+    ether type arp arp operation { request, reply } iifname . ether saddr . arp saddr ip @vm arp daddr ip $BROKER accept
+    ether type ip iifname . ether saddr . ip saddr @vm ip daddr $BROKER tcp dport 3128 accept
+    ether type ip iifname . ether saddr . ip saddr @vm ip daddr $BROKER tcp sport { 5900, 7000 } accept
+    drop
+  }
+  chain to_vm {
+    ether type arp arp saddr ip $BROKER accept
+    ether type ip ip saddr $BROKER ip protocol tcp accept
+    drop
+  }
+  chain forward {
+    type filter hook forward priority -200; policy accept;
+    iifname \"fsbv*\" oifname \"fsbv*\" drop
+    iifname \"fsbv*\" jump from_vm
+    oifname \"fsbv*\" jump to_vm
+  }
+  chain input {
+    type filter hook input priority -200; policy accept;
+    iifname \"fsbv*\" drop
+  }
+  chain output {
+    type filter hook output priority -200; policy accept;
+    oifname \"fsbv*\" drop
+  }
+}"
+sum=$(printf '%s' "$wanted" | sha256sum | cut -d' ' -f1)
+if [ "$(cat /run/fsb/firewall.sum 2>/dev/null)" != "$sum" ] || ! nft list table bridge fsb >/dev/null 2>&1; then
+  printf 'table bridge fsb\ndelete table bridge fsb\n%s\n' "$wanted" | nft -f -
+  mkdir -p /run/fsb
+  printf '%s' "$sum" > /run/fsb/firewall.sum
+fi

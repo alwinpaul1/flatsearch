@@ -1,5 +1,5 @@
 [Unit]
-Description=flatsearch sign-in containers
+Description=flatsearch sign-in microVMs, broker and tunnel
 
 [Slice]
 MemoryMax=3200M

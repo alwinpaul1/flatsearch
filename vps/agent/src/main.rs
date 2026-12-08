@@ -20,12 +20,13 @@ use tiny_http::{Header, Method, Request, Response, Server};
 const CHROME: &str = "google-chrome-stable";
 const PROFILE: &str = "/profile";
 const STOP_GRACE: Duration = Duration::from_secs(10);
+const DRAIN_GRACE: Duration = Duration::from_secs(3);
 const CDP_TIMEOUT: Duration = Duration::from_secs(15);
 const MAX_BODY: u64 = 1024;
 const MAX_COOKIES: usize = 400;
 const DEAD_PROXY: &str = "http://127.0.0.1:9";
 
-const WINDOW_WAIT: Duration = Duration::from_secs(15);
+const WINDOW_WAIT: Duration = Duration::from_secs(35);
 const LAUNCHER_WAIT: Duration = Duration::from_secs(5);
 
 #[derive(Deserialize)]
@@ -315,17 +316,16 @@ fn end(child: &mut Child) {
     let group = Pid::from_raw(child.id() as i32);
     let _ = kill(group, Signal::SIGTERM);
     let deadline = Instant::now() + STOP_GRACE;
-    while Instant::now() < deadline {
-        if !matches!(child.try_wait(), Ok(None)) {
-            let _ = killpg(group, Signal::SIGKILL);
-            return;
-        }
+    while Instant::now() < deadline && matches!(child.try_wait(), Ok(None)) {
         thread::sleep(Duration::from_millis(100));
+    }
+    let drained = Instant::now() + DRAIN_GRACE;
+    while Instant::now() < drained && killpg(group, None).is_ok() {
+        thread::sleep(Duration::from_millis(50));
     }
     let _ = killpg(group, Signal::SIGKILL);
     let _ = child.wait();
 }
-
 fn authorized(request: &Request, token: &str) -> bool {
     request
         .headers()

@@ -24,3 +24,5 @@ appleid.cdn-apple.com
 www.apple.com
 hcaptcha.com
 challenges.cloudflare.com
+cdn.auth0.com
+cdn.consentmanager.net

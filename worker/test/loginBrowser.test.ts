@@ -4,6 +4,7 @@ import { beforeEach, expect, test, vi } from "vitest";
 import { AccountService } from "../src/accounts";
 import { WG_PAGE_USER_AGENT } from "../src/accountSites";
 import { BROKER_LABEL, MAX_TRIES_PER_SITE, REDEEM_PATH, RESULT_PATH, TICKET_TTL_SECONDS } from "../src/loginTicket";
+import { d1LinkIndex } from "../src/linkIndex";
 import { hashToken, LINK_TTL_SECONDS, MAX_BROWSER_STARTS } from "../src/setup";
 import { unseal } from "../src/vault";
 import { fakeD1 } from "./helpers/d1";
@@ -264,7 +265,7 @@ function edge() {
     const sha256 = createHash("sha256").update(Buffer.from(salt, "hex")).update(value).digest("hex");
     store.raw.prepare("INSERT INTO api_keys (label, salt, sha256, created, revoked) VALUES (?, ?, ?, ?, ?)").run(label, salt, sha256, "2026-01-01T00:00:00Z", null);
   }
-  const index = new Map<string, string>();
+  const index = { set: (key: string, label: string) => d1LinkIndex(store.db).put(key, label, { expirationTtl: 600 }) };
   const seen: unknown[][] = [];
   const names: string[] = [];
   const session = {
@@ -274,7 +275,6 @@ function edge() {
   };
   const env = {
     DB: store.db, ALLOWED_HOSTS: HOST, LOGIN_BROKER_HMAC: HMAC, LOGIN_BROWSER_URL: ORIGIN,
-    CACHE: { get: async (key: string) => index.get(key) ?? null },
     SESSIONS: { idFromName: (name: string) => (names.push(name), name), get: () => session },
   } as any;
   return { env, brokerKey, friendKey, index, seen, names, session, throttle: new FailedAuthThrottle() };
@@ -318,7 +318,7 @@ beforeEach(() => {
 
 test("the broker endpoints need the reserved key and a fresh signature over ticket, site, time and body", async () => {
   const ctx = edge();
-  ctx.index.set(`ticket:${await hashToken(TICKET)}`, "friend");
+  await ctx.index.set(`ticket:${await hashToken(TICKET)}`, "friend");
   const body = { ticket: TICKET };
   const refused: Sent[] = [
     { body, key: ctx.friendKey },
@@ -351,7 +351,7 @@ test("a tampered body, an unknown ticket and a spent ticket are refused, and a r
   const ctx = edge();
   const body = { ticket: TICKET, site: "wggesucht", cookies: WG_COOKIES, user_agent: CHROME };
   expect((await handle(brokerCall(ctx, { path: RESULT_PATH, body }), ctx.env, ctx.throttle)).status).toBe(404);
-  ctx.index.set(`ticket:${await hashToken(TICKET)}`, "friend");
+  await ctx.index.set(`ticket:${await hashToken(TICKET)}`, "friend");
   const signed = brokerCall(ctx, { path: RESULT_PATH, body });
   const tampered = new Request(signed.url, { method: "POST", headers: signed.headers, body: JSON.stringify({ ...body, cookies: [] }) });
   expect((await handle(tampered, ctx.env, ctx.throttle)).status).toBe(401);
@@ -365,7 +365,7 @@ test("a tampered body, an unknown ticket and a spent ticket are refused, and a r
   const rejected = await handle(brokerCall(ctx, { path: RESULT_PATH, body }), ctx.env, ctx.throttle);
   expect(rejected.status).toBe(422);
   expect(await rejected.json()).toEqual({ ok: false, message: "not signed in" });
-  ctx.index.set(`ticket:${await hashToken(TICKET)}`, BROKER_LABEL);
+  await ctx.index.set(`ticket:${await hashToken(TICKET)}`, BROKER_LABEL);
   expect((await handle(brokerCall(ctx, { path: RESULT_PATH, body }), ctx.env, ctx.throttle)).status).toBe(404);
   expect(logged.join("\n")).not.toMatch(new RegExp(`${TICKET}|google-secret|acc|${HMAC}`));
 });

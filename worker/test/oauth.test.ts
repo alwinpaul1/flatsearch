@@ -8,6 +8,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
 import { AccountService } from "../src/accounts";
 import { unseal } from "../src/vault";
+import { d1LinkIndex } from "../src/linkIndex";
 import { fakeD1 } from "./helpers/d1";
 import { memoryIndex, memoryStorage, scriptedFetch } from "./helpers/memory";
 
@@ -39,14 +40,14 @@ function setup(path?: string, secret: string | undefined = undefined) {
   const store = fakeD1(path);
   const forwarded: Request[] = [];
   const names: string[] = [];
-  const index = memoryIndex();
+  const index = d1LinkIndex(store.db);
   const storages = new Map<string, ReturnType<typeof memoryStorage>>();
   const storageOf = (label: string) => storages.get(label) ?? (storages.set(label, memoryStorage()), storages.get(label) as ReturnType<typeof memoryStorage>);
   const service = (label: string) => new AccountService({
     storage: storageOf(label), index, label, secret, baseUrl: BASE, fetcher: scriptedFetch(() => ({ status: 500 })).fetcher,
   });
   const env = {
-    DB: store.db, ALLOWED_HOSTS: HOST, DIAGNOSTIC_KEYS: "alwin", CACHE: { get: (key: string) => index.get(key) },
+    DB: store.db, ALLOWED_HOSTS: HOST, DIAGNOSTIC_KEYS: "alwin",
     SESSIONS: {
       idFromName: (name: string) => name,
       get: (label: string) => ({
