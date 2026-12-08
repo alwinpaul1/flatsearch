@@ -79,6 +79,9 @@
     font-size: 14px;
     line-height: 1.5;
   }
+  ::selection {
+    background: var(--border-strong);
+  }
   :focus-visible {
     outline: 2px solid var(--ring);
     outline-offset: 2px;

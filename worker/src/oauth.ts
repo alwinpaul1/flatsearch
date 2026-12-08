@@ -270,9 +270,9 @@ async function activeKey(ctx: OAuthContext, label: string): Promise<number | nul
 }
 
 export const agentPrompt = (server: string): string =>
-  `Add the remote MCP server "flatsearch" at ${server} (Streamable HTTP, no API key or header; it signs in with OAuth in my browser). `
-  + `For Claude Code run: claude mcp add --transport http flatsearch ${server} . For Codex run: codex mcp add flatsearch --url ${server} . `
-  + "Then start the sign-in so the browser page opens, and tell me when it is connected.";
+  `Add the remote MCP server "flatsearch" at ${server} (Streamable HTTP, OAuth sign-in in my browser, no API key). `
+  + `Claude Code: claude mcp add --transport http flatsearch ${server} . Codex: codex mcp add flatsearch --url ${server} . `
+  + "Then start the sign-in and tell me when it is connected.";
 
 export interface JoinData {
   server: string;
@@ -304,15 +304,15 @@ export const joinData = (server: string, code: string, expires: number | null): 
 const plain = (heading: string, how: string, command: string): string => `<h2>${heading}</h2><p>${how}</p><pre>${escape(command)}</pre>`;
 
 function joinFallback(data: JoinData): string {
-  const until = data.expires === null ? "" : ` This invite works until ${data.expires}.`;
+  const until = data.expires === null ? "" : ` Invite valid until ${data.expires}.`;
   return `<noscript><div class="nojs"><h1>Add flatsearch to your AI agent</h1>`
-    + `<p>This page needs JavaScript for its copy buttons. Without it, copy a command below by hand.${until}</p>`
-    + plain("Claude Code", "Run this in a terminal. Then type /mcp in Claude Code and choose flatsearch to sign in.", data.commands.claudeCode)
-    + plain("Claude Desktop and claude.ai", "Open Settings, then Connectors. Choose Add custom connector and paste this address.", data.server)
-    + plain("Codex", `Run this in a terminal. If no sign-in page opens, run ${data.commands.codexLogin}.`, data.commands.codex)
-    + plain("Any agent", "Paste this message into your agent and it adds the server for you.", data.commands.agent)
-    + plain("mcp-remote", "A client that only starts local servers can use mcp-remote as its command.", data.commands.mcpRemote)
-    + plain("Invite code", "If the sign-in page still asks for a code, enter this one.", data.code)
+    + `<p>Copy the command for your client.${until}</p>`
+    + plain("Claude Code", "Run this, then type /mcp and choose flatsearch.", data.commands.claudeCode)
+    + plain("Claude Desktop and claude.ai", "Open Settings, Connectors, Add custom connector and paste this address.", data.server)
+    + plain("Codex", `Run this. No sign-in page? Run ${data.commands.codexLogin}.`, data.commands.codex)
+    + plain("Any agent", "Paste this into your agent.", data.commands.agent)
+    + plain("mcp-remote", "For clients that only start local servers.", data.commands.mcpRemote)
+    + plain("Invite code", "Only if the sign-in page asks for one.", data.code)
     + `</div></noscript>`;
 }
 

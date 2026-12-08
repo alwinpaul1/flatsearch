@@ -1,8 +1,9 @@
 import { MotionConfig, motion } from "motion/react";
 import type { ReactNode } from "react";
+import { cn } from "@/lib/utils";
 import { CommandBlock } from "@/components/command-block";
 import { Logo } from "@/components/logo";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/motion/card";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/motion/card";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/motion/tabs";
 import { type JoinData, longDate } from "@/data";
 import { EASE_OUT } from "@/lib/ease";
@@ -18,25 +19,10 @@ const CLIENT_LABELS: Record<Client, string> = {
   "mcp-remote": "mcp-remote",
 };
 
-const STEPS: { title: string; body: ReactNode }[] = [
-  {
-    title: "Add the server to your client",
-    body: "Pick your client and copy its command or the address. Both already carry your invite.",
-  },
-  {
-    title: "Sign in with a name",
-    body: "Your client opens a sign-in page in your browser. The address carries your invite, so the page asks only for a name.",
-  },
-  {
-    title: "Connect your accounts",
-    body: (
-      <>
-        Press Sign in in a secure browser window. Kleinanzeigen, WG-Gesucht and ImmoScout24 open as tabs in one browser that runs on the flatsearch server, and you sign in on each
-        site's own login page. You do this once, and flatsearch keeps only the resulting session. If the window does not work for you, upload a cookie file instead. You can also skip
-        a site and connect it later by asking your agent for <Mono>account_login</Mono>. Searching works without an account.
-      </>
-    ),
-  },
+const STEPS: { title: string; body: string }[] = [
+  { title: "Add the server", body: "Copy the command for your client." },
+  { title: "Sign in", body: "The page asks only for a name." },
+  { title: "Connect your accounts", body: "Sign in to each site in a secure browser window, or skip. Search works without accounts." },
 ];
 
 function Mono({ children }: { children: ReactNode }) {
@@ -52,40 +38,38 @@ function ClientPanel({ client, data }: { client: Client; data: JoinData }) {
     case "claude-code":
       return (
         <>
-          <Hint>Run this in a terminal.</Hint>
           <CommandBlock kind="shell" name="the Claude Code command" value={data.commands.claudeCode} />
           <Hint>
-            Then type <Mono>/mcp</Mono> in Claude Code and choose flatsearch to sign in.
+            Then type <Mono>/mcp</Mono> and choose flatsearch
           </Hint>
         </>
       );
     case "claude-apps":
       return (
         <>
-          <Hint>In Claude Desktop or on claude.ai, open Settings, then Connectors. Choose Add custom connector and paste this address.</Hint>
+          <Hint>In Claude Desktop or claude.ai, open Settings &gt; Connectors &gt; Add custom connector and paste this address</Hint>
           <CommandBlock name="the server address" value={data.server} />
         </>
       );
     case "codex":
       return (
         <>
-          <Hint>Run this in a terminal.</Hint>
           <CommandBlock kind="shell" name="the Codex command" value={data.commands.codex} />
-          <Hint>If no sign-in page opens, run this too.</Hint>
+          <Hint>No sign-in page? Run this too</Hint>
           <CommandBlock kind="shell" name="the Codex sign-in command" value={data.commands.codexLogin} />
         </>
       );
     case "agent":
       return (
         <>
-          <Hint>Paste this message into your agent and it adds the server for you.</Hint>
+          <Hint>Paste this into your agent</Hint>
           <CommandBlock name="the message for your agent" value={data.commands.agent} />
         </>
       );
     case "mcp-remote":
       return (
         <>
-          <Hint>A client that only starts local servers can use mcp-remote as its command.</Hint>
+          <Hint>For clients that only start local servers</Hint>
           <CommandBlock kind="shell" name="the mcp-remote command" value={data.commands.mcpRemote} />
         </>
       );
@@ -119,31 +103,20 @@ export function App({ data }: { data: JoinData }) {
           </p>
         </header>
 
-        <main className="mt-section grid grid-cols-1 gap-x-gutter gap-y-10 lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)] lg:grid-rows-[auto_1fr]">
+        <main className="mt-section grid grid-cols-1 gap-x-gutter gap-y-8 lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)] lg:grid-rows-[auto_1fr] lg:gap-y-12">
           <Rise order={0}>
-            <p className="m-0 text-sm font-medium text-muted-foreground">You are invited</p>
-            <h1 className="mt-3 mb-0 text-display font-semibold tracking-[-0.02em] text-balance">Add flatsearch to your AI agent</h1>
-            <p className="mt-5 mb-0 max-w-[36rem] text-lead text-soft">
-              Your agent can then search rental flats in Germany on Kleinanzeigen, WG-Gesucht and ImmoScout24, read full ads and work out real door-to-door commutes. Once you connect
-              your own accounts, it also reads and sends your messages.
+            <h1 className="m-0 text-display font-semibold tracking-[-0.02em] text-balance">Add flatsearch to your AI agent</h1>
+            <p className="mt-4 mb-0 max-w-[30rem] text-lead text-pretty text-soft">
+              Your agent searches rental flats on Kleinanzeigen, WG-Gesucht and ImmoScout24 and handles your messages there.
             </p>
-            <div className="mt-8">
-              <h2 className="m-0 text-sm font-medium text-foreground">Your server address</h2>
-              <div className="relative mt-2">
-                <span aria-hidden="true" className="absolute start-4 top-1/2 size-2.5 -translate-y-1/2 rounded-full border border-border-strong bg-background" />
-                <CommandBlock name="your server address" value={data.server} className="bg-card ps-10 shadow-card" />
-              </div>
-              <p className="mt-2 mb-0 text-[13px] text-muted-foreground">It carries your invite. Keep it to yourself.</p>
-            </div>
           </Rise>
 
           <Rise order={1} className="@container lg:col-start-2 lg:row-span-2 lg:row-start-1">
-            <Card className="bg-card shadow-card">
+            <Card className="gap-5 bg-card shadow-card">
               <CardHeader className="px-4 @md:px-6">
                 <CardTitle as="h2" className="text-lg font-semibold">
                   Choose your client
                 </CardTitle>
-                <CardDescription className="text-soft">Each client adds the server in its own way. The sign-in page opens after that.</CardDescription>
               </CardHeader>
               <CardContent className="px-4 @md:px-6">
                 <Tabs<Client> defaultValue="claude-code">
@@ -161,35 +134,34 @@ export function App({ data }: { data: JoinData }) {
                   ))}
                 </Tabs>
               </CardContent>
-            </Card>
-
-            <Card size="compact" className="mt-4 border-border bg-transparent">
-              <CardHeader>
-                <CardTitle as="h2" className="text-sm font-medium">
-                  Invite code
-                </CardTitle>
-                <CardDescription className="text-[13px] text-soft">If the sign-in page still asks for a code, enter this one.</CardDescription>
-              </CardHeader>
-              <CardContent>
-                <CommandBlock name="the invite code" value={data.code} className="bg-card" />
+              <CardContent className="border-t border-border px-4 pt-5 @md:px-6">
+                <h2 className="m-0 text-sm font-medium text-foreground">Invite code</h2>
+                <p className="mt-1 mb-3 text-[13px] leading-5 text-soft">Only if the sign-in page asks for one</p>
+                <CommandBlock name="the invite code" value={data.code} />
               </CardContent>
             </Card>
+            <p className="mt-3 mb-0 px-4 text-[13px] text-muted-foreground @md:px-6">These commands carry your invite. Keep them private.</p>
           </Rise>
 
           <Rise order={2}>
-            <h2 className="m-0 text-sm font-medium text-foreground">What happens next</h2>
-            <ol className="m-0 mt-4 flex list-none flex-col gap-6 p-0">
-              {STEPS.map((step, index) => (
-                <li key={step.title} className="grid grid-cols-[28px_minmax(0,1fr)] gap-x-4">
-                  <span aria-hidden="true" className="flex size-7 items-center justify-center rounded-full border border-border-strong font-mono text-[13px] text-soft tabular-nums">
-                    {index + 1}
-                  </span>
-                  <div>
-                    <h3 className="m-0 text-[15px] leading-7 font-medium text-foreground">{step.title}</h3>
-                    <p className="mt-1 mb-0 max-w-[36rem] text-sm leading-6 text-soft">{step.body}</p>
-                  </div>
-                </li>
-              ))}
+            <ol aria-label="Steps" className="m-0 flex list-none flex-col p-0">
+              {STEPS.map((step, index) => {
+                const last = index === STEPS.length - 1;
+                return (
+                  <li key={step.title} className="grid grid-cols-[28px_minmax(0,1fr)] gap-x-4">
+                    <span aria-hidden="true" className="flex flex-col items-center">
+                      <span className="flex size-7 flex-none items-center justify-center rounded-full border border-border-strong bg-card font-mono text-[13px] text-foreground tabular-nums">
+                        {index + 1}
+                      </span>
+                      {last ? null : <span className="w-px flex-1 bg-border-strong" />}
+                    </span>
+                    <div className={cn(!last && "pb-6")}>
+                      <h2 className="m-0 text-[15px] leading-7 font-medium text-foreground">{step.title}</h2>
+                      <p className="m-0 max-w-[26rem] text-sm leading-6 text-soft">{step.body}</p>
+                    </div>
+                  </li>
+                );
+              })}
             </ol>
           </Rise>
         </main>

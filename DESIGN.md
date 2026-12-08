@@ -247,17 +247,17 @@ It uses the same custom properties as `STYLE`, copied into `viewer.css` with a l
 
 The join page at `/join/<code>` is a React app in `worker/web/join/`, built with Tailwind and three beUI components: Card, Tabs and Copy Button. It keeps this system's palette, system fonts, hairlines and state colours, and sets them as theme tokens in `worker/web/join/src/index.css` with a light and a dark value each. It follows `prefers-color-scheme`.
 
-**Layout.** The page is mobile-first and at most 1200px wide. A header row holds the wordmark and the invite state, a green dot with "Invite valid until" and the date. Below 1024px everything is one column in reading order: the headline and the server address, the client card, then the steps. From 1024px a CSS Grid puts the headline, the address and the steps in a 5fr column and the client card in a 7fr column beside them. Page padding, section gaps and the column gutter are `clamp()` values, so they grow with the viewport without extra breakpoints.
+**Layout.** The page is mobile-first and at most 1200px wide. A header row holds the wordmark and the invite state, a green dot with "Invite valid until" and the date. Below 1024px everything is one column: the headline and one lead sentence, the client card, then the steps. From 1024px a CSS Grid puts the headline and the steps in a 5fr column and the client card in a 7fr column beside them, and the whole page fits one laptop screen. Page padding, section gaps and the column gutter are `clamp()` values, so they grow with the viewport without extra breakpoints.
+
+**Copy.** The page says only what a person needs to act. The headline has no label above it, the lead is one sentence, each step is a title and one short line, and a tab hint is one line without a closing period. Do not add a sentence that explains what a command block already shows.
 
 **Type.** The headline is the one large size in the system, `clamp(2rem, 1.55rem + 1.6vw, 2.75rem)` at weight 600. The lead is `clamp(0.9375rem, 0.9rem + 0.2vw, 1.0625rem)` in soft ink. Everything else stays between 13px and 18px.
 
-**Client card.** One white card with the light-mode shadow holds pill tabs for Claude Code, Claude Desktop and claude.ai, Codex, Any agent and mcp-remote. The selected pill is solid ink. Each panel has a line that says what to do and one or two command blocks. On a narrow screen the tab row scrolls sideways. A second, flat card under it shows the invite code as a fallback.
+**Client card.** One white card with the light-mode shadow holds pill tabs for Claude Code, Claude Desktop and claude.ai, Codex, Any agent and mcp-remote. The selected pill is solid ink. Each panel has one or two command blocks and at most one hint line each. On a narrow screen the tab row scrolls sideways. Below a hairline, the same card shows the invite code as a fallback. One muted line under the card says the commands carry the invite.
 
 **Command block with Copy.** Field chalk, hairline border, 10px corners, mono 13px, wrapping lines and `user-select: all`. Shell commands start with a muted `$` that is not selected or copied. The Copy button sits to the right. The block is a container, and under 24rem of its own width the button moves below the text. After a copy the button tints, draws a check and reads "Copied" for 1.6 seconds. On touch screens the button and the tabs are 44px tall.
 
-**Key tag.** The server address block has a small punched hole at its start, like a key tag. It marks the one thing the invite hands over, and it appears nowhere else.
-
-**Steps.** "What happens next" is a numbered list of three steps with the number in a 28px hairline ring: add the server, sign in with a name, connect your accounts.
+**Steps.** A numbered list of three steps: add the server, sign in, connect your accounts. Each number sits in a 28px hairline ring, and a hairline joins the rings into one path. This path is the page's one signature detail.
 
 **Motion.** The three blocks fade and rise 8px once on load, 60ms apart. Tabs and Copy use beUI's own springs. Only transform and opacity animate, and reduced motion removes the movement.
 

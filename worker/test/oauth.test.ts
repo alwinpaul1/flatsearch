@@ -662,7 +662,7 @@ test("a join link shows how to add the server and stores the invite in a cookie 
   for (const text of [
     `<link rel="stylesheet" href="/join/assets/join.css">`, `<script type="module" src="/join/assets/join.js"></script>`, `<div id="root"></div>`,
     `<pre>claude mcp add --transport http flatsearch ${server}</pre>`, `<pre>${server}</pre>`, `<pre>${invite}</pre>`, "Add custom connector",
-    `works until ${new Date(expires * 1000).toISOString().slice(0, 10)}`,
+    `valid until ${new Date(expires * 1000).toISOString().slice(0, 10)}`,
   ]) expect(html, text).toContain(text);
   expect(html).not.toMatch(/EditThisCookie|chromewebstore|<img|<style|\sstyle=|javascript:|\son[a-z]+=|https?:\/\/(?!flats\.example)/i);
   expect(html.match(/<script/g)).toHaveLength(2);
@@ -684,7 +684,7 @@ test("a join link shows how to add the server and stores the invite in a cookie 
   const maxAge = Number(/Max-Age=(\d+)/.exec((await s.send(`/join/${soon}`)).headers.get("Set-Cookie") as string)?.[1]);
   expect(maxAge).toBeGreaterThan(100);
   expect(maxAge).toBeLessThanOrEqual(120);
-  expect((await (await s.send(`/join/${s.addInvite({ maxUses: null })}`)).text())).not.toContain("works until");
+  expect((await (await s.send(`/join/${s.addInvite({ maxUses: null })}`)).text())).not.toContain("valid until");
 });
 
 test("the data embedded in the join page cannot close its script tag", () => {
