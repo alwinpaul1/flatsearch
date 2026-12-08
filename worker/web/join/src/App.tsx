@@ -1,6 +1,6 @@
 import { Clock3 } from "lucide-react";
 import { MotionConfig, motion } from "motion/react";
-import type { ReactNode } from "react";
+import { type ReactNode, useRef } from "react";
 import { cn } from "@/lib/utils";
 import { CommandBlock } from "@/components/command-block";
 import { Logo } from "@/components/logo";
@@ -8,6 +8,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/motion/ca
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/motion/tabs";
 import { expiryLabel, type JoinData, longDate } from "@/data";
 import { EASE_OUT } from "@/lib/ease";
+import { useLiquidGlass } from "@/lib/use-liquid-glass";
 
 const CLIENTS = ["claude-code", "claude-apps", "codex", "agent", "mcp-remote"] as const;
 type Client = (typeof CLIENTS)[number];
@@ -81,15 +82,28 @@ function ClientPanel({ client, data }: { client: Client; data: JoinData }) {
   }
 }
 
-function Rise({ order, className, children }: { order: number; className?: string; children: ReactNode }) {
+const SETTLE = { type: "spring", bounce: 0, duration: 0.5 } as const;
+const CARD_GLASS = { scale: -90, chroma: 5, blur: 5, saturate: 1.8, fallbackBlur: 22 };
+const CHIP_GLASS = { scale: -60, chroma: 4, border: 0.2, mapBlur: 6, blur: 4, saturate: 1.8, fallbackBlur: 22 };
+
+function Rise({ order, solid = false, className, children }: { order: number; solid?: boolean; className?: string; children: ReactNode }) {
   return (
-    <motion.div initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.4, ease: EASE_OUT, delay: order * 0.06 }} className={className}>
+    <motion.div
+      initial={solid ? { y: 14, scale: 0.985 } : { opacity: 0, y: 8 }}
+      animate={solid ? { y: 0, scale: 1 } : { opacity: 1, y: 0 }}
+      transition={solid ? { ...SETTLE, delay: order * 0.06 } : { duration: 0.4, ease: EASE_OUT, delay: order * 0.06 }}
+      className={className}
+    >
       {children}
     </motion.div>
   );
 }
 
 export function App({ data }: { data: JoinData }) {
+  const card = useRef<HTMLDivElement>(null);
+  const chip = useRef<HTMLParagraphElement>(null);
+  useLiquidGlass(card, CARD_GLASS);
+  useLiquidGlass(chip, CHIP_GLASS);
   return (
     <MotionConfig reducedMotion="user">
       <div className="mx-auto w-full max-w-[1200px] px-page pt-[clamp(1.5rem,1rem+2vw,2.5rem)] pb-section">
@@ -99,7 +113,7 @@ export function App({ data }: { data: JoinData }) {
             <span className="text-2xl leading-none font-semibold tracking-[-0.02em]">flatsearch</span>
           </div>
           {data.expires && (
-            <p className="m-0 inline-flex items-center gap-2 rounded-full border border-border px-3 py-1 text-[13px] text-soft">
+            <p ref={chip} className="glass m-0 inline-flex items-center gap-2 rounded-full border border-glass-edge bg-chip px-3.5 py-1.5 text-[13px] text-soft shadow-chip">
               <Clock3 aria-hidden="true" size={14} strokeWidth={1.5} className="flex-none text-muted-foreground" />
               <span>{expiryLabel(data.expires)}</span>
               <span aria-hidden="true" className="text-muted-foreground">·</span>
@@ -116,8 +130,8 @@ export function App({ data }: { data: JoinData }) {
             </p>
           </Rise>
 
-          <Rise order={1} className="@container lg:col-start-2 lg:row-span-2 lg:row-start-1">
-            <Card className="gap-5 bg-card shadow-card">
+          <Rise order={1} solid className="@container lg:col-start-2 lg:row-span-2 lg:row-start-1">
+            <Card ref={card} className="glass gap-5 rounded-[28px] border-glass-edge bg-card shadow-card">
               <CardHeader className="px-4 @md:px-6">
                 <CardTitle as="h2" className="text-lg font-semibold">
                   Choose your client
@@ -127,7 +141,7 @@ export function App({ data }: { data: JoinData }) {
                 <Tabs<Client> defaultValue="claude-code">
                   <TabsList aria-label="MCP client" className="bg-muted" wrapperClassName="w-fit rounded-full border border-border bg-muted">
                     {CLIENTS.map((client) => (
-                      <TabsTrigger key={client} value={client} className="min-h-9 pointer-coarse:min-h-11">
+                      <TabsTrigger key={client} value={client} className="press min-h-9 pointer-coarse:min-h-11">
                         {CLIENT_LABELS[client]}
                       </TabsTrigger>
                     ))}
@@ -155,7 +169,7 @@ export function App({ data }: { data: JoinData }) {
                 return (
                   <li key={step.title} className="grid grid-cols-[28px_minmax(0,1fr)] gap-x-4">
                     <span aria-hidden="true" className="flex flex-col items-center">
-                      <span className="flex size-7 flex-none items-center justify-center rounded-full border border-border-strong bg-card font-mono text-[13px] text-foreground tabular-nums">
+                      <span className="flex size-7 flex-none items-center justify-center rounded-full border border-glass-edge bg-chip font-mono shadow-chip text-[13px] text-foreground tabular-nums">
                         {index + 1}
                       </span>
                       {last ? null : <span className="w-px flex-1 bg-border-strong" />}
