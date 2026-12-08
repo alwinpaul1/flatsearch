@@ -40,7 +40,7 @@ colors:
   night-go: "#6fc497"
 typography:
   wordmark:
-    fontFamily: "ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif"
+    fontFamily: "Instrument Sans, ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif"
     fontSize: "24px"
     fontWeight: 600
     lineHeight: 1
@@ -166,7 +166,7 @@ The palette is a cool neutral ink scale, four orb colours and three state colour
 
 ## Typography
 
-The system UI font stack and the system monospace stack. Nothing is loaded.
+Instrument Sans for all text, self-hosted from flatsearch's own origin under the OFL (the owner chose it on 2026-12-09), with the system stack as fallback. Code uses the system monospace stack.
 
 - **Wordmark** (600, 24px, -0.02em): "flatsearch" beside the logo.
 - **Headline** (600, 17px, 1.35, -0.01em): the page's task.
