@@ -1,0 +1,7 @@
+[Unit]
+Description=flatsearch sign-in: remove browser containers that no live broker session owns
+After=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/lib/flatsearch-login/fsb-ctl reap stale

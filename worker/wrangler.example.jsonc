@@ -20,5 +20,5 @@
   ],
   "durable_objects": { "bindings": [{ "name": "SESSIONS", "class_name": "FlatsearchSession" }] },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["FlatsearchSession"] }],
-  "vars": { "ALLOWED_HOSTS": "<worker-host>" }
+  "vars": { "ALLOWED_HOSTS": "<worker-host>", "LOGIN_BROWSER_URL": "https://<login-browser-host>" }
 }

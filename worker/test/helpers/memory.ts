@@ -39,10 +39,13 @@ export interface Answer {
 export function scriptedFetch(answers: (call: Call) => Answer | Error): { fetcher: typeof fetch; calls: Call[] } {
   const calls: Call[] = [];
   const fetcher = (async (input: any, init: any = {}) => {
-    const call: Call = {
-      method: init.method ?? "GET", url: String(input), headers: { ...(init.headers ?? {}) },
-      body: init.body ? JSON.parse(init.body) : undefined,
-    };
+    let body: unknown;
+    try {
+      body = init.body ? JSON.parse(init.body) : undefined;
+    } catch {
+      body = String(init.body);
+    }
+    const call: Call = { method: init.method ?? "GET", url: String(input), headers: { ...(init.headers ?? {}) }, body };
     calls.push(call);
     const answer = answers(call);
     if (answer instanceof Error) throw answer;

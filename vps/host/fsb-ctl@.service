@@ -1,0 +1,10 @@
+[Unit]
+Description=flatsearch sign-in: launcher request
+After=docker.service
+
+[Service]
+ExecStart=/usr/local/lib/flatsearch-login/fsb-ctl
+StandardInput=socket
+StandardOutput=socket
+StandardError=journal
+TimeoutSec=60

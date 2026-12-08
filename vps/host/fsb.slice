@@ -1,0 +1,7 @@
+[Unit]
+Description=flatsearch sign-in containers
+
+[Slice]
+MemoryMax=3200M
+MemorySwapMax=0
+CPUQuota=300%

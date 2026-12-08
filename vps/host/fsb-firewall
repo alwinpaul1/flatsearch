@@ -1,0 +1,20 @@
+#!/bin/sh
+set -eu
+EDGE=172.31.249.0/24
+SLOTS=172.31.250.0/24
+HOST_IP=$(ip -4 route get 1.1.1.1 | sed -n 's/.* src \([0-9.]*\).*/\1/p')
+if ! { iptables -C FSB-FWD -d "$HOST_IP/32" -j DROP && iptables -C FSB-FWD -d 172.16.0.0/12 -j DROP && iptables -C FSB-IN -j DROP; } 2>/dev/null; then
+iptables -N FSB-FWD 2>/dev/null || iptables -F FSB-FWD
+iptables -A FSB-FWD -d "$EDGE" -j RETURN
+iptables -A FSB-FWD -d "$SLOTS" -j RETURN
+for net in 172.16.0.0/12 10.0.0.0/8 192.168.0.0/16 100.64.0.0/10 169.254.0.0/16 127.0.0.0/8 "$HOST_IP/32"; do
+  iptables -A FSB-FWD -d "$net" -j DROP
+done
+iptables -N FSB-IN 2>/dev/null || iptables -F FSB-IN
+iptables -A FSB-IN -j DROP
+fi
+iptables -N DOCKER-USER 2>/dev/null || true
+for net in "$EDGE" "$SLOTS"; do
+  iptables -C DOCKER-USER -s "$net" -j FSB-FWD 2>/dev/null || iptables -I DOCKER-USER 1 -s "$net" -j FSB-FWD
+  iptables -C INPUT -s "$net" -j FSB-IN 2>/dev/null || iptables -I INPUT 1 -s "$net" -j FSB-IN
+done

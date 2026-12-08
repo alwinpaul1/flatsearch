@@ -14,6 +14,18 @@ export const WG_APP_CLIENT_ID = "wg_mobile_app";
 export const WG_WEB_CLIENT_ID = "wg_desktop_website";
 export const WG_PAGE_USER_AGENT = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Safari/537.36";
 export const WG_CLIENT_IDS = [WG_WEB_CLIENT_ID, WG_APP_CLIENT_ID] as const;
+const USER_AGENT_PATTERN = /^Mozilla\/5\.0 [\x20-\x7e]{10,280}$/;
+
+export interface BrowserIdentity {
+  user_agent?: string;
+  cookie_expiry?: Record<string, number>;
+}
+
+export const pageUserAgent = (state: BrowserIdentity): string => state.user_agent || WG_PAGE_USER_AGENT;
+
+export function cleanUserAgent(value: unknown): string | undefined {
+  return typeof value === "string" && USER_AGENT_PATTERN.test(value) ? value : undefined;
+}
 export const IS24_HOST = "www.immobilienscout24.de";
 export const IS24_SSO_HOST = "sso.immobilienscout24.de";
 export const IS24_APP_CLIENT = "is24-android-de";
@@ -41,7 +53,7 @@ const IS24_CONTACT_FORM_FIELDS = [
   "rentArrears", "salutation", "schufaInformationProvided", "sendProfile", "smoker",
 ] as const;
 
-export interface Is24State {
+export interface Is24State extends BrowserIdentity {
   cookies: string;
   sso_cookies: string;
   user_id: string;
@@ -260,6 +272,13 @@ const list = (value: unknown): Json[] => (Array.isArray(value) ? value.filter(is
 const flag = (value: unknown): boolean | null => (typeof value === "boolean" ? value : null);
 const count = (value: unknown): number | null => (typeof value === "number" && Number.isInteger(value) ? value : null);
 
+export function valueShape(value: unknown, depth: number): unknown {
+  if (Array.isArray(value)) return depth > 5 ? "array" : [...value.slice(0, 3).map((item) => valueShape(item, depth + 1)), `x${value.length}`];
+  if (isObject(value)) return depth > 5 ? "object" : Object.fromEntries(Object.entries(value).slice(0, 40).map(([name, item]) => [name.slice(0, 40), valueShape(item, depth + 1)]));
+  if (typeof value === "string") return /^\d{4}-\d\d-\d\dT/.test(value) ? "string:datetime" : /^\d+$/.test(value) ? "string:digits" : /^[A-Z_]{2,30}$/.test(value) ? `enum:${value}` : "string";
+  return value === null ? "null" : typeof value;
+}
+
 export interface ConversationHead {
   site: "kleinanzeigen" | "wggesucht" | "immoscout";
   id: string;
@@ -306,7 +325,7 @@ export interface Io {
   now: () => number;
 }
 
-export interface WgState {
+export interface WgState extends BrowserIdentity {
   access_token: string;
   refresh_token: string;
   dev_ref_no: string;
@@ -316,7 +335,7 @@ export interface WgState {
   saved_at?: string;
 }
 
-export interface KaState {
+export interface KaState extends BrowserIdentity {
   access_token?: string;
   cookies?: string;
   refresh_token?: string;
@@ -416,7 +435,7 @@ export class WgAccount implements Account<WgState> {
 
   private headers(): Record<string, string> {
     return {
-      Accept: "application/json", "User-Agent": WG_PAGE_USER_AGENT, "X-Client-Id": WG_WEB_CLIENT_ID,
+      Accept: "application/json", "User-Agent": pageUserAgent(this.state), "X-Client-Id": WG_WEB_CLIENT_ID,
       "X-Smp-Client": "WG-Gesucht", "X-User-Id": this.state.user_id, "X-Authorization": `Bearer ${this.state.access_token}`,
       "X-Dev-Ref-No": this.state.dev_ref_no, "X-Requested-With": "XMLHttpRequest", Cookie: this.state.cookies ?? "",
     };
@@ -432,7 +451,7 @@ export class WgAccount implements Account<WgState> {
 
   private async csrf(): Promise<string> {
     const reply = await exchange(this.io.fetcher, "GET", `${WG_BASE}/nachrichten.html`,
-      { Accept: "text/html", "User-Agent": WG_PAGE_USER_AGENT, Cookie: this.state.cookies ?? "" });
+      { Accept: "text/html", "User-Agent": pageUserAgent(this.state), Cookie: this.state.cookies ?? "" });
     if (reply.status === 200) await this.absorb(reply);
     if (reply.status !== 200) throw new NotLoggedIn(`The WG-Gesucht session has expired. ${LOGIN_HINT}`);
     const found = wgCsrfFromPage(reply.text);
@@ -457,7 +476,7 @@ export class WgAccount implements Account<WgState> {
 
   private async page(path: string): Promise<string> {
     const reply = await exchange(this.io.fetcher, "GET", `${WG_BASE}/${path}`,
-      { Accept: "text/html", "User-Agent": WG_PAGE_USER_AGENT, Cookie: this.state.cookies ?? "" });
+      { Accept: "text/html", "User-Agent": pageUserAgent(this.state), Cookie: this.state.cookies ?? "" });
     if (reply.status === 200) await this.absorb(reply);
     if (reply.status !== 200) {
       if (reply.status === 429) throw new SiteError("WG-Gesucht is rate limiting this server. Wait before trying again.");
@@ -511,6 +530,7 @@ export interface CookieJar {
   pickBy(test: (loweredName: string) => boolean): string;
   names: string[];
   header: string;
+  expires: Record<string, number>;
 }
 
 export function cookiesFromExport(text: string, host: string): CookieJar {
@@ -523,6 +543,7 @@ export function cookiesFromExport(text: string, host: string): CookieJar {
   if (!Array.isArray(data)) throw new SiteError("The file is not a cookie export. It should be a JSON array of cookies.");
   const lower = new Map<string, string>();
   const parts: string[] = [];
+  const expires: Record<string, number> = {};
   let shaped = false;
   for (const item of data) {
     if (!isObject(item) || typeof item.name !== "string" || typeof item.value !== "string") continue;
@@ -530,6 +551,10 @@ export function cookiesFromExport(text: string, host: string): CookieJar {
     const domain = typeof item.domain === "string" ? item.domain.replace(/^\./, "").toLowerCase() : "";
     if (domain && host !== domain && !host.endsWith(`.${domain}`)) continue;
     lower.set(item.name.toLowerCase(), item.value);
+    if (typeof item.expirationDate === "number" && Number.isFinite(item.expirationDate) && item.expirationDate > 0 && item.name.length <= 120
+      && Object.keys(expires).length < MAX_ITEMS) {
+      expires[item.name] = Math.floor(item.expirationDate);
+    }
     if (/^[A-Za-z0-9!#$%&'*+.^_`|~-]+$/.test(item.name) && /^[\x21-\x7e]*$/.test(item.value)) parts.push(`${item.name}=${item.value}`);
   }
   if (!shaped) throw new SiteError("The file is not a cookie export. Each entry needs a name and a value.");
@@ -544,7 +569,7 @@ export function cookiesFromExport(text: string, host: string): CookieJar {
     for (const [name, value] of lower) if (test(name)) return value;
     return "";
   };
-  return { get: (name) => lower.get(name.toLowerCase()) ?? "", pickBy, names, header: parts.join("; ") };
+  return { get: (name) => lower.get(name.toLowerCase()) ?? "", pickBy, names, header: parts.join("; "), expires };
 }
 
 export function wgClaimedUserId(access: string): string {
@@ -590,7 +615,7 @@ export function wgLoginTokenUserId(jar: CookieJar): string {
   return m && m[1] !== "0" ? m[1] : "";
 }
 
-export async function wgSessionFromCookies(io: Io, jar: CookieJar): Promise<WgState> {
+export async function wgSessionFromCookies(io: Io, jar: CookieJar, userAgent?: string): Promise<WgState> {
   const absent = ["X-Access-Token", "X-Refresh-Token", "X-Dev-Ref-No"].filter((name) => !jar.get(name));
   if (absent.length) {
     throw new SiteError(`The file has no ${absent.join(", ")} cookie${absent.length > 1 ? "s" : ""} for www.wg-gesucht.de. Sign in and export again.`);
@@ -599,7 +624,7 @@ export async function wgSessionFromCookies(io: Io, jar: CookieJar): Promise<WgSt
   let userId = kaUserId(jar.get("X-User-Id") || jar.pickBy((name) => name.replace(/[^a-z0-9]/g, "") === "userid" || name === "uid")) || wgClaimedUserId(access);
   if (!userId) {
     const reply = await exchange(io.fetcher, "GET", `${WG_BASE}/`,
-      { Cookie: jar.header, "User-Agent": WG_PAGE_USER_AGENT, Accept: "text/html" });
+      { Cookie: jar.header, "User-Agent": userAgent || WG_PAGE_USER_AGENT, Accept: "text/html" });
     if (reply.status === 200) userId = wgUserIdFromPage(reply.text);
     if (!userId) userId = wgLoginTokenUserId(jar);
   }
@@ -613,6 +638,17 @@ export async function wgSessionFromCookies(io: Io, jar: CookieJar): Promise<WgSt
     dev_ref_no: tokenText(jar.get("X-Dev-Ref-No"), "X-Dev-Ref-No cookie"), user_id: userId, client_id: WG_WEB_CLIENT_ID,
     cookies: jar.header,
   };
+}
+
+export async function is24VerifyCookies(io: Io, cookies: string, userAgent?: string): Promise<void> {
+  const reply = await exchange(io.fetcher, "GET", `${IS24_INBOX}?limit=1`, {
+    Accept: "application/json", "User-Agent": userAgent || WG_PAGE_USER_AGENT, Cookie: withoutBotTokens(cookies),
+  });
+  if (reply.status === 200 && reply.json !== undefined) return;
+  if (reply.json === undefined && /awswaf|captcha|kein roboter/i.test(reply.text)) {
+    throw new SiteError("ImmoScout24 answered with a bot check, so the sign-in could not be confirmed. Try again later or use the email sign-in.");
+  }
+  throw new SiteError("ImmoScout24 does not show this browser as signed in. Sign in completely, then finish again.");
 }
 
 export function wgStateFromForm(fields: Record<string, string>): WgState {
@@ -784,7 +820,7 @@ export class KaAccount implements Account<KaState> {
 
   private async websiteToken(cookies: string): Promise<{ reply: Reply; header: string }> {
     const reply = await exchange(this.io.fetcher, "GET", `${KA_BASE}/m-access-token.json`,
-      { Accept: "application/json", "User-Agent": WG_PAGE_USER_AGENT, Cookie: cookies });
+      { Accept: "application/json", "User-Agent": pageUserAgent(this.state), Cookie: cookies });
     return { reply, header: reply.status === 200 ? (reply.headers.get("authorization") ?? "") : "" };
   }
 
@@ -792,7 +828,7 @@ export class KaAccount implements Account<KaState> {
     let jar = cookies;
     let next = `${KA_BASE}/`;
     for (let hop = 0; hop < KA_PAGE_HOPS && next; hop++) {
-      const reply = await exchange(this.io.fetcher, "GET", next, { Accept: "text/html", "User-Agent": WG_PAGE_USER_AGENT, Cookie: jar });
+      const reply = await exchange(this.io.fetcher, "GET", next, { Accept: "text/html", "User-Agent": pageUserAgent(this.state), Cookie: jar });
       jar = mergeCookies(jar, reply.setCookies);
       const location = reply.status >= 300 && reply.status < 400 ? reply.headers.get("location") : null;
       const target = location ? new URL(location, next) : null;
@@ -1000,6 +1036,60 @@ export function parseIs24Conversation(body: unknown, id: string): ConversationDe
   };
 }
 
+const is24Party = (item: Json): string => [clean(item.firstName, 80), clean(item.lastName, 80)].filter(Boolean).join(" ") || clean(item.company, 200);
+
+const is24PartyIds = (item: Json): string[] => [item.publicId, item.userId, item.accountPublicId].flatMap((value) => (typeof value === "string" && value ? [value] : []));
+
+function is24AppParties(item: Json): { counterpart: Json | null; own: Set<string> } {
+  const parties = (Array.isArray(item.participants) ? item.participants : []).filter(isObject).slice(0, 20);
+  const counterpart = parties.find((party) => typeof party.type === "string" && !IS24_SELF.test(party.type)) ?? null;
+  return { counterpart, own: new Set(parties.filter((party) => party !== counterpart).flatMap(is24PartyIds)) };
+}
+
+function is24AppHead(item: Json): ConversationHead {
+  const reference = isObject(item.reference) ? item.reference : {};
+  const adId = clean(reference.externalId, 20);
+  const last = isObject(item.lastMessage) ? item.lastMessage : {};
+  const { counterpart } = is24AppParties(item);
+  const unread = typeof item.unreadMessagesCount === "number" ? item.unreadMessagesCount : null;
+  return {
+    site: "immoscout", id: clean(item.id ?? item.conversationId, 80), ad_id: IS24_AD_ID.test(adId) ? adId : null,
+    ad_url: IS24_AD_ID.test(adId) ? `https://${IS24_HOST}/expose/${adId}` : null,
+    title: clean(reference.title, 300), counterpart: counterpart ? is24Party(counterpart) : "",
+    last_message: clean(last.text, 500), last_message_at: clean(item.lastMessageTime, 40) || null,
+    unread: unread === null ? null : unread > 0, unread_count: unread,
+  };
+}
+
+export function parseIs24AppConversations(body: unknown): ConversationList {
+  const items = Array.isArray(body) ? body : isObject(body) && Array.isArray(body.conversations) ? body.conversations : [];
+  const conversations = items.filter(isObject).slice(0, MAX_ITEMS).map(is24AppHead).filter((c) => c.id);
+  return { conversations, unread_total: conversations.reduce((sum, c) => sum + (c.unread_count ?? 0), 0) };
+}
+
+export function parseIs24AppConversation(body: unknown, id: string): ConversationDetail {
+  const root = isObject(body) ? body : {};
+  const head = is24AppHead(root);
+  const { own } = is24AppParties(root);
+  const messages: Message[] = [];
+  for (const item of (Array.isArray(root.messages) ? root.messages : []).filter(isObject).slice(0, MAX_ITEMS)) {
+    const sender = typeof item.senderId === "string" ? item.senderId : "";
+    const mine = sender && own.size ? own.has(sender) : null;
+    messages.push({
+      id: clean(item.id, 80), from_me: mine, sender: mine === true ? "me" : head.counterpart,
+      text: clean(item.text, 20000), sent_at: clean(item.creationDateTime, 40) || null,
+      kind: [clean(item.type, 40), item.autoReply === true ? "auto_reply" : ""].filter(Boolean).join(" ") || "text",
+    });
+  }
+  return { site: "immoscout", id, ad_id: head.ad_id, ad_url: head.ad_url, title: head.title, counterpart: head.counterpart, messages };
+}
+
+export const IS24_SIGN_IN_HINT = "Call account_login for immoscout, open the link and choose the email and password sign-in.";
+
+export function is24Messaging(state: Pick<Is24State, "access_token" | "refresh_token">): string {
+  return state.access_token || state.refresh_token ? "read and send" : "read and reply; first contact needs the email sign-in";
+}
+
 async function is24TokenCall(io: Io, params: Record<string, string>): Promise<Is24Tokens> {
   const body = new URLSearchParams({ client_id: IS24_APP_CLIENT, ...params }).toString();
   let response: Response;
@@ -1020,6 +1110,9 @@ async function is24TokenCall(io: Io, params: Record<string, string>): Promise<Is
     json = undefined;
   }
   if (response.status !== 200 || !isObject(json) || typeof json.access_token !== "string") {
+    if (params.grant_type === "refresh_token" && isObject(json) && json.error === "invalid_grant") {
+      throw new NotLoggedIn(`The ImmoScout24 app sign-in has expired. ${IS24_SIGN_IN_HINT}`);
+    }
     const detail = isObject(json) ? clean(pick(json, ["error_description", "error"]), 160) : "";
     throw new SiteError(`ImmoScout24 did not return a token${detail ? `: ${detail}` : ` (HTTP ${response.status})`}. Sign in again.`);
   }
@@ -1032,6 +1125,10 @@ async function is24TokenCall(io: Io, params: Record<string, string>): Promise<Is
 
 export function is24RefreshToken(io: Io, refresh: string): Promise<Is24Tokens> {
   return is24TokenCall(io, { grant_type: "refresh_token", refresh_token: refresh, scope: IS24_SCOPE });
+}
+
+export function is24CodeToken(io: Io, code: string, verifier: string, redirect: string): Promise<Is24Tokens> {
+  return is24TokenCall(io, { grant_type: "authorization_code", code, code_verifier: verifier, redirect_uri: redirect });
 }
 
 interface Is24ContactVariant {
@@ -1066,12 +1163,31 @@ function stringRecord(record: Record<string, unknown> | undefined): Record<strin
 export class Is24Account implements Account<Is24State> {
   constructor(public state: Is24State, private readonly io: Io, private readonly persist: Persist<Is24State>) {}
 
-  get canSend(): boolean {
-    return Boolean(this.state.cookies || this.state.refresh_token);
+  private get hasToken(): boolean {
+    return Boolean(this.state.access_token || this.state.refresh_token);
+  }
+
+  private async either<T>(web: () => Promise<T>, app: () => Promise<T>): Promise<T> {
+    if (!this.state.cookies) return app();
+    try {
+      return await web();
+    } catch (error) {
+      if (error instanceof NotLoggedIn && this.hasToken) return app();
+      throw error;
+    }
+  }
+
+  private async appRead(path: string): Promise<unknown> {
+    const token = await this.bearer();
+    const reply = await exchange(this.io.fetcher, "GET", `${IS24_MSG_API}/${path}`, {
+      Accept: "application/json", "User-Agent": IS24_APP_USER_AGENT, Authorization: `Bearer ${token}`,
+    });
+    if (reply.status === 401) throw new NotLoggedIn(`The ImmoScout24 app sign-in has expired. ${IS24_SIGN_IN_HINT}`);
+    return interpret(reply, "immobilienscout24");
   }
 
   private async webSend(path: string, payload: unknown): Promise<unknown> {
-    const base = { Accept: "application/json", "User-Agent": WG_PAGE_USER_AGENT, Origin: `https://${IS24_HOST}`, Referer: `https://${IS24_HOST}/nachrichten-manager/` };
+    const base = { Accept: "application/json", "User-Agent": pageUserAgent(this.state), Origin: `https://${IS24_HOST}`, Referer: `https://${IS24_HOST}/nachrichten-manager/` };
     const cookies = withoutBotTokens(this.state.cookies);
     const first = await beforeSend(() => exchange(this.io.fetcher, "GET", `${IS24_INBOX}?limit=1`, { ...base, Cookie: cookies }));
     if (first.status === 401 || first.status === 403 || (first.status >= 300 && first.status < 400)) {
@@ -1086,10 +1202,10 @@ export class Is24Account implements Account<Is24State> {
   }
 
   private async bearer(): Promise<string> {
-    if (!this.state.access_token && !this.state.refresh_token) throw new NotLoggedIn(`ImmoScout24 sending needs the one-time app sign-in. ${LOGIN_HINT}`);
+    if (!this.state.access_token && !this.state.refresh_token) throw new NotLoggedIn(`This needs the ImmoScout24 email sign-in. ${IS24_SIGN_IN_HINT}`);
     const fresh = this.state.access_token && (!this.state.expires_at || this.io.now() / 1000 < this.state.expires_at - EXPIRY_MARGIN_SECONDS);
     if (fresh) return this.state.access_token as string;
-    if (!this.state.refresh_token) throw new NotLoggedIn(`The ImmoScout24 app sign-in has expired. ${LOGIN_HINT}`);
+    if (!this.state.refresh_token) throw new NotLoggedIn(`The ImmoScout24 app sign-in has expired. ${IS24_SIGN_IN_HINT}`);
     const tokens = await is24RefreshToken(this.io, this.state.refresh_token);
     this.state = {
       ...this.state, access_token: tokens.access_token, refresh_token: tokens.refresh_token ?? this.state.refresh_token,
@@ -1108,7 +1224,7 @@ export class Is24Account implements Account<Is24State> {
     return interpret(reply, "immobilienscout24");
   }
 
-  async messagingProbe(): Promise<{ status: number; shape: string; keys: string[]; item_keys: string[] }> {
+  async messagingProbe(): Promise<Record<string, unknown>> {
     const token = await this.bearer();
     const reply = await exchange(this.io.fetcher, "GET", `${IS24_MSG_API}/seeker/conversations?limit=2`, {
       Accept: "application/json", "User-Agent": IS24_APP_USER_AGENT, Authorization: `Bearer ${token}`,
@@ -1116,7 +1232,20 @@ export class Is24Account implements Account<Is24State> {
     const body = reply.json;
     const asArray = Array.isArray(body) ? body : isObject(body) && Array.isArray(body.conversations) ? body.conversations : null;
     const first = asArray ? asArray[0] : isObject(body) ? body : undefined;
+    const firstId = isObject(first) && typeof first.id === "string" && IS24_THREAD_ID.test(first.id) ? first.id : "";
+    const thread = firstId ? await exchange(this.io.fetcher, "GET", `${IS24_MSG_API}/seeker/conversations/${firstId}`, {
+      Accept: "application/json", "User-Agent": IS24_APP_USER_AGENT, Authorization: `Bearer ${token}`,
+    }) : null;
+    const parsed = parseIs24AppConversations(body).conversations;
+    const detail = thread ? parseIs24AppConversation(thread.json, firstId) : null;
+    const tally = (wanted: boolean | null): number => (detail ? detail.messages.filter((message) => message.from_me === wanted).length : 0);
     return {
+      parsed: {
+        conversations: parsed.length, with_ad_id: parsed.filter((c) => c.ad_id).length, with_counterpart: parsed.filter((c) => c.counterpart).length,
+        with_time: parsed.filter((c) => c.last_message_at).length, thread_messages: detail?.messages.length ?? 0,
+        from_me: tally(true), from_other: tally(false), from_unknown: tally(null),
+      },
+      item_shape: valueShape(first, 0), thread_status: thread?.status ?? null, thread_shape: valueShape(thread?.json, 0),
       status: reply.status,
       shape: Array.isArray(body) ? `array[${body.length}]` : isObject(body) ? "object" : typeof body,
       keys: isObject(body) ? Object.keys(body).slice(0, 25) : [],
@@ -1126,7 +1255,7 @@ export class Is24Account implements Account<Is24State> {
 
   private async read(url: string): Promise<unknown> {
     const reply = await exchange(this.io.fetcher, "GET", url, {
-      Accept: "application/json", "User-Agent": WG_PAGE_USER_AGENT, Cookie: withoutBotTokens(this.state.cookies),
+      Accept: "application/json", "User-Agent": pageUserAgent(this.state), Cookie: withoutBotTokens(this.state.cookies),
     });
     if (reply.status === 401 || reply.status === 403 || (reply.status >= 300 && reply.status < 400)) {
       throw new NotLoggedIn(`The ImmoScout24 session has expired. ${LOGIN_HINT}`);
@@ -1145,20 +1274,28 @@ export class Is24Account implements Account<Is24State> {
 
   async conversations(page: number, limit: number): Promise<ConversationList> {
     const want = Math.min(page * limit, IS24_MAX_LIST);
-    const all = parseIs24Conversations(await this.read(`${IS24_INBOX}?limit=${want}`));
+    const all = await this.either(
+      async () => parseIs24Conversations(await this.read(`${IS24_INBOX}?limit=${want}`)),
+      async () => parseIs24AppConversations(await this.appRead(`seeker/conversations?limit=${want}`)),
+    );
     return { ...all, conversations: all.conversations.slice((page - 1) * limit, page * limit) };
   }
 
   async conversation(id: string): Promise<ConversationDetail> {
     if (!IS24_THREAD_ID.test(id)) throw new SiteError("That is not an ImmoScout24 conversation id. Take it from list_conversations.");
-    return parseIs24Conversation(await this.read(`${IS24_INBOX}/${encodeURIComponent(id)}`), id);
+    return this.either(
+      async () => parseIs24Conversation(await this.read(`${IS24_INBOX}/${encodeURIComponent(id)}`), id),
+      async () => parseIs24AppConversation(await this.appRead(`seeker/conversations/${encodeURIComponent(id)}`), id),
+    );
   }
 
   async reply(id: string, text: string): Promise<void> {
     if (!IS24_THREAD_ID.test(id)) throw new SiteError("That is not an ImmoScout24 conversation id. Take it from list_conversations.");
     const path = `${encodeURIComponent(id)}/messages?type=CONVERSATION`;
-    if (this.state.cookies) await this.webSend(path, { message: text });
-    else await this.send(`seeker/conversations/${path}`, { sendMail: true, text, uploadIds: [] });
+    await this.either(
+      () => this.webSend(path, { message: text }),
+      () => this.send(`seeker/conversations/${path}`, { sendMail: true, text, uploadIds: [] }),
+    );
   }
 
   private async appGet(path: string): Promise<Reply> {
@@ -1224,7 +1361,7 @@ export class Is24Account implements Account<Is24State> {
   async contact(adId: string, text: string, fields: Record<string, string> = {}): Promise<string | null> {
     if (!IS24_AD_ID.test(adId)) throw new SiteError("That is not an ImmoScout24 ad id. Take it from a search result.");
     if (!this.state.access_token && !this.state.refresh_token) {
-      throw new NotAttempted(`First contact on ImmoScout24 needs the one-time app sign-in. ${LOGIN_HINT}`);
+      throw new NotAttempted(`First contact on ImmoScout24 needs the email sign-in. ${IS24_SIGN_IN_HINT}`);
     }
     const ident = await this.identity(fields);
     const realEstateType = await this.realEstateType(adId);
@@ -1243,7 +1380,6 @@ export class Is24Account implements Account<Is24State> {
   }
 
   private async deliveredConversation(adId: string, sentAt: number): Promise<string | null> {
-    if (!this.state.cookies) return null;
     try {
       const { conversations } = await this.conversations(1, 5);
       const match = conversations.find((c) => c.ad_id === adId && c.last_message_at !== null && Date.parse(c.last_message_at) >= sentAt - IS24_DELIVERY_SLACK_MS);
@@ -1278,7 +1414,22 @@ export class Is24Account implements Account<Is24State> {
   }
 
   async keepAlive(): Promise<void> {
-    await this.read(`${IS24_INBOX}?limit=1`);
+    const checks: (() => Promise<unknown>)[] = [];
+    if (this.state.cookies) checks.push(() => this.read(`${IS24_INBOX}?limit=1`));
+    if (this.hasToken) checks.push(() => this.appRead("seeker/conversations?limit=1"));
+    let alive = 0;
+    let failure: unknown = null;
+    for (const check of checks) {
+      try {
+        await check();
+        alive += 1;
+      } catch (error) {
+        if (!(error instanceof NotLoggedIn)) failure = error;
+      }
+    }
+    if (alive) return;
+    if (failure) throw failure;
+    throw new NotLoggedIn(`The ImmoScout24 session has expired. ${LOGIN_HINT}`);
   }
 
   async logout(): Promise<void> {

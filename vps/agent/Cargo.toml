@@ -1,0 +1,15 @@
+[package]
+name = "fsb-agent"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+fsb-common = { path = "../common" }
+serde.workspace = true
+serde_json.workspace = true
+tiny_http = "0.12"
+command-fds = "0.3"
+nix = { version = "0.29", features = ["signal", "process"] }
+subtle = "2"

@@ -67,16 +67,18 @@ export const markUntrusted = (data: Record<string, unknown>): Record<string, unk
 export function registerAccountTools(server: McpServer, service: AccountService, options: { probeAllowed: boolean; fetcher?: Fetcher; kaVersion?: string }): void {
   server.registerTool("account_status", {
     title: "Account connection status",
-    description: "Whether the user's own Kleinanzeigen, WG-Gesucht and ImmoScout24 accounts are connected to this server, and whether each can send or only read. Never returns tokens.",
+    description: "Whether the user's own Kleinanzeigen, WG-Gesucht and ImmoScout24 accounts are connected to this server, and what each can do: ends_on is the date the stored sign-in cookie runs out, when the site states one. ImmoScout24 reports \"read and send\" after the email sign-in, or \"read and reply; first contact needs the email sign-in\" with only uploaded cookies. Never returns tokens.",
     inputSchema: accountInputs.status,
     annotations: { readOnlyHint: true, openWorldHint: false },
   }, () => respond(() => service.status()));
 
   server.registerTool("account_login", {
     title: "Connect an account",
-    description: "Create a single-use setup link, valid for 10 minutes, for the user to open in their own browser. The user signs in on the real "
-      + "site, exports its cookies with the EditThisCookie (V3) Chrome extension and uploads the file there, so only the session reaches this server. Give the link "
-      + "and the returned instructions to the user. Never ask for or accept a password, token or code in chat.",
+    description: "Create a single-use setup link, valid for 10 minutes, for the user to open in their own browser. The page opens the site's own "
+      + "sign-in page in a secure browser window on this server, where the user signs in himself, so only the session reaches this server. "
+      + "A cookie upload with the EditThisCookie (V3) Chrome extension stays available as a fallback. "
+      + "The ImmoScout24 page also offers a sign-in with the account's email and password, typed on that page only and never stored; it is the one "
+      + "way to enable first messages there. Give the link and the returned instructions to the user. Never ask for or accept a password, token or code in chat.",
     inputSchema: accountInputs.login,
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
   }, ({ site }) => respond(async () => ({ ...(await service.login(site)) })));
@@ -178,6 +180,15 @@ export function registerAccountTools(server: McpServer, service: AccountService,
       inputSchema: accountInputs.probe,
       annotations: { readOnlyHint: true, openWorldHint: true },
     }, () => respond(async () => ({ ...(await service.is24MessagingProbe() as Record<string, unknown>) })));
+
+    server.registerTool("diagnostic_is24_signin", {
+      title: "Owner diagnostic: ImmoScout24 email sign-in route",
+      description: "Owner only. Runs the email sign-in against the ImmoScout24 login server with the fixed address nobody@example.invalid and a wrong "
+        + "password, and reports each step's HTTP status, the names of the offered steps and the error codes. A healthy route ends with "
+        + "authentication_failed; blocked means a bot check. Uses no real account and returns no values.",
+      inputSchema: accountInputs.probe,
+      annotations: { readOnlyHint: true, openWorldHint: true },
+    }, () => respond(() => service.is24SignInProbe()));
 
     server.registerTool("diagnostic_is24_contact", {
       title: "Owner diagnostic: ImmoScout24 first-contact dry run",

@@ -1,4 +1,4 @@
-import { exchange, kaHeaders, mergeCookies, withoutBotTokens, IS24_HOST, IS24_SSO_HOST, KA_BASE, KA_GATEWAY, KA_HOST, WG_API, WG_APP_USER_AGENT, WG_APP_VERSION, WG_BASE, WG_PAGE_USER_AGENT, WG_WEB_CLIENT_ID, type Fetcher, type Is24State, type WgState } from "./accountSites";
+import { exchange, kaHeaders, mergeCookies, pageUserAgent, withoutBotTokens, IS24_HOST, IS24_SSO_HOST, KA_BASE, KA_GATEWAY, KA_HOST, WG_API, WG_APP_USER_AGENT, WG_APP_VERSION, WG_BASE, WG_PAGE_USER_AGENT, WG_WEB_CLIENT_ID, type Fetcher, type Is24State, type WgState } from "./accountSites";
 export interface ProbeResult {
   probe: string;
   status: number | null;
@@ -74,12 +74,12 @@ function sniff(text: string): string {
 
 export async function runWgSessionProbes(fetcher: Fetcher, state: WgState): Promise<WgRow[]> {
   const api = {
-    Accept: "application/json", "User-Agent": WG_PAGE_USER_AGENT, "X-Client-Id": WG_WEB_CLIENT_ID, "X-Smp-Client": "WG-Gesucht",
+    Accept: "application/json", "User-Agent": pageUserAgent(state), "X-Client-Id": WG_WEB_CLIENT_ID, "X-Smp-Client": "WG-Gesucht",
     "X-User-Id": state.user_id, "X-Authorization": `Bearer ${state.access_token}`, "X-Dev-Ref-No": state.dev_ref_no,
     "X-Requested-With": "XMLHttpRequest", Cookie: state.cookies ?? "",
   };
   const { ["X-Authorization"]: _drop, ...apiNoBearer } = api;
-  const page = { Accept: "text/html", "User-Agent": WG_PAGE_USER_AGENT, Cookie: state.cookies ?? "" };
+  const page = { Accept: "text/html", "User-Agent": pageUserAgent(state), Cookie: state.cookies ?? "" };
   const inbox = `${WG_API}/conversations/user/${state.user_id}?page=0&limit=1`;
   const plan: [string, string, Record<string, string>][] = [
     ["api conversations (cookies+bearer)", inbox, api],
@@ -202,9 +202,9 @@ export function htmlStructure(html: string): Pick<StructureRow, "markers" | "cla
 }
 
 export async function runWgStructureProbes(fetcher: Fetcher, state: WgState): Promise<StructureRow[]> {
-  const page = { Accept: "text/html", "User-Agent": WG_PAGE_USER_AGENT, Cookie: state.cookies ?? "" };
+  const page = { Accept: "text/html", "User-Agent": pageUserAgent(state), Cookie: state.cookies ?? "" };
   const api = {
-    Accept: "application/json", "User-Agent": WG_PAGE_USER_AGENT, "X-Client-Id": WG_WEB_CLIENT_ID, "X-Smp-Client": "WG-Gesucht",
+    Accept: "application/json", "User-Agent": pageUserAgent(state), "X-Client-Id": WG_WEB_CLIENT_ID, "X-Smp-Client": "WG-Gesucht",
     "X-User-Id": state.user_id, "X-Authorization": `Bearer ${state.access_token}`, "X-Dev-Ref-No": state.dev_ref_no,
     "X-Requested-With": "XMLHttpRequest", Cookie: state.cookies ?? "",
   };
@@ -254,12 +254,12 @@ function safeLocation(value: string | null, base: string): string {
   }
 }
 
-export async function runKaSessionProbes(fetcher: Fetcher, cookies: string, now: number): Promise<{ storedCookieNames: string[]; rows: KaSessionRow[] }> {
+export async function runKaSessionProbes(fetcher: Fetcher, cookies: string, now: number, userAgent: string = WG_PAGE_USER_AGENT): Promise<{ storedCookieNames: string[]; rows: KaSessionRow[] }> {
   let jar = cookies;
   const rows: KaSessionRow[] = [];
   const step = async (label: string, url: string, accept: string): Promise<string> => {
     try {
-      const reply = await exchange(fetcher, "GET", url, { Accept: accept, "User-Agent": WG_PAGE_USER_AGENT, Cookie: url.includes(KA_HOST) ? jar : "" });
+      const reply = await exchange(fetcher, "GET", url, { Accept: accept, "User-Agent": userAgent, Cookie: url.includes(KA_HOST) ? jar : "" });
       if (url.includes(KA_HOST)) jar = mergeCookies(jar, reply.setCookies);
       const expiration = isRecord(reply.json) && typeof reply.json.expiration === "number" ? reply.json.expiration : null;
       const location = reply.headers.get("location");
@@ -318,7 +318,7 @@ export async function runIs24SessionProbes(fetcher: Fetcher, state: Is24State): 
   const sso = `https://${IS24_SSO_HOST}`;
   const step = async (label: string, url: string, accept: string, cookies: string): Promise<unknown> => {
     try {
-      const reply = await exchange(fetcher, "GET", url, { Accept: accept, "User-Agent": WG_PAGE_USER_AGENT, Cookie: cookies });
+      const reply = await exchange(fetcher, "GET", url, { Accept: accept, "User-Agent": pageUserAgent(state), Cookie: cookies });
       const kind = /awswaf|captcha|challenge\.js|kein roboter|incapsula/i.test(reply.text) ? "challenge" : classify(reply.text, reply.json);
       rows.push({
         label, status: reply.status, location: safeLocation(reply.headers.get("location"), url), kind,

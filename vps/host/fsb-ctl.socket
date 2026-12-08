@@ -1,0 +1,14 @@
+[Unit]
+Description=flatsearch sign-in: launcher socket for the broker
+
+[Socket]
+ListenStream=/run/fsb-ctl/ctl.sock
+SocketUser=fsbroker
+SocketGroup=fsbroker
+SocketMode=0600
+DirectoryMode=0755
+Accept=yes
+MaxConnections=16
+
+[Install]
+WantedBy=sockets.target

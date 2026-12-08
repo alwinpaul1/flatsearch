@@ -1,6 +1,7 @@
 import { constantTimeEqual, digest, LABEL_PATTERN } from "./auth";
 import { allowed } from "./diagnostic";
 import { SECURITY_HEADERS } from "./guard";
+import { BROKER_LABEL } from "./loginTicket";
 import { escape, EXTENSION_URL, hashToken, newToken, ONBOARDING_TTL_SECONDS, outcome, page, TOP } from "./setup";
 import type { FailedAuthThrottle, Limiter } from "./throttle";
 
@@ -112,7 +113,7 @@ export async function verifyAccess(env: OAuthEnv, header: string | null, now: nu
     "SELECT k.label FROM oauth_tokens t JOIN api_keys k ON k.id = t.key_id"
     + " WHERE t.sha256 = ? AND t.kind = 'access' AND t.expires > ? AND k.revoked IS NULL",
   ).bind(await hashToken(token), seconds(now)).first<{ label: string }>();
-  if (!row || !LABEL_PATTERN.test(row.label) || allowed(env.DIAGNOSTIC_KEYS, row.label)) return null;
+  if (!row || !LABEL_PATTERN.test(row.label) || row.label === BROKER_LABEL || allowed(env.DIAGNOSTIC_KEYS, row.label)) return null;
   return row.label;
 }
 
@@ -236,14 +237,14 @@ function signInForm(asked: Asked, error: string, name: string, invited: boolean)
   const who = asked.clientName ? `<b>${escape(asked.clientName)}</b>` : "Your MCP client";
   const inviteField = invited
     ? `<div class="field invited"><span class="dot" aria-hidden="true"></span>Your invite link is accepted. You do not need a code.</div>`
-    : `<div class="field"><label for="invite_code">Invite code<span class="mono">from the person who runs this server</span></label>`
+    : `<div class="field"><label for="invite_code">Invite code<span class="hint">From the person who runs this server</span></label>`
       + `<input id="invite_code" name="invite_code" type="text" required maxlength="64" autocomplete="off" autocapitalize="none" spellcheck="false"></div>`;
   return `${TOP}<h1>${invited ? "Choose a name to sign in" : "Sign in with an invite code"}</h1>`
     + `<p class="lead">${who} wants to use flatsearch. After you sign in, this page sends you back to ${escape(returnPlace(asked.redirectUri))}.</p>${notice}`
     + `<form method="post" action="${AUTHORIZE_PATH}">`
     + hidden("response_type", "code") + hidden("client_id", asked.clientId) + hidden("redirect_uri", asked.redirectUri)
     + (asked.resource ? hidden("resource", asked.resource) : "") + hidden("state", asked.state) + hidden("code_challenge", asked.challenge) + hidden("code_challenge_method", "S256")
-    + `<div class="field"><label for="name">Your name<span class="mono">letters and digits, it becomes your account label</span></label>`
+    + `<div class="field"><label for="name">Your name<span class="hint">Letters and digits. It becomes your account label</span></label>`
     + `<input id="name" name="name" type="text" required maxlength="${MAX_NAME_LENGTH}" autocomplete="nickname" autocapitalize="none" spellcheck="false" value="${escape(name)}"></div>`
     + inviteField
     + `<button type="submit">Continue</button></form>`;
@@ -252,7 +253,7 @@ function signInForm(asked: Asked, error: string, name: string, invited: boolean)
 const refusal = (status: number, heading: string, text: string): Promise<Response> => page(status, heading, outcome(false, heading, escape(text)));
 
 async function newKey(ctx: OAuthContext, label: string, inviteId: number): Promise<number | null> {
-  if (allowed(ctx.env.DIAGNOSTIC_KEYS, label)) return null;
+  if (label === BROKER_LABEL || allowed(ctx.env.DIAGNOSTIC_KEYS, label)) return null;
   const salt = [...crypto.getRandomValues(new Uint8Array(16))].map((byte) => byte.toString(16).padStart(2, "0")).join("");
   const created = `${new Date(ctx.now()).toISOString().slice(0, 19)}Z`;
   const row = await ctx.env.DB.prepare(
@@ -263,7 +264,7 @@ async function newKey(ctx: OAuthContext, label: string, inviteId: number): Promi
 }
 
 async function activeKey(ctx: OAuthContext, label: string): Promise<number | null> {
-  if (!LABEL_PATTERN.test(label) || allowed(ctx.env.DIAGNOSTIC_KEYS, label)) return null;
+  if (!LABEL_PATTERN.test(label) || label === BROKER_LABEL || allowed(ctx.env.DIAGNOSTIC_KEYS, label)) return null;
   const row = await ctx.env.DB.prepare("SELECT id FROM api_keys WHERE label = ? AND revoked IS NULL").bind(label).first<{ id: number }>();
   return row?.id ?? null;
 }

@@ -47,6 +47,8 @@ export interface Env {
   ACCOUNT_ENC_KEY?: string;
   PUBLIC_BASE_URL?: string;
   DIAGNOSTIC_KEYS?: string;
+  LOGIN_BROWSER_URL?: string;
+  LOGIN_BROKER_HMAC?: string;
 }
 
 class ToolError extends Error {}

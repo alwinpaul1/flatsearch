@@ -2,15 +2,16 @@ import { createMcpHandler } from "agents/mcp/server";
 import { DurableObject } from "cloudflare:workers";
 
 import manifest from "../package.json";
-import { AccountService } from "./accounts";
+import { AccountService, type LoginRedeemed, type LoginResult } from "./accounts";
 import { LABEL_PATTERN, verify } from "./auth";
 import { bodyProblem, boundedBody, MAX_BODY_BYTES, SECURITY_HEADERS } from "./guard";
 import { accessToken, authorize, AUTHORIZE_PATH, FINISH_PREFIX, isResourcePath, join, JOIN_PREFIX, MAX_OAUTH_BODY_BYTES, oauthRoute, resourceMetadataUrl, verifyAccess, type OAuthContext } from "./oauth";
 import * as immoscout from "./immoscout";
 import * as kaApi from "./kaApi";
 import * as kleinanzeigen from "./kleinanzeigen";
+import { BROKER_LABEL, BROKER_PREFIX, MAX_BROKER_BODY_BYTES, REDEEM_PATH, RESULT_PATH, ticketLabel, verifiedBrokerMessage } from "./loginTicket";
 import { buildServer, type Env, type Sessions } from "./server";
-import { lookupLabel, TOKEN_PATTERN } from "./setup";
+import { AUTH_FAILED_HEADER, hashToken, lookupLabel, TOKEN_PATTERN, type LoginSite } from "./setup";
 import { clientKey, FailedAuthThrottle } from "./throttle";
 import * as wggesucht from "./wggesucht";
 
@@ -45,6 +46,7 @@ export class FlatsearchSession extends DurableObject<Env> {
   private accounts(owner: string): AccountService {
     return new AccountService({
       storage: this.ctx.storage, label: owner, secret: this.env.ACCOUNT_ENC_KEY, baseUrl: this.env.PUBLIC_BASE_URL,
+      loginBrowserUrl: this.env.LOGIN_BROKER_HMAC ? this.env.LOGIN_BROWSER_URL : undefined,
       kaVersion: this.env.KA_APP_VERSION,
       index: {
         get: (key) => this.env.CACHE.get(key),
@@ -73,6 +75,18 @@ export class FlatsearchSession extends DurableObject<Env> {
     return this.accounts(owner).onboarding(onward, formTarget);
   }
 
+  async loginRedeem(owner: string, ticketHash: string): Promise<LoginRedeemed | null> {
+    if (!LABEL_PATTERN.test(owner)) return null;
+    return this.accounts(owner).redeemLogin(ticketHash);
+  }
+
+  async loginResult(owner: string, ticketHash: string, site: LoginSite, cookies: unknown[], userAgent: unknown): Promise<LoginResult | null> {
+    if (!LABEL_PATTERN.test(owner)) return null;
+    const result = await this.accounts(owner).completeLogin(ticketHash, site, cookies, userAgent);
+    if (result?.ok) await this.armKeepAlive(owner);
+    return result;
+  }
+
   override async fetch(request: Request): Promise<Response> {
     try {
       const owner = request.headers.get(OWNER_HEADER) ?? "";
@@ -96,8 +110,11 @@ export class FlatsearchSession extends DurableObject<Env> {
   }
 }
 
-async function setupRoute(request: Request, env: Env, url: URL): Promise<Response> {
+async function setupRoute(request: Request, env: Env, url: URL, guard: FailedAuthThrottle): Promise<Response> {
   if (request.method !== "GET" && request.method !== "POST") return reply(405, "method not allowed", { Allow: "GET, POST" });
+  const client = clientKey(request.headers.get("CF-Connecting-IP"));
+  const wait = request.method === "POST" ? guard.retryAfter(client) : 0;
+  if (wait) return reply(429, "too many failed attempts", { "Retry-After": String(wait) });
   const token = url.pathname.slice(ACCOUNT_PREFIX.length);
   const label = TOKEN_PATTERN.test(token) ? await lookupLabel({
     get: (key) => env.CACHE.get(key), put: async () => undefined, delete: async () => undefined,
@@ -111,7 +128,46 @@ async function setupRoute(request: Request, env: Env, url: URL): Promise<Respons
   const body = request.method === "POST" ? await boundedBody(request, SETUP_MAX_BODY_BYTES) : undefined;
   if (body === null) return reply(413, "request body too large");
   const session = env.SESSIONS.get(env.SESSIONS.idFromName(label));
-  return session.fetch(new Request(request.url, { method: request.method, headers, body, redirect: "manual" }));
+  const response = await session.fetch(new Request(request.url, { method: request.method, headers, body, redirect: "manual" }));
+  if (!response.headers.has(AUTH_FAILED_HEADER)) return response;
+  if (await guard.fail(client, env.AUTH_FAILURES)) console.warn(`blocked ${client} after repeated failed sign-ins`);
+  const answer = new Headers(response.headers);
+  answer.delete(AUTH_FAILED_HEADER);
+  return new Response(response.body, { status: response.status, statusText: response.statusText, headers: answer });
+}
+
+type LoginSession = Pick<FlatsearchSession, "loginRedeem" | "loginResult">;
+
+async function brokerRoute(request: Request, env: Env, url: URL, guard: FailedAuthThrottle): Promise<Response> {
+  if (url.pathname !== REDEEM_PATH && url.pathname !== RESULT_PATH) return reply(404, "not found");
+  if (request.method !== "POST") return reply(405, "method not allowed", { Allow: "POST" });
+  const client = clientKey(request.headers.get("CF-Connecting-IP"));
+  const wait = guard.retryAfter(client);
+  if (wait) return reply(429, "too many failed attempts", { "Retry-After": String(wait) });
+  const refuse = async (status: number, message: string): Promise<Response> => {
+    if (await guard.fail(client, env.AUTH_FAILURES)) console.warn(`blocked ${client} after repeated failed broker calls`);
+    return reply(status, message);
+  };
+  if ((await verify(env.DB, request.headers.get("Authorization"))) !== BROKER_LABEL) return refuse(401, "unauthorized");
+  const body = await boundedBody(request, MAX_BROKER_BODY_BYTES);
+  if (body === null) return reply(413, "request body too large");
+  const message = await verifiedBrokerMessage(env.LOGIN_BROKER_HMAC, request.headers, body, Date.now());
+  if (!message) return refuse(401, "unauthorized");
+  const hash = await hashToken(message.ticket);
+  const label = await ticketLabel({ get: (key) => env.CACHE.get(key) }, hash);
+  if (label === null || !LABEL_PATTERN.test(label) || label === BROKER_LABEL) return reply(404, "unknown ticket");
+  const session = env.SESSIONS.get(env.SESSIONS.idFromName(label)) as unknown as LoginSession;
+  if (url.pathname === REDEEM_PATH) {
+    if (message.site !== null) return reply(400, "unexpected site");
+    const redeemed = await session.loginRedeem(label, hash);
+    if (!redeemed) return reply(404, "unknown ticket");
+    return Response.json({ ok: true, ...redeemed }, { headers: SECURITY_HEADERS });
+  }
+  if (!message.cookies || message.site === null) return reply(400, "site or cookies missing");
+  const result = await session.loginResult(label, hash, message.site, message.cookies, message.user_agent);
+  if (!result) return reply(404, "unknown ticket");
+  console.log(`key=${label} browser sign-in site=${message.site} ${result.ok ? "stored" : "rejected"}`);
+  return Response.json(result, { status: result.ok ? 200 : 422, headers: SECURITY_HEADERS });
 }
 
 export async function handle(request: Request, env: Env, guard: FailedAuthThrottle = throttle): Promise<Response> {
@@ -119,7 +175,8 @@ export async function handle(request: Request, env: Env, guard: FailedAuthThrott
   const allowedHosts = csv(env.ALLOWED_HOSTS);
   if (allowedHosts.length && !allowedHosts.includes(url.hostname.toLowerCase())) return reply(421, "invalid host");
   if (url.protocol !== "https:" && !LOCAL_HOSTS.includes(url.hostname)) return reply(400, "https required");
-  if (url.pathname.startsWith(ACCOUNT_PREFIX)) return setupRoute(request, env, url);
+  if (url.pathname.startsWith(ACCOUNT_PREFIX)) return setupRoute(request, env, url, guard);
+  if (url.pathname.startsWith(BROKER_PREFIX)) return brokerRoute(request, env, url, guard);
   const client = clientKey(request.headers.get("CF-Connecting-IP"));
   const oauth: OAuthContext = {
     env, origin: url.origin, client, guard, now: Date.now,
@@ -155,6 +212,7 @@ export async function handle(request: Request, env: Env, guard: FailedAuthThrott
     const challenge = `Bearer realm="flatsearch"${accessToken(authorization) ? ', error="invalid_token"' : ""}, resource_metadata="${resourceMetadataUrl(url.origin, url.pathname)}"`;
     return reply(401, "unauthorized", { "WWW-Authenticate": challenge });
   }
+  if (label === BROKER_LABEL) return reply(403, "this key cannot call tools");
   if (request.method !== "POST") return reply(405, "method not allowed", { Allow: "POST" });
   const body = await boundedBody(request);
   if (body === null) return reply(413, "request body too large");

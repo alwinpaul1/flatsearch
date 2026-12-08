@@ -1,0 +1,32 @@
+#!/bin/sh
+LIB=/usr/local/lib/flatsearch-login
+HOST_IP=$(ip -4 route get 1.1.1.1 | sed -n 's/.* src \([0-9.]*\).*/\1/p')
+status=0
+inside() {
+  printf '== %s\n' "$1"
+  shift
+  "$@" || status=1
+}
+if timeout 2 bash -c "exec 3<>/dev/tcp/$HOST_IP/22" 2>/dev/null; then echo "control: from the host itself $HOST_IP:22 accepts a connection, so the probe can see open ports"; fi
+COMMON="--rm --read-only --cap-drop ALL --security-opt no-new-privileges --cgroup-parent=fsb.slice --pids-limit 256 --memory 64m -e FSB_HOST_IP=$HOST_IP --entrypoint /usr/local/bin/fsb-verify-inside"
+inside "broker context (networks fsb-edge + fsb-slots, uid 64100)" docker run $COMMON --user 64100:64100 --network name=fsb-edge --network name=fsb-slots fsb-browser edge
+inside "tunnel context (network fsb-edge, uid 65532)" docker run $COMMON --user 65532:65532 --network fsb-edge fsb-browser edge
+slot=$(docker ps --filter label=fsb --format '{{.Names}}' | head -1)
+if [ -n "$slot" ]; then
+  inside "live browser container $slot" docker exec -e FSB_HOST_IP="$HOST_IP" "$slot" /usr/local/bin/fsb-verify-inside slot
+else
+  inside "browser context (network fsb-slots, uid 64101, Chrome profiles; no live session right now)" docker run $COMMON --user 64101:64101 --network fsb-slots \
+    --security-opt seccomp=$LIB/seccomp-chrome.json --security-opt apparmor=fsb-chrome fsb-browser slot
+fi
+printf '== container configuration\n'
+for name in fs-broker fs-tunnel $slot; do
+  mounts=$(docker inspect -f '{{range .Mounts}}{{.Source}} {{end}}' "$name" 2>/dev/null)
+  nets=$(docker inspect -f '{{range $k, $v := .NetworkSettings.Networks}}{{$k}} {{end}}' "$name" 2>/dev/null)
+  flags=$(docker inspect -f 'readonly={{.HostConfig.ReadonlyRootfs}} capdrop={{.HostConfig.CapDrop}} privileged={{.HostConfig.Privileged}} user={{.Config.User}} pids={{.HostConfig.PidsLimit}} mem={{.HostConfig.Memory}} cgroup={{.HostConfig.CgroupParent}} secopt={{.HostConfig.SecurityOpt}}' "$name" 2>/dev/null | sed 's/seccomp={.*} apparmor/seccomp=<custom profile> apparmor/')
+  printf '%s: mounts=[%s] networks=[%s] %s\n' "$name" "$mounts" "$nets" "$flags"
+  case "$mounts" in *docker.sock*|*/root*) echo "FAIL $name mounts a forbidden path"; status=1 ;; esac
+done
+printf 'docker group members: [%s]\n' "$(getent group docker | cut -d: -f4)"
+printf 'firewall: '; iptables -S FSB-FWD | grep -c DROP | tr '\n' ' '; echo "forward DROP rules, $(iptables -S INPUT | grep -c FSB-IN) INPUT jumps, $(iptables -S DOCKER-USER | grep -c FSB-FWD) DOCKER-USER jumps"
+[ "$status" -eq 0 ] && echo "RESULT: all checks passed" || echo "RESULT: FAILED"
+exit $status

@@ -1,36 +1,36 @@
 # flatsearch
 
-An MCP server for finding rental flats in Germany, running as a Cloudflare Worker. It searches Kleinanzeigen and WG-Gesucht, reads single ads into a normalised structure, computes door-to-door public-transport commutes, and, for each signed-in person, reads and sends messages on both sites with their own accounts.
+flatsearch is an MCP server for finding a rental flat in Germany. It runs as a Cloudflare Worker and works with Kleinanzeigen, WG-Gesucht and ImmoScout24. It searches all three sites, reads single ads, computes door-to-door travel times, and reads and sends messages with each person's own accounts.
 
-The server holds no search criteria. Budget, size, commute and lease rules belong to the person searching: the MCP client (for example Claude) takes them from the user and applies them to the data the tools return.
+The server stores no search criteria. The person searching tells their MCP client, for example Claude, their budget, size, commute and lease rules, and the client applies them to what the tools return.
 
-Everything lives in `worker/` (TypeScript). The server is reached over Streamable HTTP at `https://flatsearch.alwinpaul.me/mcp`.
+All code is in `worker/` and is written in TypeScript. Clients reach the server over Streamable HTTP at `https://flatsearch.alwinpaul.me/mcp`.
 
 ## Connect a client
 
-You need only the server address and an invite link from the person who runs the server. There is no key to copy and no header to set.
+You need an invite link from the person who runs the server. You do not copy a key or set a header.
 
 ### 1. Before you start
 
-- Open your invite link (`https://flatsearch.alwinpaul.me/join/...`) in any browser. The page shows your own server address, which ends in your invite code: `https://flatsearch.alwinpaul.me/mcp/i/fsi_...`. Copy the commands from that page. The examples below use `<your address>` in its place.
-- The address carries the invite, so the sign-in page asks only for a name, whichever browser your client opens.
-- To read and send messages from your own accounts, install the Chrome extension **[EditThisCookie (V3)](https://chromewebstore.google.com/detail/editthiscookie-v3/ojfebgpkimhlhcblbalbfjblapadhbol)** and sign in on [kleinanzeigen.de](https://www.kleinanzeigen.de) and [wg-gesucht.de](https://www.wg-gesucht.de) in the same Chrome. Searching works without it.
+- Open your invite link, `https://flatsearch.alwinpaul.me/join/...`, in any browser. The page shows your own server address, which ends in your invite code, for example `https://flatsearch.alwinpaul.me/mcp/i/fsi_...`. Copy the commands from that page. The examples below write `<your address>` in its place.
+- Your address carries the invite, so the sign-in page asks only for a name, whichever browser your client opens.
+- To use your Kleinanzeigen and WG-Gesucht accounts, install the Chrome extension [EditThisCookie (V3)](https://chromewebstore.google.com/detail/editthiscookie-v3/ojfebgpkimhlhcblbalbfjblapadhbol) and sign in on [kleinanzeigen.de](https://www.kleinanzeigen.de) and [wg-gesucht.de](https://www.wg-gesucht.de) in the same Chrome. For ImmoScout24 you need only its email and password. Searching works without any account.
 
 ### 2. Add the server
 
-**Any AI agent.** Paste this message into your agent and it adds the server for you:
+**Any AI agent.** Paste this message into your agent, and it adds the server for you.
 
 ```text
 Add the remote MCP server "flatsearch" at <your address> (Streamable HTTP, no API key or header; it signs in with OAuth in my browser). For Claude Code run: claude mcp add --transport http flatsearch <your address> . For Codex run: codex mcp add flatsearch --url <your address> . Then start the sign-in so the browser page opens, and tell me when it is connected.
 ```
 
-**Claude Code.** Run this in a terminal, then type `/mcp` in Claude Code and choose flatsearch:
+**Claude Code.** Run this in a terminal, then type `/mcp` in Claude Code and choose flatsearch.
 
 ```sh
 claude mcp add --transport http flatsearch <your address>
 ```
 
-**Codex.** Run this in a terminal. If no sign-in page opens, run `codex mcp login flatsearch`:
+**Codex.** Run this in a terminal. If no sign-in page opens, run `codex mcp login flatsearch`.
 
 ```sh
 codex mcp add flatsearch --url <your address>
@@ -38,103 +38,112 @@ codex mcp add flatsearch --url <your address>
 
 **Claude Desktop and claude.ai.** Open Settings, then Connectors, choose Add custom connector and paste your address.
 
-**Other clients.** A client that only starts local servers can use this as the command:
+**Other clients.** A client that only starts local servers can run this command.
 
 ```sh
 npx -y mcp-remote <your address>
 ```
 
-The plain address `https://flatsearch.alwinpaul.me/mcp` works too. The sign-in page then asks for the invite code, unless the same browser opened the invite link in the last hour.
+The plain address `https://flatsearch.alwinpaul.me/mcp` also works. The sign-in page then asks for the invite code, unless the same browser opened the invite link in the last hour.
 
 ### 3. Sign in
 
-1. Your client opens a sign-in page in the browser. Enter a name. If the page asks for a code, type the one shown on your invite page.
-2. The next two pages connect your Kleinanzeigen and WG-Gesucht accounts. On each site, click the EditThisCookie (V3) icon, press **Export**, and upload the downloaded `.json` file. Press **Skip for now** to do it later by asking your agent for `account_login`.
-3. The browser hands back to your client. You can now search, read ads, check commutes, and read and send messages with your own accounts.
+1. Your client opens a sign-in page in the browser. Enter a name. If the page asks for a code, type the one on your invite page.
+2. The next pages connect your accounts, one site per page. On Kleinanzeigen and WG-Gesucht, click the EditThisCookie (V3) icon on the site, press Export, and upload the downloaded `.json` file. On ImmoScout24, type your email and password. Press Skip for now on any page to connect that site later with `account_login`.
+3. The browser returns you to your client.
 
-Every person gets their own identity: saved statuses, seen ads and site sessions are never shared.
+Each person has their own label. Saved statuses, seen ads and site sessions belong to that label, and nobody else can read them.
 
-The owner's own client inside this repository uses the bundled `.mcp.json` with a personal `fsk_` key read from the macOS Keychain entry `flatsearch-mcp-key`. Keys like that still work, but friends do not need one.
+The owner's client in this repository connects with a personal `fsk_` key instead. The bundled `.mcp.json` reads it from the macOS Keychain entry `flatsearch-mcp-key`. Friends do not need a key.
 
 ## Tools
 
 | Tool | What it does |
 | --- | --- |
-| `search_listings` | Result cards from one or both sites |
-| `get_listing` | One ad: cost breakdown, facts, full description |
-| `commute` | Door-to-door travel time and route distance between two places, by public transport, on foot or by bike |
-| `commute_many` | The same from up to 10 starting points to one destination in one call |
-| `find_kleinanzeigen_location` | Location ids for a place name or postcode |
-| `find_wggesucht_location` | WG-Gesucht city ids for a city name, with state and country |
-| `set_listing_status` | Remember a label and note for an ad |
-| `clear_listing_status` | Delete that label |
-| `list_listing_statuses` | All ads with a label |
-| `account_status` | Whether a session is stored for each site |
-| `account_login` | A single-use link to the page where you upload your session |
-| `account_logout` | Delete the stored session of one site |
-| `list_conversations` | Inbox of your account on one site with unread flags |
-| `get_conversation` | The messages of one conversation, received and sent |
-| `reply_to_conversation` | Send a reply; needs `confirm: true` |
-| `contact_listing` | Send a first message to an ad; needs `confirm: true` |
+| `search_listings` | Returns result cards from one, two or all three sites |
+| `get_listing` | Returns one ad with its costs, facts and full description |
+| `commute` | Returns the door-to-door time and route distance between two places by public transport, on foot or by bike |
+| `commute_many` | Does the same for up to 10 starting points and one destination |
+| `find_kleinanzeigen_location` | Returns Kleinanzeigen location ids for a place name or postcode |
+| `find_wggesucht_location` | Returns WG-Gesucht city ids for a city name, with state and country |
+| `find_immoscout_location` | Returns ImmoScout24 geocodes for a city, district or postcode |
+| `set_listing_status` | Saves a label and a note for an ad |
+| `clear_listing_status` | Deletes that label |
+| `list_listing_statuses` | Lists every ad that has a label |
+| `account_status` | Shows which sites have a stored session and what each one can do |
+| `account_login` | Returns a single-use link to the page that connects one site |
+| `account_logout` | Deletes the stored session of one site |
+| `list_conversations` | Returns the inbox of your account on one site, with unread flags |
+| `get_conversation` | Returns the messages of one conversation, received and sent |
+| `reply_to_conversation` | Sends a reply, and only with `confirm: true` |
+| `contact_listing` | Sends a first message to an ad, and only with `confirm: true` |
 
 ### `search_listings`
 
-A site is searched when its location id is given. Every filter is optional and unset by default.
+The tool searches each site whose location you give. Every filter is optional.
 
-| Parameter | Default | Kleinanzeigen | WG-Gesucht |
-| --- | --- | --- | --- |
-| `kleinanzeigen_location_id` | none | required for this site | |
-| `wggesucht_city_id` | none | | required for this site |
-| `radius_km` | none | yes | ignored |
-| `price_min`, `price_max` | none | yes | yes |
-| `size_min_m2` | none | yes | yes |
-| `rooms_min`, `rooms_max` | none | yes | yes |
-| `furnished` | none | yes | yes |
-| `lease` (`any`, `permanent`, `temporary`) | `any` | ignored | yes |
-| `property_types` (`flat`, `one_room_flat`, `shared_room`, `house`) | `flat`, `one_room_flat` | flats only | yes |
-| `keyword` | none | yes | ignored |
-| `seller_type` (`any`, `private`, `commercial`) | `any` | yes | ignored |
-| `sort` (`newest`, `price_asc`) | `newest` | yes | yes |
-| `pages` (1 to 5) | 1 | yes | yes |
-| `only_new` | `false` | yes | yes |
-| `exclude_keywords` | none | title | title and advertiser |
+| Parameter | Default | Kleinanzeigen | WG-Gesucht | ImmoScout24 |
+| --- | --- | --- | --- | --- |
+| `kleinanzeigen_location_id` | none | required for this site | | |
+| `wggesucht_city_id` | none | | required for this site | |
+| `immoscout_geocode` | none | | | required for this site, e.g. `/de/berlin/berlin` |
+| `radius_km` | none | yes | ignored | ignored |
+| `price_min`, `price_max` | none | yes | yes | yes, on the total rent |
+| `size_min_m2` | none | yes | yes | yes |
+| `rooms_min`, `rooms_max` | none | yes | yes | yes |
+| `furnished` | none | yes | yes | ignored |
+| `lease` (`any`, `permanent`, `temporary`) | `any` | ignored | yes | ignored |
+| `property_types` (`flat`, `one_room_flat`, `shared_room`, `house`) | `flat`, `one_room_flat` | flats only | yes | flats only |
+| `keyword` | none | yes | ignored | ignored |
+| `seller_type` (`any`, `private`, `commercial`) | `any` | yes | ignored | ignored |
+| `sort` (`newest`, `price_asc`) | `newest` | yes | yes | yes |
+| `pages` (1 to 5) | 1 | yes | yes | yes |
+| `only_new` | `false` | yes | yes | yes |
+| `exclude_keywords` | none | title | title and advertiser | title and advertiser |
 
-The result holds `listings`, `excluded_count` and one report per site in `sites`. A report lists the filters that site could not apply in `notes`. When one site fails, its report carries `error_kind` (`captcha`, `blocked` or `error`) and the other site's cards are still returned. The call fails only when every site fails.
+The result holds `listings`, `excluded_count` and one report per site in `sites`. A report's `notes` name the filters that site could not apply. When a site fails, its report carries `error_kind` (`captcha`, `blocked` or `error`), and the cards from the other sites still come back. The call fails only when every site fails.
 
-Each card has `is_new`: true when no earlier search with the same key returned the ad.
+Each card has `is_new`, which is true when no earlier search with the same key returned the ad.
+
+An ImmoScout24 card with `contact: "plus_only"` belongs to an advertiser who accepts messages only from paying MieterPlus members. `contact_listing` still tries it, and ImmoScout24 refuses the send when the account is not a member.
 
 ### `get_listing`
 
-Takes the ad URL. Returns `source`, `address`, `coordinates`, `photos`, `costs` (`headline_price_eur`, `cold_rent_eur`, `warm_rent_eur`, `extra_costs_eur`, `heating_costs_eur`, `other_costs_eur`, `deposit_eur`, `buyout_eur`), `size_m2`, `rooms`, `furnished`, `available_from`, `available_until`, `fixed_term`, `online_viewing`, `posted`, `features`, `details`, `sections`, `description`, `seller` (`name`, `kind`, `member_since`, `ads_online`, `badges`), `unavailable` and the stored `status`.
+The tool takes the ad URL and returns `source`, `address`, `coordinates`, `photos`, `costs` (`headline_price_eur`, `cold_rent_eur`, `warm_rent_eur`, `extra_costs_eur`, `heating_costs_eur`, `other_costs_eur`, `deposit_eur`, `buyout_eur`), `size_m2`, `rooms`, `furnished`, `available_from`, `available_until`, `fixed_term`, `online_viewing`, `posted`, `features`, `details`, `sections`, `description`, `seller` (`name`, `kind`, `member_since`, `ads_online`, `badges`), `contact`, `unavailable` and the saved `status`.
 
-A field the ad does not state is null. The two sites publish different fields, so read `description` as well.
+A field the ad does not state is null. The sites publish different fields, so read `description` too. On ImmoScout24 a deposit written as words, such as "drei Nettokaltmieten", stays null and appears only in `sections`.
 
 ### Data sources
 
 | Site | Search | Single ad | `source` |
 | --- | --- | --- | --- |
-| Kleinanzeigen | JSON interface of the Android app (`api.kleinanzeigen.de`) | the same interface | `app_api` |
-| WG-Gesucht | HTML result pages | public JSON (`/api/public/offers/<id>`) | `json_api` |
+| Kleinanzeigen | the Android app's JSON API on `api.kleinanzeigen.de` | the same API | `app_api` |
+| WG-Gesucht | HTML result pages | public JSON at `/api/public/offers/<id>` | `json_api` |
+| ImmoScout24 | the Android app's JSON API on `api.mobile.immobilienscout24.de` | the same API | `app_api` |
 
-When a JSON source fails, the HTML page is read instead: the ad then has `source: "website"` and fewer fields, and a search says so in the site's `notes`. A block (HTTP 403 or 429) is reported and not retried on the website.
+When a JSON source fails, the Worker reads the HTML page instead. The ad then has `source: "website"` and fewer fields, and a search says so in the site's `notes`. The Worker reports a block (HTTP 403 or 429) and does not retry.
 
-The Kleinanzeigen interface has no public key of its own. Requests carry the client credentials that are built into the Android app and identify as that app, with no user account. Kleinanzeigen can change or close this at any time. When it answers HTTP 426, set `KA_APP_VERSION` in `wrangler.jsonc` to the current app version. The furnished filter and the size and room ranges are applied by this interface; on the website fallback `furnished: true` becomes the keyword `moebliert`.
+Neither app API has a public key. Requests carry the client credentials built into each Android app, identify as that app and use no user account. Either site can change or close its API at any time. When Kleinanzeigen answers HTTP 426, set `KA_APP_VERSION` in `wrangler.jsonc` to the current app version.
 
-`coordinates` is what the site gives for the ad. When the advertiser hides the street it is the centre of the postcode area.
+On Kleinanzeigen the app API filters furnished flats, size and rooms. If the Worker falls back to the website, `furnished: true` becomes the search word `moebliert`. ImmoScout24 has no furnished filter, so `get_listing` sets `furnished` only when the ad says "möbliert".
+
+`coordinates` comes from the site. When the advertiser hides the street, it is the centre of the postcode area.
 
 ### `commute`
 
 | Parameter | Default | Meaning |
 | --- | --- | --- |
-| `origin`, `destination` | required | Address with postcode and city, a named place, or `latitude,longitude` such as the `coordinates` of `get_listing` |
+| `origin`, `destination` | required | An address with postcode and city, a named place, or `latitude,longitude`, such as the `coordinates` from `get_listing` |
 | `mode` | `transit` | `transit`, `walk` or `bike` |
 | `time` | `08:00` | Local time in Germany |
 | `time_is` | `departure` | `departure` or `arrival` |
 | `dates` | next weekday | Up to three dates, `YYYY-MM-DD` |
 
-Returns the fastest connection per date with its legs, transfers, walking metres, minutes door to door and `distance_km`, the length of the route actually travelled. A transit leg's length is measured along the path the provider returns for it, and `distance_km` is null when a leg has no path. `fastest_minutes` and the top-level `distance_km` describe the fastest connection over all dates. A transit search answers with the walk (`kind: "walk"`) when walking the whole way is faster. `walk` and `bike` return the routed path along streets up to two hours long and ignore `time` and `dates`. `replacement_bus` is true when a bus runs under a rail line's name or is marked as replacement service, and null when the provider gives no line names. `source` names the provider that answered and `failed_providers` lists the ones tried before it. Answers are cached in Workers KV for 24 hours.
+The tool returns the fastest connection for each date. Each connection lists its legs, transfers, walking metres, minutes door to door and `distance_km`, the length of the route actually travelled. The Worker measures a transit leg along the path the provider returns for it. When a leg has no path, `distance_km` is null. `fastest_minutes` and the top-level `distance_km` describe the fastest connection across all dates.
 
-`commute` uses [Transitous](https://transitous.org), a community service for open-source, non-commercial projects. It covers all of Germany from the DELFI timetable feed. Set `FLATSEARCH_CONTACT` to your project page; it is added to the `User-Agent`. More than about 720 routing requests a day need prior agreement with its operators. The tool returns Transitous' attribution in `attribution`.
+A transit search returns the walk, marked `kind: "walk"`, when walking the whole way is faster. `walk` and `bike` return a street route of up to two hours and ignore `time` and `dates`. `replacement_bus` is true when a bus runs under a rail line's name or is marked as a replacement service, and null when the provider gives no line names. `source` names the provider that answered, and `failed_providers` lists those tried before it. The Worker keeps each answer in Workers KV for 24 hours.
+
+The routing comes from [Transitous](https://transitous.org), a community service for open-source, non-commercial projects. It covers all of Germany from the DELFI timetable feed. Set `FLATSEARCH_CONTACT` to your project page, and the Worker adds it to the `User-Agent`. More than about 720 routing requests a day need the operators' agreement first. The tool returns Transitous' attribution in `attribution`.
 
 ### `commute_many`
 
@@ -146,47 +155,66 @@ Returns the fastest connection per date with its legs, transfers, walking metres
 | `time`, `time_is` | `08:00`, `departure` | Used by `transit` only |
 | `date` | next weekday | One date, used by `transit` only |
 
-Returns one entry per origin in the order given, each with `minutes`, `distance_km`, `walking_m`, `transfers`, `legs` and `kind`. An origin that cannot be located or routed carries an `error` and the others are still answered. `walk` and `bike` send one street-routing request for all origins. `transit` sends one request per origin that is not in the cache, 300 ms apart, and shares its cache with `commute`.
+The tool returns one entry per origin, in the order given, each with `minutes`, `distance_km`, `walking_m`, `transfers`, `legs` and `kind`. An origin the provider cannot find or route gets an `error`, and the other origins still get answers. `walk` and `bike` send one street-routing request for all origins. `transit` sends one request per origin that is not cached, 300 ms apart, and shares its cache with `commute`.
 
-Use these two tools for every distance or travel time. The straight line between two map pins says little about the way on foot.
+Take every distance and travel time from these two tools. A straight line between two map pins can be far shorter than the real way.
 
-## Your own account
+## Your own accounts
 
-Both sites are signed in to with Google, which cannot be scripted, so connecting an account is a one-time step in your own browser. The sign-in pages above offer it right away. To connect or reconnect later:
+`account_login` returns a link of the form `https://flatsearch.alwinpaul.me/account/<token>`. The link works once and expires after 10 minutes. The sign-in pages show the same setup pages, so you need `account_login` only to connect a site later or to reconnect it.
 
-1. Call `account_login` for the site. It returns a link of the form `https://flatsearch.alwinpaul.me/account/<token>`, valid for 10 minutes and usable once.
-2. Sign in on the site in your browser, export its cookies with the [EditThisCookie (V3)](https://chromewebstore.google.com/detail/editthiscookie-v3/ojfebgpkimhlhcblbalbfjblapadhbol) Chrome extension (icon, then Export), open the link and upload the JSON file.
-3. The Worker reads the session from the file and finds your user id itself. No password, token or code passes through the model.
+**Secure browser window.** The first button on the page is "Sign in in a secure browser window". It opens the site's own sign-in page in a browser that runs on the flatsearch server only for this sign-in and shows it in your tab. Sign in as usual, with Google if you use it. The window notices when you are signed in, and "I'm signed in" does the same by hand. During an invite sign-up one window covers all three sites as tabs. The window ends when you finish, press Cancel, close the tab, leave it untouched for 3 minutes or reach 20 minutes. Only the session reaches the Worker. If a site shows a robot check in that window and does not let you pass, use the fallback below.
 
-Sessions are stored per key, sealed with AES-GCM under the Worker secret `ACCOUNT_ENC_KEY`, in that key's Durable Object. Changing that secret makes every stored session unreadable. The server holds a copy of your site sessions, so it could act as your accounts if it were ever compromised.
+**Fallback for Kleinanzeigen and WG-Gesucht.** Sign in in your own browser, export the site's cookies with EditThisCookie (V3), open the link and upload the JSON file. The Worker reads the session from the file and finds your user id itself.
 
-WG-Gesucht is read and written the way its website does it: the inbox from `nachrichten.html`, a thread from `nachricht.html?nachrichten-id=<id>`, and sends through `/ajax/conversations.php` with the form token the site embeds in its pages. Times are the site's relative text ("vor 4 Stunden"). Kleinanzeigen uses the app's messaging gateway (`gateway.kleinanzeigen.de`). Its access token lasts about an hour, and the Worker renews it from `www.kleinanzeigen.de/m-access-token.json` with the uploaded cookies, as the website does. A background job runs every 30 minutes for each key with a stored session: it renews the Kleinanzeigen token before it expires and loads the WG-Gesucht inbox, so neither session sits idle. Both sites need a new upload only when the site itself ends the session.
+**ImmoScout24.** Below the browser button the page offers two more ways to connect, and you can use both.
+
+1. Type your ImmoScout24 email and password. The Worker signs in once on ImmoScout24's own sign-in server, the way the Android app does, and keeps only the app's access and refresh tokens. It uses the password for that one request and never stores or logs it. If ImmoScout24 sends you an email or SMS code, the page asks for it next. This way gives every account tool.
+2. Upload the site's cookies, as for the other two sites. Use this if you sign in to ImmoScout24 with Google or Apple and have no password. It gives the inbox and replies but not `contact_listing`, because ImmoScout24 lets only the app token start a conversation. You can set a password with "Passwort vergessen" and then use the first way.
+
+`account_status` reports what each ImmoScout24 session can do in `messaging`, `first_contact` and `sign_in`. For Kleinanzeigen and WG-Gesucht it also reports `ends_on`, the day the stored session cookies run out.
+
+No password, token or code ever passes through the model. You type the ImmoScout24 password on the setup page only.
+
+The Worker seals each session with AES-GCM under a key derived from the Worker secret `ACCOUNT_ENC_KEY` and stores it in that label's Durable Object. Changing the secret makes every stored session unreadable. The server holds a copy of your site sessions, so anyone who broke into it could act as your accounts.
+
+### How the Worker talks to each site
+
+WG-Gesucht answers its own JSON messaging API with 401 for a website session, so the Worker uses the website. It reads the inbox from `nachrichten.html`, a thread from `nachricht.html?nachrichten-id=<id>`, and sends through `/ajax/conversations.php` with the form token those pages embed. Times are the site's relative text, such as "vor 4 Stunden".
+
+Kleinanzeigen messaging uses the app's gateway, `gateway.kleinanzeigen.de`. A first message goes to `api.kleinanzeigen.de`, as in the app. The access token lasts about an hour. The Worker renews it from `www.kleinanzeigen.de/m-access-token.json` with the uploaded cookies, the same call the website makes.
+
+ImmoScout24 reads the inbox and sends replies through the website's message API with the uploaded cookies, and falls back to the app token when no cookies work. A first contact always uses the app token.
+
+Every 30 minutes, each label with a stored session runs a keepalive. It renews the Kleinanzeigen token before it expires, loads the WG-Gesucht inbox and loads one ImmoScout24 inbox row, refreshing the app token first when it has expired. You upload again only when a site ends the session itself.
 
 ### Rules the tools enforce
 
-- `reply_to_conversation` and `contact_listing` send only with `confirm: true`. Their descriptions tell the model to show you the exact text and the recipient and to wait for your approval first.
-- The same text is not sent twice to the same conversation or ad within 24 hours.
+- `reply_to_conversation` and `contact_listing` send only with `confirm: true`. Their descriptions tell the model to show you the exact text and the recipient and to wait for your approval.
+- The tools refuse to send the same text to the same conversation or ad twice within 24 hours.
 - A message is 1 to 5,000 characters of plain text.
-- Names, ad titles and message text come from other people. They are returned with invisible characters removed and marked as untrusted.
-- Redirects are not followed. A redirect, a captcha, a bot check or a rate limit stops the call with an error. Nothing here solves or bypasses one.
-- When the network fails during a send, the tool reports that the outcome is unknown instead of retrying.
-- Some Kleinanzeigen flat ads ask for more than a text (salutation, name, employment, income). `contact_listing` then sends nothing and lists the fields; give the values in `contact_fields`. It never invents them.
+- Names, ad titles and messages come from other people. The tools remove invisible characters from them and mark them as untrusted.
+- The Worker does not follow redirects. A redirect, a captcha, a bot check or a rate limit ends the call with an error, and nothing here solves or bypasses one.
+- When the network fails during a send, the tool reports that the outcome is unknown and does not retry.
+- Some Kleinanzeigen flat ads ask for more than a message, such as salutation, name, employment or income. `contact_listing` then sends nothing and lists the fields, and you give the values in `contact_fields`. It never invents them. On ImmoScout24, `contact_fields` can add name, salutation, phone and address to a first contact.
 
 ## Prompts and resources
 
-- Prompt `screen_listings(criteria, listing_urls)`: judge ads against criteria you type in.
-- Prompt `find_flats(criteria, kleinanzeigen_location_id, wggesucht_city_id)`: search, read and report.
-- Resource `flatsearch://guide/locations`: how to find location ids.
+- The prompt `screen_listings(criteria, listing_urls)` judges ads against the criteria you type.
+- The prompt `find_flats(criteria, kleinanzeigen_location_id, wggesucht_city_id, immoscout_geocode)` searches, reads and reports.
+- The resource `flatsearch://guide/locations` explains how to find location ids.
 
 ## Finding location ids
 
-**Kleinanzeigen.** Call `find_kleinanzeigen_location`, or search on kleinanzeigen.de with a place selected and read the URL: in `c203l3331r10` the number after `l` is the location id (3331 is Berlin, 9409 is Hamburg).
+**Kleinanzeigen.** Call `find_kleinanzeigen_location`. By hand, search on kleinanzeigen.de with a place selected and read the URL. In `c203l3331r10` the number after `l` is the location id. Berlin is 3331 and Hamburg is 9409.
 
-**WG-Gesucht.** Call `find_wggesucht_location` with a city name. It reads the site's own city lookup (`/api/location/cities/names/<name>`), returns each match with its state and country, and caches the answer for 30 days. By hand, search for the city on wg-gesucht.de and read the URL: in `wohnungen-in-Berlin.8.2.1.0.html` the first number is the city id (8 is Berlin, 55 is Hamburg, 22 is Cottbus).
+**WG-Gesucht.** Call `find_wggesucht_location` with a city name. It asks the site's own city lookup, `/api/location/cities/names/<name>`, and caches each answer for 30 days. By hand, search for the city on wg-gesucht.de and read the URL. In `wohnungen-in-Berlin.8.2.1.0.html` the first number is the city id. Berlin is 8, Hamburg is 55 and Cottbus is 22.
+
+**ImmoScout24.** Call `find_immoscout_location` with a city, district or postcode. Its `geopath` is the geocode. Berlin is `/de/berlin/berlin`.
 
 ## Deploy
 
-Needs Node.js 22 or newer and a Cloudflare account.
+You need Node.js 22 or newer and a Cloudflare account.
 
 ```sh
 cd worker
@@ -198,9 +226,9 @@ npx wrangler d1 create flatsearch-db                   # prints the database id
 cp wrangler.example.jsonc wrangler.jsonc
 ```
 
-Put both ids into `wrangler.jsonc`. Replace `<worker-host>` in `routes` and in `ALLOWED_HOSTS` with a host name in a zone on the same Cloudflare account, for example `flatsearch.example.org`. `wrangler.jsonc` is git-ignored, so account-specific values stay out of the repository.
+Put both ids into `wrangler.jsonc`. In `routes` and `ALLOWED_HOSTS`, replace `<worker-host>` with a host name in a zone on the same Cloudflare account, for example `flatsearch.example.org`. Git ignores `wrangler.jsonc`, so your account's values stay out of the repository.
 
-The example serves the Worker on a custom domain only and turns the `workers.dev` address off (`"workers_dev": false`). Zone rules such as the WAF rule below apply to a custom domain and not to `workers.dev`. Without a zone, delete `routes`, set `"workers_dev": true` and put `flatsearch.<your-subdomain>.workers.dev` into `ALLOWED_HOSTS`; the Worker's own throttle still applies.
+The example serves the Worker on a custom domain only and turns off the `workers.dev` address with `"workers_dev": false`. Zone rules such as the WAF rule below apply to a custom domain but not to `workers.dev`. Without a zone, delete `routes`, set `"workers_dev": true` and put `flatsearch.<your-subdomain>.workers.dev` into `ALLOWED_HOSTS`. The Worker's own throttle still applies.
 
 ```sh
 npm run migrate      # creates the tables in D1
@@ -209,36 +237,67 @@ npm run deploy       # prints the Worker URL
 
 | Variable in `wrangler.jsonc` | Default | Purpose |
 | --- | --- | --- |
-| `ALLOWED_HOSTS` | any | Comma-separated hosts the Worker answers on; other hosts get 421 |
-| `ALLOWED_ORIGINS` | none | Browser origins allowed to call the server; any other `Origin` header gets 403 |
-| `FLATSEARCH_CONTACT` | none | Project page or contact address added to the `User-Agent` of Transitous requests |
+| `ALLOWED_HOSTS` | any | Hosts the Worker answers on, separated by commas. Other hosts get 421. |
+| `ALLOWED_ORIGINS` | none | Browser origins allowed to call the server. Any other `Origin` header gets 403. |
+| `FLATSEARCH_CONTACT` | none | Project page or contact address for the `User-Agent` of Transitous requests |
 | `BROWSER_USER_AGENT` | a desktop Chrome | `User-Agent` sent to the rental sites |
+| `KA_APP_VERSION` | built in | Kleinanzeigen app version the Worker claims to be |
+| `DIAGNOSTIC_KEYS` | none | Labels allowed to call the `diagnostic_*` tools |
 
-The account tools need one secret, `ACCOUNT_ENC_KEY`, which seals the stored site sessions: `npx wrangler secret put ACCOUNT_ENC_KEY`. Store every secret this way, never in `wrangler.jsonc`.
+The account tools need one secret, `ACCOUNT_ENC_KEY`. Set it with `npx wrangler secret put ACCOUNT_ENC_KEY`. Store every secret this way and never in `wrangler.jsonc`.
 
-The server sends no CORS headers, accepts request bodies up to 256 KB (JSON nested at most 32 levels, at most 20 messages in a batch) and answers errors without stack traces. `get_listing` fetches only `https://www.kleinanzeigen.de` and `https://www.wg-gesucht.de`; a redirect to any other host, scheme or port is not followed. Invocation logs are off, so request headers and addresses are not stored; the Worker's own log lines show the key label only.
+The server sends no CORS headers. It accepts request bodies up to 256 KB, JSON nested at most 32 levels deep and at most 20 messages in a batch, and it answers errors without stack traces. `get_listing` fetches only `https://www.kleinanzeigen.de`, `https://www.wg-gesucht.de` and ImmoScout24's app API, and it does not follow a redirect to any other host, scheme or port. Invocation logs are off, so Cloudflare stores no request headers or addresses. The Worker's own log lines show only the label.
 
-Ad text is written by strangers and reaches your model through the tool results. The server marks it as untrusted in its instructions and schemas and removes invisible characters, but the model on your side decides what to do with it.
+Strangers write the ad text, and it reaches your model through the tool results. The server marks it as untrusted and removes invisible characters, but the model on your side decides what to do with it.
+
+## Sign-in browser on the VPS
+
+The secure browser window needs a small service next to the Worker. Its code is in `vps/`, and it is optional: without the var `LOGIN_BROWSER_URL` and the secret `LOGIN_BROKER_HMAC` the setup page shows only the upload and the email sign-in.
+
+| Part | What it does |
+|---|---|
+| `fs-tunnel` | cloudflared tunnel for the viewer host, so the server opens no port |
+| `fs-broker` | Rust service: viewer page, ticket check, VNC proxy, allowlist proxy, hand-over to the Worker |
+| `fsb-ctl` | Root launcher behind a unix socket. It starts and removes one container per sign-in, so no container holds the Docker socket |
+| `fsb-slot@<id>` | One Chrome under Xvnc per user session, with Chrome's own sandbox on |
+| `fsb-firewall`, `fsb.slice` | Firewall rules and the memory and CPU cap for all of it |
+
+Set it up as root on the server:
+
+```sh
+rsync -a --exclude target vps/ <server>:/opt/flatsearch-login/src/
+ssh <server> 'cd /opt/flatsearch-login/src && sh host/install.sh'
+```
+
+The installer runs `cargo clippy` and `cargo test` in Docker, builds the images and installs the systemd units. It starts the two services once these root-only files exist in `/etc/flatsearch-login/`, both with mode 0400:
+
+- `broker.env` with `FSB_BROKER_KEY` (from `node scripts/keys.mjs add login-broker`) and `FSB_HMAC` (the same value as the Worker secret `LOGIN_BROKER_HMAC`).
+- `tunnel.env` with `TUNNEL_TOKEN` of a Cloudflare tunnel whose public hostname points at `http://fs-broker:8080`.
+
+No browser runs while nobody signs in. Every sign-in gets its own container, and the container is removed when the sign-in ends for any reason, including a crash of the broker. `docker ps -a --filter label=fsb` shows the running sign-ins and is empty otherwise. `/usr/local/lib/flatsearch-login/fsb-verify` checks from inside the containers that the host, other Docker networks and private ranges cannot be reached. `node --openssl-legacy-provider vps/tests/lifecycle.mjs <scenario>` runs the lifecycle tests against the live service.
+
+The service never solves or avoids a robot check and uses no stealth settings. The person at the window does every step of the sign-in.
 
 ## Edge rule
 
-A request without a well-formed key still counts against the free plan's daily Worker requests. On a custom domain a WAF custom rule (Security, WAF, Custom rules; free plan) stops such requests before they reach the Worker, while letting the sign-in, join and upload pages and the keyless `/mcp` discovery request through:
+A request without a well-formed key still counts against the free plan's daily Worker requests. On a custom domain, a WAF custom rule (Security, WAF, Custom rules, free plan) blocks such requests before they reach the Worker. It lets through the sign-in, join and setup pages, the OAuth endpoints and keyless MCP requests that start a sign-in.
 
 ```
 (http.host eq "<worker-host>"
  and not starts_with(http.request.uri.path, "/account/")
  and not starts_with(http.request.uri.path, "/join/")
  and not starts_with(http.request.uri.path, "/authorize/finish/")
+ and not starts_with(http.request.uri.path, "/.well-known/oauth-protected-resource/mcp/i/")
  and not http.request.uri.path in {"/authorize" "/token" "/register" "/.well-known/oauth-protected-resource" "/.well-known/oauth-protected-resource/mcp" "/.well-known/oauth-authorization-server"}
- and not (http.request.uri.path eq "/mcp" and ssl and not any(http.request.headers.names[*] == "authorization"))
+ and not ((http.request.uri.path eq "/mcp" or starts_with(http.request.uri.path, "/mcp/i/")) and ssl and not any(http.request.headers.names[*] == "authorization"))
  and (not ssl or not ((starts_with(lower(http.request.headers["authorization"][0]), "bearer fsk_") or starts_with(lower(http.request.headers["authorization"][0]), "bearer fso_")) and len(http.request.headers["authorization"][0]) eq 54)))
 ```
 
-Action: Block. Requests with a malformed key then get Cloudflare's 403; a keyless `/mcp` request gets the Worker's 401, which tells the client where to sign in.
+Set the action to Block. A request with a malformed key then gets Cloudflare's 403. A keyless MCP request gets the Worker's 401, which tells the client where to sign in.
 
 ## Keys
 
-Run these in `worker/`, logged in to the same Cloudflare account:
+Run these in `worker/`, logged in to the same Cloudflare account.
 
 ```sh
 npm run keys -- add <label>         # prints the key once
@@ -246,42 +305,44 @@ npm run keys -- list
 npm run keys -- revoke <label>
 ```
 
-A key is 32 random bytes with the prefix `fsk_`. D1 stores only a salted SHA-256 hash, and the Worker compares in constant time. A change applies to the next request. Logs show the label, never the key.
+A key is 32 random bytes with the prefix `fsk_`. D1 stores only a salted SHA-256 hash, and the Worker compares hashes in constant time. A change applies from the next request. Logs show the label and never the key.
 
 ## Invites
 
-Friends do not get a key. They sign in through the browser with an invite, and the Worker creates their label itself.
+Friends sign in through the browser with an invite instead of a key, and the Worker creates their label.
 
 ```sh
 npm run keys -- invite create                     # one use, 7 days; prints an fsi_ code once
 npm run keys -- invite create --uses 5 --expires 30
-npm run keys -- invite create --label <label>     # sign in again to an existing label
+npm run keys -- invite create --label <label>     # signs in again to an existing label
 npm run keys -- invite list
 npm run keys -- invite revoke <id>
 ```
 
-Send the person the join link `https://<worker-host>/join/<code>`. It shows the add steps for each client and remembers the invite, so the sign-in page asks only for a name. `revoke <label>` also ends every token that label signed in with. The owner of this server creates join links from Telegram with the Hermes command `/invite_flatsearch [uses] [days]`.
+Send the person the join link `https://<worker-host>/join/<code>`. The page shows the add steps for each client and gives them an address that carries the invite, so the sign-in page asks only for a name. The Worker uses up a code when it accepts the name. If the person closes the browser after that, create a new code with `--label <their label>`. `revoke <label>` also ends every token that label signed in with.
+
+The owner of this server creates join links from Telegram with the Hermes command `/invite_flatsearch [uses] [days]`.
 
 ## Free plan limits
 
-| Limit | Free plan | A two-page search on both sites |
+| Limit | Free plan | A two-page search on Kleinanzeigen and WG-Gesucht |
 | --- | --- | --- |
 | Subrequests per invocation | 50 | about 10: 4 or 5 pages, the rest D1 and KV |
-| CPU time, Worker | 10 ms | about 1 ms: it checks the key and hands over |
-| CPU time, Durable Object | 30 s | about 40 ms: parsing happens here |
+| CPU time, Worker | 10 ms | about 1 ms to check the key and hand over |
+| CPU time, Durable Object | 30 s | about 40 ms, mostly parsing |
 | KV writes per day | 1,000 | one per new commute answer |
 
-Parsing two result pages takes more than the 10 ms a free Worker gets, which is why the Durable Object does that work.
+Parsing two result pages takes more than the 10 ms a free Worker gets, so the Durable Object does the parsing.
 
 ## Fair use
 
-Kleinanzeigen and WG-Gesucht do not offer a public API, and their terms of use restrict automated access. This server is meant for one person's own flat search at the volume a person would produce by hand. You are responsible for how you use it.
+Kleinanzeigen, WG-Gesucht and ImmoScout24 offer no public API, and their terms restrict automated access. This server is for one person's own flat search, at the volume that person would produce by hand. You are responsible for how you use it.
 
-- Requests to a site are spaced 1 to 2 seconds apart and run one at a time.
-- Fetch one or two result pages per search and open only the ads you would read.
-- WG-Gesucht shows a captcha after roughly 25 result pages from one IP address. The server reports this as `error_kind: "captcha"` and stops. It never solves or bypasses a captcha. Open the site in a normal browser and wait before searching again.
-- Do not run it on a schedule tighter than a person would check by hand, and do not redistribute scraped ads.
-- The commute tool uses a free community service. Answers are cached; use it sparingly and follow the provider's usage policy.
+- The Worker spaces requests to a site 1 to 2 seconds apart and runs them one at a time.
+- Fetch one or two result pages per search, and open only the ads you would read.
+- WG-Gesucht shows a captcha after about 25 result pages from one IP address. The server reports `error_kind: "captcha"` and stops. It never solves or bypasses a captcha. Open the site in a normal browser and wait before you search again.
+- Do not search on a schedule tighter than a person would, and do not republish scraped ads.
+- The commute tools use a free community service. The Worker caches its answers, but use it sparingly and follow its usage policy.
 
 ## Development
 
@@ -289,13 +350,18 @@ Kleinanzeigen and WG-Gesucht do not offer a public API, and their terms of use r
 cd worker && npm test && npm run typecheck
 ```
 
-Parser tests run offline against trimmed pages in `worker/test/fixtures`. Personal names, phone numbers and e-mail addresses in those pages are replaced with placeholders.
+The parser tests run offline against trimmed pages in `worker/test/fixtures`. Placeholders replace the personal names, phone numbers and email addresses in those pages.
 
-Layout of `worker/`:
+Files in `worker/`:
 
-- `src/server.ts`: MCP tools, prompts and the resource
-- `src/kleinanzeigen.ts`, `src/wggesucht.ts`, `src/kaApi.ts`: URL building, fetching and parsing, registered in `src/sites.ts`
-- `src/commute.ts`: transit lookups
-- `src/accounts.ts`, `src/accountSites.ts`, `src/accountTools.ts`: inbox, conversations and sending; `src/setup.ts`: the upload page; `src/vault.ts`: sealing
-- `src/auth.ts`, `src/guard.ts`, `src/throttle.ts`, `src/web.ts`: keys, request checks, failed-auth throttle, paced site sessions
-- `migrations/`: the D1 schema; `scripts/keys.mjs`: key management
+- `src/server.ts` registers the MCP tools, prompts and the resource.
+- `src/kleinanzeigen.ts`, `src/kaApi.ts`, `src/wggesucht.ts` and `src/immoscout.ts` build URLs, fetch and parse. `src/sites.ts` registers them.
+- `src/commute.ts` does the travel-time lookups.
+- `src/accounts.ts`, `src/accountSites.ts` and `src/accountTools.ts` handle inboxes, conversations and sending. `src/setup.ts` is the setup page, `src/is24SignIn.ts` is the ImmoScout24 email sign-in and `src/vault.ts` seals sessions.
+- `src/oauth.ts` handles invites, the sign-in page and OAuth tokens.
+- `src/auth.ts`, `src/guard.ts`, `src/throttle.ts` and `src/web.ts` check keys and requests, throttle failed sign-ins and pace the site sessions.
+- `src/diagnostic.ts` holds the checks behind the `diagnostic_*` tools, which `src/accountTools.ts` registers.
+- `src/loginTicket.ts` holds the login tickets and the signed messages of the sign-in browser.
+- `migrations/` holds the D1 schema, and `scripts/keys.mjs` manages keys and invites.
+
+Files in `vps/`: `broker/` (the service and the viewer page in `broker/assets/`), `agent/` (runs inside the browser container), `ctl/` (the root launcher), `common/` (shared types), `docker/browser/` (image files, Chrome policy, seccomp profile) and `host/` (systemd units, firewall, installer).

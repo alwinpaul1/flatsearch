@@ -1,0 +1,19 @@
+[Unit]
+Description=flatsearch sign-in tunnel (cloudflared)
+After=docker.service fsb-firewall.service network-online.target
+Requires=docker.service fsb-firewall.service
+Wants=network-online.target
+
+[Service]
+EnvironmentFile=/etc/flatsearch-login/tunnel.env
+ExecStartPre=-/usr/bin/docker rm -f fs-tunnel
+ExecStart=/usr/bin/docker run --rm --name fs-tunnel --label flatsearch=tunnel --cgroup-parent=fsb.slice \
+  --network fsb-edge --read-only --cap-drop ALL --security-opt no-new-privileges \
+  --user 65532:65532 --pids-limit 128 --memory 128m --memory-swap 128m --cpus 1 \
+  -e TUNNEL_TOKEN --log-driver none fsb-cloudflared tunnel --no-autoupdate --loglevel warn run
+Restart=always
+RestartSec=5
+TimeoutStopSec=20
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content">
+<meta name="robots" content="noindex">
+<meta name="color-scheme" content="light dark">
+<title>flatsearch sign-in</title>
+<link rel="stylesheet" href="/assets/viewer.css">
+</head>
+<body class="viewer">
+<header class="strip">
+  <span class="brand"><svg class="logo" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 15 16 5l12 10"/><path d="M7.5 13v13h17V13"/><circle cx="15.25" cy="18.75" r="3.25"/><path d="m17.75 21.25 2.75 2.75"/></svg><b>flatsearch</b><span class="what">sign-in</span></span>
+  <nav id="tabs" class="tabs" aria-label="Sites"></nav>
+  <span class="actions">
+    <button id="signed" class="solid" type="button" hidden>I'm signed in</button>
+    <button id="skip" type="button" hidden>Skip</button>
+    <button id="paste" type="button" hidden>Paste</button>
+    <button id="keys" type="button" hidden>Keyboard</button>
+    <button id="leave" type="button">Cancel</button>
+  </span>
+</header>
+<p id="notice" class="notice" role="status" hidden></p>
+<main id="screen" class="screen"></main>
+<section id="panel" class="panel" aria-live="polite">
+  <div class="card">
+    <div class="state"><span id="dot" class="dot wait" aria-hidden="true"></span><h1 id="heading">Opening your sign-in window</h1></div>
+    <p id="text">This takes a few seconds.</p>
+    <ul id="list" class="list" hidden></ul>
+    <a id="onward" class="button solid" href="/" hidden>Continue</a>
+    <button id="back" class="button" type="button" hidden>Back to the setup page</button>
+  </div>
+</section>
+<textarea id="typing" class="typing" autocapitalize="off" autocomplete="off" autocorrect="off" spellcheck="false" aria-label="Type into the sign-in window"></textarea>
+<noscript><p class="noscript">This page needs JavaScript to show the sign-in window. Go back and use the cookie upload instead.</p></noscript>
+<script type="module" src="/assets/viewer.js"></script>
+</body>
+</html>

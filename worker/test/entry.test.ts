@@ -195,3 +195,21 @@ test("setup pages reach the session without following its redirects, so the brow
   expect(s.forwarded).toHaveLength(1);
   expect(s.forwarded[0].redirect).toBe("manual");
 });
+
+test("refused sign-ins on a setup page count in the failed-auth throttle and the marker header never leaves the Worker", async () => {
+  const s = setup();
+  const token = randomBytes(32).toString("base64url");
+  s.env.CACHE = { get: async () => "friend" };
+  s.env.SESSIONS.get = () => ({ fetch: async () => new Response("<p>refused</p>", { status: 400, headers: { "X-Flatsearch-Auth-Failed": "1", "Content-Type": "text/html" } }) });
+  const attempt = () => handle(call({ "Content-Type": "application/x-www-form-urlencoded" }, { path: `/account/${token}`, body: "method=password" }), s.env, s.throttle);
+  for (let count = 0; count < FAILURES_PER_WINDOW; count++) {
+    const refused = await attempt();
+    expect(refused.status).toBe(400);
+    expect(refused.headers.has("X-Flatsearch-Auth-Failed")).toBe(false);
+  }
+  const blocked = await attempt();
+  expect(blocked.status).toBe(429);
+  expect(Number(blocked.headers.get("Retry-After"))).toBeGreaterThan(0);
+  expect((await handle(call({}, { path: `/account/${token}`, method: "GET" }), s.env, s.throttle)).status).toBe(400);
+  expect((await handle(call({ "Content-Type": "application/x-www-form-urlencoded", "CF-Connecting-IP": "198.51.100.9" }, { path: `/account/${token}`, body: "method=password" }), s.env, s.throttle)).status).toBe(400);
+});

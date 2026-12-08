@@ -532,7 +532,7 @@ test("the admin script creates, lists and revokes invites the Worker accepts, an
   expect((await s.mcp(key)).status).toBe(200);
 }, 60_000);
 
-test("with account storage configured, the sign-in walks through both site uploads and binds them to the new label", async () => {
+test("with account storage configured, the sign-in walks through the site steps and binds them to the new label", async () => {
   const s = setup(undefined, SECRET);
   const { body: client } = await s.register();
   const { verifier, challenge } = s.pkce();
@@ -546,7 +546,7 @@ test("with account storage configured, the sign-in walks through both site uploa
   expect(kaPage.status).toBe(200);
   expect(kaPage.headers.get("Content-Security-Policy")).toMatch(/^default-src 'none'; style-src 'sha256-[A-Za-z0-9+/=]+'; form-action 'self' http:\/\/localhost:53124; base-uri 'none'; frame-ancestors 'none'$/);
   expect(kaHtml).toContain("Connect Kleinanzeigen");
-  expect(kaHtml).toContain("Step 1 of 2");
+  expect(kaHtml).toContain("Step 1 of 3");
   expect(kaHtml).toContain("https://chromewebstore.google.com/detail/editthiscookie-v3/ojfebgpkimhlhcblbalbfjblapadhbol");
   expect(kaHtml).toContain("Skip for now");
   expect(kaHtml).toContain("prefers-color-scheme:dark");
@@ -562,11 +562,18 @@ test("with account storage configured, the sign-in walks through both site uploa
   expect(second).toMatch(/^\/account\/[A-Za-z0-9_-]{43}$/);
   expect(second).not.toBe(first);
   expect((await s.send(first)).status).toBe(404);
-  expect(await (await s.send(second)).text()).toContain("Step 2 of 2");
+  expect(await (await s.send(second)).text()).toContain("Step 2 of 3");
 
   const uploaded = await s.upload(second, WG_COOKIES);
   expect(uploaded.status).toBe(303);
-  const finishPath = uploaded.headers.get("Location") as string;
+  const third = uploaded.headers.get("Location") as string;
+  const is24Html = await (await s.send(third)).text();
+  expect(is24Html).toContain("Connect ImmoScout24");
+  expect(is24Html).toContain("Step 3 of 3");
+  expect(is24Html).toContain('type="password"');
+  expect(is24Html).toContain("Skip for now");
+  expect(is24Html).not.toMatch(/<script|<img|<link|\ssrc=/i);
+  const finishPath = (await s.skip(third)).headers.get("Location") as string;
   expect(finishPath).toMatch(/^\/authorize\/finish\/[A-Za-z0-9_-]{43}$/);
   const done = await s.send(finishPath);
   expect(done.status).toBe(303);
@@ -586,14 +593,14 @@ test("with account storage configured, the sign-in walks through both site uploa
   expect([...vault.keys()].filter((key) => key.startsWith("pending"))).toEqual([]);
 });
 
-test("skipping both sites still finishes the sign-in, and account_login works afterwards", async () => {
+test("skipping every site still finishes the sign-in, and account_login works afterwards", async () => {
   const s = setup(undefined, SECRET);
   const seen: string[] = [];
   const { body: client } = await s.register();
   const { verifier, challenge } = s.pkce();
   const accepted = await s.submit(s.query(client.client_id, challenge), "Ben", s.addInvite());
   const done = await s.follow(accepted, (path) => (seen.push(path), s.skip(path)));
-  expect(seen).toHaveLength(2);
+  expect(seen).toHaveLength(3);
   const back = new URL(done.headers.get("Location") as string);
   expect(`${back.origin}${back.pathname}`).toBe(REDIRECT);
   const exchanged = await s.tokenCall({ grant_type: "authorization_code", code: back.searchParams.get("code") as string, code_verifier: verifier, client_id: client.client_id });
@@ -608,6 +615,7 @@ test("a label-bound sign-in only offers the sites that are not connected yet", a
   const s = setup(undefined, SECRET);
   s.addKey("anna");
   s.storageOf("anna").data.set("vault:kleinanzeigen", "sealed");
+  s.storageOf("anna").data.set("vault:immoscout", "sealed");
   const { body: client } = await s.register();
   const accepted = await s.submit(s.query(client.client_id, s.pkce().challenge), "x", s.addInvite({ label: "anna" }));
   const only = accepted.headers.get("Location") as string;

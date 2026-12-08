@@ -1,14 +1,23 @@
-import { cookiesFromExport, kaFetchUserId, kaStateFromImport, wgSessionFromCookies, IS24_HOST, IS24_SSO_HOST, KA_HOST, WG_HOST, type Fetcher, type Is24State, type KaState, type WgState } from "./accountSites";
+import { cookiesFromExport, is24VerifyCookies, kaFetchUserId, kaStateFromImport, wgSessionFromCookies, IS24_HOST, IS24_SSO_HOST, KA_HOST, WG_HOST, type BrowserIdentity, type Fetcher, type Is24State, type KaState, type WgState } from "./accountSites";
+import { is24SignInCode, is24SignInStart, SignInRefused, type Is24SignInPending, type Is24SignInResult } from "./is24SignIn";
 import type { SiteName } from "./sites";
 import { SiteError } from "./web";
 
 export const LINK_TTL_SECONDS = 600;
+export const BROWSER_LINK_TTL_SECONDS = 1500;
+const MAX_CHAIN_STEPS = 5;
+export const MAX_BROWSER_STARTS = 10;
 export const ONBOARDING_TTL_SECONDS = 1800;
 export const MAX_ATTEMPTS = 5;
 export const TOKEN_PATTERN = /^[A-Za-z0-9_-]{43}$/;
+const ACCOUNT_PATH = "/account/";
 const MAX_FORM_BYTES = 32 * 1024;
 const MAX_UPLOAD_BYTES = 256 * 1024;
 const FIELD_LIMIT = 9000;
+const MAX_EMAIL_CHARS = 254;
+const MAX_PASSWORD_CHARS = 1024;
+const EMAIL_PATTERN = /^[^\s@]{1,64}@[^\s@]{1,190}$/;
+export const AUTH_FAILED_HEADER = "X-Flatsearch-Auth-Failed";
 
 export type LoginSite = SiteName;
 
@@ -32,6 +41,8 @@ export interface Pending {
   onward?: string;
   formTarget?: string;
   step?: string;
+  signIn?: Is24SignInPending;
+  browserStarts?: number;
 }
 
 export interface Onboarding {
@@ -55,8 +66,21 @@ export interface SetupDeps {
   kaVersion?: string;
   saveWg(state: WgState): Promise<void>;
   saveKa(state: KaState): Promise<void>;
-  saveIs24(state: Is24State): Promise<void>;
+  saveIs24(patch: Partial<Is24State>): Promise<void>;
+  browser?: BrowserLogin;
 }
+
+export interface BrowserLogin {
+  origin: string;
+  mint(steps: { site: LoginSite; link: string }[], onward?: string): Promise<string>;
+}
+
+export interface CookieSource {
+  userAgent?: string;
+  verified: boolean;
+}
+
+export type ConnectDeps = Pick<SetupDeps, "fetcher" | "now" | "kaVersion" | "saveWg" | "saveKa" | "saveIs24">;
 
 const hex = (bytes: Uint8Array): string => [...bytes].map((b) => b.toString(16).padStart(2, "0")).join("");
 
@@ -75,7 +99,7 @@ export async function lookupLabel(index: LinkIndex, token: string): Promise<stri
   return index.get(`setup:${await hashToken(token)}`);
 }
 
-async function discard(deps: Pick<SetupDeps, "storage" | "index">, hash: string): Promise<void> {
+export async function discard(deps: Pick<SetupDeps, "storage" | "index">, hash: string): Promise<void> {
   await deps.storage.delete(`pending:${hash}`);
   await deps.index.delete(`setup:${hash}`);
 }
@@ -97,40 +121,51 @@ export const escape = (text: string): string => text.replace(/[&<>"']/g, (c) => 
 
 
 const STYLE = `
-:root{color-scheme:light dark;--bg:#f4f4f3;--card:#fff;--field:#fafaf9;--fg:#1a1a19;--soft:#4f4f4c;--muted:#70706c;--line:rgba(26,26,25,.12);--line-strong:rgba(26,26,25,.24);--accent:#1d4ed8;--solid:#1a1a19;--solid-fg:#fff;--bad:#a3261c;--bad-bg:rgba(163,38,28,.07);--good:#22744a;--shadow:0 1px 2px rgba(26,26,25,.05),0 8px 24px rgba(26,26,25,.05)}
-@media (prefers-color-scheme:dark){:root{--bg:#131313;--card:#1c1c1b;--field:#161616;--fg:#ededeb;--soft:#b5b5b0;--muted:#8d8d88;--line:rgba(237,237,235,.1);--line-strong:rgba(237,237,235,.22);--accent:#8eb0ff;--solid:#ededeb;--solid-fg:#161616;--bad:#f1948a;--bad-bg:rgba(241,148,138,.09);--good:#6fc497;--shadow:none}}
+:root{color-scheme:light dark;--bg:#f4f4f3;--card:#fff;--field:#fafaf9;--fg:#1a1a19;--soft:#4f4f4c;--muted:#70706c;--line:rgba(26,26,25,.12);--line-strong:rgba(26,26,25,.24);--accent:#1d4ed8;--solid:#1a1a19;--solid-fg:#fff;--bad:#a3261c;--bad-bg:rgba(163,38,28,.07);--good:#22744a;--good-bg:rgba(34,116,74,.1);--shadow:0 1px 2px rgba(26,26,25,.05),0 8px 24px rgba(26,26,25,.05)}
+@media (prefers-color-scheme:dark){:root{--bg:#141413;--card:#1d1d1b;--field:#161616;--fg:#ededeb;--soft:#b5b5b0;--muted:#8d8d88;--line:rgba(237,237,235,.1);--line-strong:rgba(237,237,235,.22);--accent:#8eb0ff;--solid:#ededeb;--solid-fg:#161616;--bad:#f1948a;--bad-bg:rgba(241,148,138,.09);--good:#6fc497;--good-bg:rgba(111,196,151,.12);--shadow:none}}
 *{box-sizing:border-box}
 html{-webkit-text-size-adjust:100%}
 body{margin:0;min-height:100vh;display:flex;align-items:flex-start;justify-content:center;padding:48px 16px;background:var(--bg);color:var(--fg);font:400 14px/1.5 ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
 main{width:100%;max-width:26rem;background:var(--card);border:1px solid var(--line);border-radius:16px;box-shadow:var(--shadow);padding:32px}
-.top{display:flex;align-items:center;gap:10px;margin-bottom:28px;color:var(--fg)}
+.top{display:flex;align-items:center;gap:12px;margin-bottom:28px;color:var(--fg)}
 .top svg{flex:none;width:30px;height:30px}
 .top b{font-size:24px;line-height:1;font-weight:600;letter-spacing:-.02em}
-h1{margin:0 0 16px;font-size:15px;line-height:1.4;font-weight:500;color:var(--soft)}
+h1{margin:0 0 16px;font-size:16px;line-height:1.4;font-weight:600;color:var(--fg)}
 .mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:13px}
 label{display:block;margin:0 0 8px;font-weight:500;color:var(--fg);font-size:14px}
-label .mono{display:block;margin-top:2px;font-weight:400;color:var(--muted)}
+label .hint{display:block;margin-top:4px;font-weight:400;font-size:13px;color:var(--muted)}
 input{display:block;width:100%;padding:10px 12px;border:1px solid var(--line-strong);border-radius:10px;background:var(--field);color:var(--fg);font:400 13px/1.4 ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;cursor:pointer;transition:border-color .15s ease}
 input:hover{border-color:var(--muted)}
-input[type=text]{cursor:text}
+input[type=text],input[type=email],input[type=password]{cursor:text}
 .field{margin:0 0 16px}
 .lead{margin:0 0 20px;color:var(--soft);font-size:13px;overflow-wrap:anywhere}
 input::file-selector-button{margin-right:12px;padding:6px 12px;border:1px solid var(--line-strong);border-radius:8px;background:var(--card);color:var(--fg);font:inherit;cursor:pointer}
 button{display:flex;align-items:center;justify-content:center;width:100%;min-height:44px;margin-top:16px;padding:10px 20px;border-radius:10px;border:1px solid transparent;background:var(--solid);color:var(--solid-fg);font:500 14px/1.4 ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;cursor:pointer;transition:opacity .15s ease}
 button:hover{opacity:.88}
-button.quiet,a.quiet{margin-top:10px;border-color:var(--line-strong);background:transparent;color:var(--fg)}
-a.quiet{display:flex;align-items:center;justify-content:center;min-height:44px;margin-top:20px;padding:10px 20px;border:1px solid var(--line-strong);border-radius:10px;font-weight:500;text-decoration:none}
+button.quiet,a.quiet{margin-top:12px;border-color:var(--line-strong);background:transparent;color:var(--fg)}
+a.quiet{display:flex;align-items:center;justify-content:center;min-height:44px;margin-top:12px;padding:10px 20px;border:1px solid var(--line-strong);border-radius:10px;font-weight:500;text-decoration:none}
 :focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .notice{margin:0 0 20px;padding:12px 16px;border-radius:10px;border:1px solid var(--bad);background:var(--bad-bg);color:var(--bad);font-size:13px;font-weight:500;overflow-wrap:anywhere}
-.state{display:flex;align-items:center;gap:10px;margin:0 0 8px}
+.state{display:flex;align-items:center;gap:12px;margin:0 0 8px}
 .state h1{margin:0;color:var(--fg)}
 .dot{flex:none;width:8px;height:8px;border-radius:50%;background:var(--good)}
 .dot.bad{background:var(--bad)}
 .state+p{margin:0;color:var(--soft);font-size:13px}
-.invited{display:flex;align-items:center;gap:10px;color:var(--soft);font-size:13px}
-h2{margin:24px 0 6px;font-size:14px;line-height:1.4;font-weight:600;color:var(--fg)}
-.how{margin:0 0 10px;color:var(--soft);font-size:13px}
+.invited{display:flex;align-items:center;gap:12px;color:var(--soft);font-size:13px}
+h2{margin:24px 0 8px;font-size:14px;line-height:1.4;font-weight:600;color:var(--fg)}
+.how{margin:0 0 8px;color:var(--soft);font-size:13px}
 pre{margin:0;padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:var(--field);color:var(--fg);white-space:pre-wrap;overflow-wrap:anywhere;-webkit-user-select:all;user-select:all}
+.tag{display:inline-block;margin:0 0 12px;padding:2px 12px;border-radius:999px;background:var(--good-bg);color:var(--good);font-size:12px;line-height:1.6;font-weight:600}
+.tag+h2{margin-top:0}
+.gives{margin:0 0 16px;padding:0 0 0 20px;color:var(--soft);font-size:13px}
+.gives li{margin:0 0 4px}
+.alt{margin-top:28px;padding-top:20px;border-top:1px solid var(--line)}
+.or{margin:28px 0 0;padding-top:20px;border-top:1px solid var(--line);font-size:13px;color:var(--muted)}
+.or+h2{margin-top:8px}
+.alt summary{font-size:14px;font-weight:600;color:var(--fg);cursor:pointer;border-radius:6px}
+.alt summary span{display:block;margin:2px 0 0 18px;font-weight:400;font-size:13px;color:var(--muted)}
+.alt[open] summary{margin-bottom:16px}
+.skip{margin-top:20px}
 @media (max-width:480px){body{padding:16px 12px}main{padding:24px 20px;border-radius:14px}}
 @media (prefers-reduced-motion:reduce){*{transition:none}}
 `;
@@ -168,7 +203,7 @@ const gone = (): Promise<Response> => page(404, "Link not valid",
 const TITLES: Record<LoginSite, string> = { kleinanzeigen: "Connect Kleinanzeigen", wggesucht: "Connect WG-Gesucht", immoscout: "Connect ImmoScout24" };
 
 const fileField = (): string =>
-  `<label for="cookies_file">Upload your EditThisCookie (V3) export (.json)<span class="mono">on the site: extension icon, then Export</span></label>`
+  `<label for="cookies_file">Upload your EditThisCookie (V3) export (.json)<span class="hint">On the site, click the extension icon, then Export</span></label>`
   + `<p class="lead">No extension yet? Install <a href="${EXTENSION_URL}" target="_blank" rel="noopener noreferrer">EditThisCookie (V3)</a> from the Chrome Web Store.</p>`
   + `<input id="cookies_file" name="cookies_file" type="file" accept="application/json,.json" required>`;
 
@@ -176,8 +211,75 @@ export const EXTENSION_URL = "https://chromewebstore.google.com/detail/editthisc
 
 export const LOGIN_HOSTS: Record<LoginSite, string> = { kleinanzeigen: "kleinanzeigen.de", wggesucht: "wg-gesucht.de", immoscout: "immobilienscout24.de" };
 
-function form(pending: Pending, error: string): string {
+const skipForm = (pending: Pending): string =>
+  pending.onward === undefined ? "" : `<form class="skip" method="post"><button class="quiet" type="submit" name="skip" value="1">Skip for now</button></form>`;
+
+const SITE_NAMES: Record<LoginSite, string> = { kleinanzeigen: "Kleinanzeigen", wggesucht: "WG-Gesucht", immoscout: "ImmoScout24" };
+
+const browserForm = (site: LoginSite, gives: string): string =>
+  `<p class="tag">Recommended</p><h2>Sign in in a secure browser window</h2>`
+  + `<ul class="gives"><li>${gives}</li>`
+  + `<li>The ${SITE_NAMES[site]} sign-in page opens in a browser that runs on the flatsearch server only for this sign-in. `
+  + `You type your password there, on ${LOGIN_HOSTS[site]} itself. flatsearch keeps only the resulting session.</li></ul>`
+  + `<form method="post"><input type="hidden" name="method" value="browser"><button type="submit">Sign in in a secure browser window</button></form>`;
+
+const chainNote = (pending: Pending): string => (pending.onward?.startsWith(ACCOUNT_PATH)
+  ? " The same window then offers the sites that follow, so you sign in to Google only once." : "");
+
+function is24Form(pending: Pending, notice: string, way: "password" | "cookies", browser: boolean): string {
+  const lead = pending.onward === undefined ? ""
+    : `<p class="lead">${escape(pending.step ?? "")}${pending.step ? ". " : ""}Optional. To do it later, skip this step and ask your assistant for account_login.</p>`;
+  const first = browser
+    ? browserForm("immoscout", "Lets flatsearch read your inbox and reply. Works with Google and Apple sign-in. To also send first messages to new ads, use the email sign-in below as well.")
+      + `<p class="or">Or, for first messages too</p><h2>Sign in with your ImmoScout24 email and password</h2>`
+    : `<p class="tag">Recommended</p><h2>Sign in with your ImmoScout24 email and password</h2>`;
+  return `${TOP}<h1>${TITLES.immoscout}</h1>${lead}${notice}`
+    + first
+    + `<ul class="gives"><li>Lets flatsearch read your inbox, reply and send first messages to new ads.</li>`
+    + `<li>flatsearch sends your password once, only to ImmoScout24's own login server, and never stores or logs it.</li></ul>`
+    + `<form method="post"><input type="hidden" name="method" value="password">`
+    + `<div class="field"><label for="email">Email</label><input id="email" name="email" type="email" autocomplete="username" maxlength="${MAX_EMAIL_CHARS}" required></div>`
+    + `<div class="field"><label for="password">Password</label><input id="password" name="password" type="password" autocomplete="current-password" maxlength="${MAX_PASSWORD_CHARS}" required></div>`
+    + `<button type="submit">Sign in</button></form>`
+    + `<details class="alt"${way === "cookies" ? " open" : ""}><summary>No password? Upload cookies instead<span>For accounts that sign in with Google or Apple</span></summary>`
+    + `<ul class="gives"><li>Lets flatsearch read your inbox and reply.</li>`
+    + `<li>To send a first message to a new ad, use the email sign-in above. To get a password, choose "Passwort vergessen" on the ImmoScout24 sign-in page `
+    + `with the address of your Google or Apple account, then sign in above.</li></ul>`
+    + `<form method="post" enctype="multipart/form-data"><input type="hidden" name="method" value="cookies">`
+    + fileField()
+    + `<button class="quiet" type="submit">Connect with cookies</button></form></details>`
+    + skipForm(pending);
+}
+
+function is24CodeForm(pending: Pending, notice: string): string {
+  const where = pending.signIn?.channel === "sms" ? "by SMS" : "by email";
+  return `${TOP}<h1>Enter the code from ImmoScout24</h1>${notice}`
+    + `<p class="lead">ImmoScout24 sent you a code ${where}. Enter it here to finish the sign-in.</p>`
+    + `<form method="post"><input type="hidden" name="method" value="code">`
+    + `<div class="field"><label for="code">Code</label><input id="code" name="code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="12" required></div>`
+    + `<button type="submit">Finish sign-in</button></form>`
+    + `<form method="post"><button class="quiet" type="submit" name="restart" value="1">Start again</button></form>`;
+}
+
+function browserFirstForm(pending: Pending, notice: string, opened: boolean): string {
+  const optional = pending.onward !== undefined;
+  const lead = optional
+    ? `<p class="lead">${escape(pending.step ?? "")}${pending.step ? ". " : ""}Optional. To do it later, skip this step and ask your assistant for account_login.</p>`
+    : "";
+  return `${TOP}<h1>${TITLES[pending.site]}</h1>${lead}${notice}`
+    + browserForm(pending.site, `Lets flatsearch read your inbox, reply and send first messages. Works with Google sign-in.${chainNote(pending)}`)
+    + `<details class="alt"${opened ? " open" : ""}><summary>Upload cookies instead<span>If the browser window does not work for you</span></summary>`
+    + `<p class="lead">Sign in on ${LOGIN_HOSTS[pending.site]} in this browser, export its cookies with the EditThisCookie (V3) extension and upload the file.</p>`
+    + `<form method="post" enctype="multipart/form-data">`
+    + fileField()
+    + `<button class="quiet" type="submit">Connect with cookies</button></form></details>`
+    + skipForm(pending);
+}
+
+function form(pending: Pending, error: string, way: "password" | "cookies" = "password", browser = false): string {
   const notice = error ? `<p class="notice" role="alert">${escape(error)}</p>` : "";
+  if (pending.site === "immoscout") return pending.signIn ? is24CodeForm(pending, notice) : is24Form(pending, notice, way, browser);
+  if (browser) return browserFirstForm(pending, notice, Boolean(error));
   const optional = pending.onward !== undefined;
   const lead = optional
     ? `<p class="lead">${escape(pending.step ?? "")}${pending.step ? ". " : ""}Optional. To read and send messages, sign in on ${LOGIN_HOSTS[pending.site]} in this browser, `
@@ -190,6 +292,8 @@ function form(pending: Pending, error: string): string {
     + (optional ? `<button class="quiet" type="submit" name="skip" value="1" formnovalidate>Skip for now</button>` : "")
     + `</form>`;
 }
+
+const NO_FILE = "Choose your EditThisCookie (V3) export file, then press Connect.";
 
 const onwardLink = (pending: Pending): string =>
   pending.onward === undefined ? "" : `<a class="quiet" href="${escape(pending.onward)}">Continue without connecting</a>`;
@@ -238,6 +342,52 @@ async function readForm(request: Request): Promise<FormBody | null> {
   return { fields: Object.fromEntries(new URLSearchParams(text)), cookiesText: null };
 }
 
+function sessionExtras(jar: { expires: Record<string, number> }, source: CookieSource): BrowserIdentity {
+  return {
+    ...(source.userAgent ? { user_agent: source.userAgent } : {}),
+    ...(Object.keys(jar.expires).length ? { cookie_expiry: jar.expires } : {}),
+  };
+}
+
+export async function connectWithCookies(deps: ConnectDeps, site: LoginSite, cookiesText: string, source: CookieSource): Promise<void> {
+  const io = { fetcher: deps.fetcher, now: deps.now };
+  switch (site) {
+    case "kleinanzeigen": {
+      const jar = cookiesFromExport(cookiesText, KA_HOST);
+      const access = jar.get("access_token");
+      if (!access) throw new SiteError("The file has no access_token cookie for www.kleinanzeigen.de. Sign in and export again.");
+      const userId = await kaFetchUserId(io, deps.kaVersion, jar);
+      await deps.saveKa({
+        ...kaStateFromImport({ access_token: access, refresh_token: jar.get("refresh_token"), user_id: userId }), cookies: jar.header,
+        ...sessionExtras(jar, source),
+      });
+      return;
+    }
+    case "wggesucht": {
+      const jar = cookiesFromExport(cookiesText, WG_HOST);
+      await deps.saveWg({ ...(await wgSessionFromCookies(io, jar, source.userAgent)), ...sessionExtras(jar, source) });
+      return;
+    }
+    case "immoscout": {
+      const web = cookiesFromExport(cookiesText, IS24_HOST);
+      const sso = cookiesFromExport(cookiesText, IS24_SSO_HOST);
+      if (!web.header && !sso.header) throw new SiteError("The file has no cookies for immobilienscout24.de. Sign in there and export again.");
+      if (source.verified) await is24VerifyCookies(io, web.header, source.userAgent);
+      await deps.saveIs24({
+        cookies: web.header, sso_cookies: sso.header, saved_at: new Date(deps.now()).toISOString(),
+        user_agent: source.userAgent, cookie_expiry: Object.keys(web.expires).length ? web.expires : undefined,
+      });
+      return;
+    }
+    default: {
+      const unhandled: never = site;
+      throw new SiteError(`Unknown site ${String(unhandled)}.`);
+    }
+  }
+}
+
+const cspTarget = (pending: Pending, deps: SetupDeps): string => [pending.formTarget ?? "", deps.browser?.origin ?? ""].filter(Boolean).join(" ");
+
 export async function handleSetup(request: Request, token: string, deps: SetupDeps): Promise<Response> {
   if (!TOKEN_PATTERN.test(token)) return gone();
   const hash = await hashToken(token);
@@ -246,8 +396,9 @@ export async function handleSetup(request: Request, token: string, deps: SetupDe
     if (pending) await discard(deps, hash);
     return gone();
   }
-  const target = pending.formTarget ?? "";
-  if (request.method === "GET") return page(200, TITLES[pending.site], form(pending, ""), target);
+  const target = cspTarget(pending, deps);
+  const browser = deps.browser !== undefined;
+  if (request.method === "GET") return page(200, TITLES[pending.site], form(pending, "", "password", browser), target);
   if (request.method !== "POST") return page(405, "Not allowed", outcome(false, "Method not allowed", "Open the link again in your browser."));
   const body = await readForm(request);
   const finish = async (): Promise<void> => {
@@ -258,6 +409,32 @@ export async function handleSetup(request: Request, token: string, deps: SetupDe
     await finish();
     return forward(pending.onward);
   }
+  if (deps.browser && body?.fields.method === "browser" && !pending.signIn) {
+    pending.browserStarts = (pending.browserStarts ?? 0) + 1;
+    if (pending.browserStarts > MAX_BROWSER_STARTS) {
+      return page(429, "Too many attempts", form(pending, "This link opened the browser window too often. Ask your assistant for a new link with account_login.", "password", browser), target);
+    }
+    const until = deps.now() + BROWSER_LINK_TTL_SECONDS * 1000;
+    const steps: { site: LoginSite; link: string }[] = [];
+    let link = hash;
+    let current: Pending | undefined = pending;
+    let onward = pending.onward;
+    while (current && steps.length < MAX_CHAIN_STEPS) {
+      steps.push({ site: current.site, link });
+      if (current.expiresAt < until) {
+        current.expiresAt = until;
+        await deps.index.put(`setup:${link}`, deps.label, { expirationTtl: BROWSER_LINK_TTL_SECONDS });
+      }
+      await deps.storage.put(`pending:${link}`, current);
+      onward = current.onward;
+      const following = onward?.startsWith(ACCOUNT_PATH) ? onward.slice(ACCOUNT_PATH.length) : "";
+      if (!TOKEN_PATTERN.test(following)) break;
+      link = await hashToken(following);
+      current = await deps.storage.get<Pending>(`pending:${link}`);
+      if (current && (current.expiresAt <= deps.now() || steps.some((step) => step.site === current!.site))) current = undefined;
+    }
+    return forward(`${deps.browser.origin}/t/${await deps.browser.mint(steps, onward)}`);
+  }
   pending.attempts += 1;
   if (pending.attempts > MAX_ATTEMPTS) {
     await discard(deps, hash);
@@ -265,29 +442,59 @@ export async function handleSetup(request: Request, token: string, deps: SetupDe
     return page(429, "Too many attempts", outcome(false, "Too many attempts", advice) + onwardLink(pending));
   }
   await deps.storage.put(`pending:${hash}`, pending);
-  if (!body) return page(413, "Too large", form(pending, "The upload is too large."), target);
-  const { cookiesText } = body;
+  if (!body) return page(413, "Too large", form(pending, "The upload is too large.", "password", browser), target);
+  const { cookiesText, fields } = body;
+  const io = { fetcher: deps.fetcher, now: deps.now };
+  const way: "password" | "cookies" | "code" = pending.site !== "immoscout" ? "cookies"
+    : pending.signIn ? "code" : fields.method === "password" ? "password" : "cookies";
   try {
-    const io = { fetcher: deps.fetcher, now: deps.now };
-    if (!cookiesText) throw new SiteError("Choose your EditThisCookie (V3) export file, then press Connect.");
     const site = pending.site;
     switch (site) {
-      case "kleinanzeigen": {
-        const jar = cookiesFromExport(cookiesText, KA_HOST);
-        const access = jar.get("access_token");
-        if (!access) throw new SiteError("The file has no access_token cookie for www.kleinanzeigen.de. Sign in and export again.");
-        const userId = await kaFetchUserId(io, deps.kaVersion, jar);
-        await deps.saveKa({ ...kaStateFromImport({ access_token: access, refresh_token: jar.get("refresh_token"), user_id: userId }), cookies: jar.header });
-        break;
-      }
+      case "kleinanzeigen":
       case "wggesucht":
-        await deps.saveWg(await wgSessionFromCookies(io, cookiesFromExport(cookiesText, WG_HOST)));
+        if (!cookiesText) throw new SiteError(NO_FILE);
+        await connectWithCookies(deps, site, cookiesText, { verified: false });
         break;
       case "immoscout": {
-        const web = cookiesFromExport(cookiesText, IS24_HOST);
-        const sso = cookiesFromExport(cookiesText, IS24_SSO_HOST);
-        if (!web.header && !sso.header) throw new SiteError("The file has no cookies for immobilienscout24.de. Sign in there and export again.");
-        await deps.saveIs24({ cookies: web.header, sso_cookies: sso.header, user_id: "", saved_at: new Date(deps.now()).toISOString() });
+        const savedAt = new Date(deps.now()).toISOString();
+        if (way === "cookies") {
+          if (!cookiesText) throw new SiteError(NO_FILE);
+          await connectWithCookies(deps, site, cookiesText, { verified: false });
+          break;
+        }
+        let result: Is24SignInResult;
+        if (way === "code") {
+          const waiting = pending.signIn as Is24SignInPending;
+          if (fields.restart) {
+            delete pending.signIn;
+            await deps.storage.put(`pending:${hash}`, pending);
+            return page(200, TITLES[pending.site], form(pending, "", "password", browser), target);
+          }
+          try {
+            result = await is24SignInCode(io, waiting, fields.code ?? "");
+          } catch (error) {
+            if (!(error instanceof SignInRefused)) {
+              delete pending.signIn;
+              await deps.storage.put(`pending:${hash}`, pending);
+            }
+            throw error;
+          }
+        } else {
+          const email = (fields.email ?? "").trim();
+          const password = fields.password ?? "";
+          if (!EMAIL_PATTERN.test(email) || email.length > MAX_EMAIL_CHARS) throw new SiteError("Enter the email address of your ImmoScout24 account.");
+          if (!password || password.length > MAX_PASSWORD_CHARS) throw new SiteError("Enter your ImmoScout24 password.");
+          result = await is24SignInStart(io, email, password);
+        }
+        if (result.kind === "code") {
+          pending.signIn = result.pending;
+          await deps.storage.put(`pending:${hash}`, pending);
+          return page(200, "Enter the code", form(pending, "", "password", browser), target);
+        }
+        await deps.saveIs24({
+          access_token: result.tokens.access_token, expires_at: result.tokens.expires_at, saved_at: savedAt,
+          ...(result.tokens.refresh_token ? { refresh_token: result.tokens.refresh_token } : {}),
+        });
         break;
       }
       default: {
@@ -296,8 +503,10 @@ export async function handleSetup(request: Request, token: string, deps: SetupDe
       }
     }
   } catch (error) {
-    const message = error instanceof SiteError ? error.message : "The values could not be stored.";
-    return page(400, "Could not connect", form(pending, message), target);
+    const message = error instanceof SiteError ? error.message : way === "cookies" ? "The values could not be stored." : "The sign-in could not be completed.";
+    const answer = await page(400, "Could not connect", form(pending, message, way === "cookies" ? "cookies" : "password", browser), target);
+    if (error instanceof SignInRefused) answer.headers.set(AUTH_FAILED_HEADER, "1");
+    return answer;
   }
   await finish();
   if (pending.onward !== undefined) return forward(pending.onward);
