@@ -5,7 +5,8 @@
   "type": "module",
   "scripts": {
     "dev": "wrangler dev",
-    "deploy": "wrangler deploy",
+    "build:join": "npm --prefix web/join ci && npm --prefix web/join run build",
+    "deploy": "npm run build:join && wrangler deploy",
     "migrate": "wrangler d1 migrations apply flatsearch-db --remote",
     "keys": "node scripts/keys.mjs",
     "test": "vitest run",

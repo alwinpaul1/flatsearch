@@ -15,7 +15,7 @@ vi.mock("cloudflare:workers", () => ({ DurableObject: class {} }));
 vi.mock("agents/mcp/server", () => ({ createMcpHandler: () => async () => new Response("{}") }));
 
 const { handle } = await import("../src/index");
-const { ACCESS_SECONDS, CODE_SECONDS, FINISH_SECONDS, REFRESH_GRACE_SECONDS, REFRESH_SECONDS, labelFromName } = await import("../src/oauth");
+const { ACCESS_SECONDS, CODE_SECONDS, FINISH_SECONDS, REFRESH_GRACE_SECONDS, REFRESH_SECONDS, agentPrompt, joinData, joinPage, labelFromName, scriptJson } = await import("../src/oauth");
 const { FailedAuthThrottle, FAILURES_PER_WINDOW } = await import("../src/throttle");
 
 const HOST = "flats.example";
@@ -649,17 +649,29 @@ test("a join link shows how to add the server and stores the invite in a cookie 
   const response = await s.send(`/join/${invite}`);
   expect(response.status).toBe(200);
   const html = await response.text();
+  const server = `${BASE}/mcp/i/${invite}`;
+  const embedded = /<script id="join-data" type="application\/json">(.*?)<\/script>/.exec(html)?.[1] as string;
+  expect(JSON.parse(embedded)).toEqual({
+    server, code: invite, expires: new Date(expires * 1000).toISOString().slice(0, 10),
+    commands: {
+      claudeCode: `claude mcp add --transport http flatsearch ${server}`, codex: `codex mcp add flatsearch --url ${server}`,
+      codexLogin: "codex mcp login flatsearch", mcpRemote: `npx -y mcp-remote ${server}`, agent: agentPrompt(server),
+    },
+  });
   for (const text of [
-    `claude mcp add --transport http flatsearch ${BASE}/mcp/i/${invite}<`, `codex mcp add flatsearch --url ${BASE}/mcp/i/${invite}<`, `npx -y mcp-remote ${BASE}/mcp/i/${invite}<`,
-    `>${BASE}/mcp/i/${invite}<`, `>${invite}<`, "Add custom connector", `works until ${new Date(expires * 1000).toISOString().slice(0, 10)}`,
-    "EditThisCookie (V3)", "https://chromewebstore.google.com/detail/editthiscookie-v3/ojfebgpkimhlhcblbalbfjblapadhbol",
-    `Add the remote MCP server &#34;flatsearch&#34; at ${BASE}/mcp/i/${invite} (`,
+    `<link rel="stylesheet" href="/join/assets/join.css">`, `<script type="module" src="/join/assets/join.js"></script>`, `<div id="root"></div>`,
+    `<pre>claude mcp add --transport http flatsearch ${server}</pre>`, `<pre>${server}</pre>`, `<pre>${invite}</pre>`, "Add custom connector",
+    `works until ${new Date(expires * 1000).toISOString().slice(0, 10)}`,
   ]) expect(html, text).toContain(text);
-  expect(html).not.toMatch(/<script|<link|<img|javascript:|\son[a-z]+=/i);
-  const csp = response.headers.get("Content-Security-Policy") as string;
-  expect(csp).toContain("default-src 'none'");
-  expect(csp).toMatch(/style-src 'sha256-[A-Za-z0-9+/=]+'/);
-  expect(csp).not.toContain("script-src");
+  expect(html).not.toMatch(/EditThisCookie|chromewebstore|<img|<style|\sstyle=|javascript:|\son[a-z]+=|https?:\/\/(?!flats\.example)/i);
+  expect(html.match(/<script/g)).toHaveLength(2);
+  expect(html.match(/<link/g)).toHaveLength(1);
+  expect(response.headers.get("Content-Security-Policy")).toBe(
+    "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+  );
+  expect(response.headers.get("X-Content-Type-Options")).toBe("nosniff");
+  expect(response.headers.get("Cross-Origin-Resource-Policy")).toBe("same-origin");
+  expect(response.headers.get("Strict-Transport-Security")).toBe("max-age=31536000");
   expect(response.headers.get("Cache-Control")).toBe("no-store");
   expect(response.headers.get("Referrer-Policy")).toBe("no-referrer");
   expect(response.headers.get("X-Frame-Options")).toBe("DENY");
@@ -674,11 +686,25 @@ test("a join link shows how to add the server and stores the invite in a cookie 
   expect((await (await s.send(`/join/${s.addInvite({ maxUses: null })}`)).text())).not.toContain("works until");
 });
 
+test("the data embedded in the join page cannot close its script tag", () => {
+  const hostile = joinData("https://x.example/mcp/i/</script><script>alert(1)</script><!--&\u2028", "fsi_code", null);
+  const text = scriptJson(hostile);
+  expect(text).not.toMatch(/[<>&\u2028\u2029]/);
+  expect(text).toContain("\\u003c/script\\u003e");
+  expect(JSON.parse(text)).toEqual(hostile);
+  const html = joinPage(hostile);
+  return html.text().then((body) => {
+    expect(body.match(/<script/g)).toHaveLength(2);
+    expect(body.match(/<\/script>/g)).toHaveLength(2);
+    expect(body).not.toContain("<script>alert");
+  });
+});
+
 test("a join link that is malformed, unknown, used up, expired or revoked shows an error and sets no cookie", async () => {
   const s = setup();
   const used = s.addInvite();
   s.store.raw.prepare("UPDATE invites SET uses = 1 WHERE sha256 = ?").run(sha(used));
-  const links = ["xyz", "", "fsi_short", `${newInvite()}/more`, newInvite(), used, s.addInvite({ expires: nowSeconds() - 5 }), s.addInvite({ revoked: nowSeconds() })];
+  const links = ["xyz", "", "fsi_short", "assets/missing.js", `${newInvite()}/more`, newInvite(), used, s.addInvite({ expires: nowSeconds() - 5 }), s.addInvite({ revoked: nowSeconds() })];
   for (const code of links) {
     const response = await s.send(`/join/${code}`);
     expect(response.status, code).toBe(404);

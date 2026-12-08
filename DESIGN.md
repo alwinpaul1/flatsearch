@@ -130,7 +130,7 @@ components:
 
 Every page is a calm front desk where a person hands over a key and goes back to what they were doing. One card sits on a warm grey surface. The page names one task, says exactly what happens to what the person hands over, and offers one solid button. Nothing on the desk competes with that button.
 
-The system is small on purpose. The pages run no JavaScript, load no fonts or images, and carry all of their CSS in one inline stylesheet (`STYLE` in `worker/src/setup.ts`) that the CSP pins by hash. The system font stack, a single inline SVG logo and CSS custom properties are the whole toolkit. Light and dark follow `prefers-color-scheme`, and both are complete states.
+The system is small on purpose. The join page is the wide exception and has its own section below. The other pages run no JavaScript, load no fonts or images, and carry all of their CSS in one inline stylesheet (`STYLE` in `worker/src/setup.ts`) that the CSP pins by hash. The system font stack, a single inline SVG logo and CSS custom properties are the whole toolkit. Light and dark follow `prefers-color-scheme`, and both are complete states.
 
 The tone is refined and restrained. Colour appears only to signal state: green for done or recommended, brick red for a problem, blue only for keyboard focus.
 
@@ -232,7 +232,7 @@ A brick-red message box for errors, with a 1px brick border, a pale brick wash, 
 A result page puts an 8px dot (green for success, brick for failure) beside a full-ink headline, followed by one soft-ink sentence.
 
 ### Command block
-A `pre` block in field chalk with a hairline border, mono text, wrapping lines and `user-select: all`, so one tap selects the whole command. The join page shows one per client, each under a title and a soft-ink line saying how to use it.
+A `pre` block in field chalk with a hairline border, mono text, wrapping lines and `user-select: all`, so one tap selects the whole command. On the join page each block also has a Copy button.
 
 ### Recommended tag
 A small pill in go-green on its wash, 12px at weight 600, placed above the recommended path's title.
@@ -242,6 +242,26 @@ A small pill in go-green on its wash, 12px at weight 600, placed above the recom
 The viewer at `flatsearch-login.alwinpaul.me` is the one page that runs JavaScript, because it draws a remote browser with noVNC. The exception covers that host only. Its files are in `vps/broker/assets/`, its CSP allows scripts and styles from the same host only, and it loads no font, image or third-party asset.
 
 It uses the same custom properties as `STYLE`, copied into `viewer.css` with a light and a dark value each. The remote page fills the tab below one 44px strip. The strip holds the wordmark, one tab per site with a state dot (hollow for not started, blue for signing in or saving, green for connected, brick for failed, dashed for skipped), and the actions "I'm signed in", Skip, Paste, Done and Cancel. Green, brick and blue keep their meanings. Waiting, ended and invalid-link states are plain cards in the system's card style, each with one sentence that says what happened and one next step.
+
+## The join page
+
+The join page at `/join/<code>` is a React app in `worker/web/join/`, built with Tailwind and three beUI components: Card, Tabs and Copy Button. It keeps this system's palette, system fonts, hairlines and state colours, and sets them as theme tokens in `worker/web/join/src/index.css` with a light and a dark value each. It follows `prefers-color-scheme`.
+
+**Layout.** The page is mobile-first and at most 1200px wide. A header row holds the wordmark and the invite state, a green dot with "Invite valid until" and the date. Below 1024px everything is one column in reading order: the headline and the server address, the client card, then the steps. From 1024px a CSS Grid puts the headline, the address and the steps in a 5fr column and the client card in a 7fr column beside them. Page padding, section gaps and the column gutter are `clamp()` values, so they grow with the viewport without extra breakpoints.
+
+**Type.** The headline is the one large size in the system, `clamp(2rem, 1.55rem + 1.6vw, 2.75rem)` at weight 600. The lead is `clamp(0.9375rem, 0.9rem + 0.2vw, 1.0625rem)` in soft ink. Everything else stays between 13px and 18px.
+
+**Client card.** One white card with the light-mode shadow holds pill tabs for Claude Code, Claude Desktop and claude.ai, Codex, Any agent and mcp-remote. The selected pill is solid ink. Each panel has a line that says what to do and one or two command blocks. On a narrow screen the tab row scrolls sideways. A second, flat card under it shows the invite code as a fallback.
+
+**Command block with Copy.** Field chalk, hairline border, 10px corners, mono 13px, wrapping lines and `user-select: all`. Shell commands start with a muted `$` that is not selected or copied. The Copy button sits to the right. The block is a container, and under 24rem of its own width the button moves below the text. After a copy the button tints, draws a check and reads "Copied" for 1.6 seconds. On touch screens the button and the tabs are 44px tall.
+
+**Key tag.** The server address block has a small punched hole at its start, like a key tag. It marks the one thing the invite hands over, and it appears nowhere else.
+
+**Steps.** "What happens next" is a numbered list of three steps with the number in a 28px hairline ring: add the server, sign in with a name, connect your accounts.
+
+**Motion.** The three blocks fade and rise 8px once on load, 60ms apart. Tabs and Copy use beUI's own springs. Only transform and opacity animate, and reduced motion removes the movement.
+
+**Rules.** The script and the stylesheet come from `/join/assets/` on the same origin. No inline script, inline style attribute in the markup, CDN, web font or image. Without JavaScript a `<noscript>` block lists every command as plain text.
 
 ## Do's and Don'ts
 
@@ -253,8 +273,8 @@ It uses the same custom properties as `STYLE`, copied into `viewer.css` with a l
 - **Do** check every change in light and dark mode, and in a narrow in-app browser.
 
 ### Don't:
-- **Don't** add JavaScript, web fonts, images or any external asset to the Worker's pages. The CSP pins the inline stylesheet by hash, and the pages handle session tokens. The sign-in viewer on its own host is the only exception.
+- **Don't** add JavaScript, web fonts, images or any external asset to the setup, sign-in and finish pages. The CSP pins the inline stylesheet by hash, and the pages handle session tokens. The join page with its own bundled script and the sign-in viewer on its own host are the only exceptions.
 - **Don't** use green, brick or blue for anything other than success, error and focus.
 - **Don't** add shadows to anything but the card, or a shadow in dark mode.
-- **Don't** use type larger than 16px outside the wordmark.
-- **Don't** put two cards or two primary buttons on one page.
+- **Don't** use type larger than 16px outside the wordmark, except on the join page.
+- **Don't** put two cards or two primary buttons on one setup or sign-in page.

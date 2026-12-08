@@ -14,7 +14,7 @@ You need an invite link from the person who runs the server. You do not copy a k
 
 - Open your invite link, `https://flatsearch.alwinpaul.me/join/...`, in any browser. The page shows your own server address, which ends in your invite code, for example `https://flatsearch.alwinpaul.me/mcp/i/fsi_...`. Copy the commands from that page. The examples below write `<your address>` in its place.
 - Your address carries the invite, so the sign-in page asks only for a name, whichever browser your client opens.
-- To use your Kleinanzeigen and WG-Gesucht accounts, install the Chrome extension [EditThisCookie (V3)](https://chromewebstore.google.com/detail/editthiscookie-v3/ojfebgpkimhlhcblbalbfjblapadhbol) and sign in on [kleinanzeigen.de](https://www.kleinanzeigen.de) and [wg-gesucht.de](https://www.wg-gesucht.de) in the same Chrome. For ImmoScout24 you need only its email and password. Searching works without any account.
+- You need no extension and no file. When you connect a site, flatsearch opens that site's own sign-in page in a secure browser window, and you sign in there as usual. Searching works without any account.
 
 ### 2. Add the server
 
@@ -49,12 +49,12 @@ The plain address `https://flatsearch.alwinpaul.me/mcp` also works. The sign-in 
 ### 3. Sign in
 
 1. Your client opens a sign-in page in the browser. Enter a name. If the page asks for a code, type the one on your invite page.
-2. The next pages connect your accounts, one site per page. On Kleinanzeigen and WG-Gesucht, click the EditThisCookie (V3) icon on the site, press Export, and upload the downloaded `.json` file. On ImmoScout24, type your email and password. Press Skip for now on any page to connect that site later with `account_login`.
+2. The next pages connect your accounts. Press Sign in in a secure browser window, and Kleinanzeigen, WG-Gesucht and ImmoScout24 open as tabs, each on its own sign-in page. Sign in on each one, with Google if you use it, and press Done. Press Skip for now to connect a site later with `account_login`.
 3. The browser returns you to your client.
 
 Each person has their own label. Saved statuses, seen ads and site sessions belong to that label, and nobody else can read them.
 
-The owner's client in this repository connects with a personal `fsk_` key instead. The bundled `.mcp.json` reads it from the macOS Keychain entry `flatsearch-mcp-key`. Friends do not need a key.
+The owner can connect with a personal `fsk_` key instead. Friends do not need a key.
 
 ## Tools
 
@@ -232,8 +232,10 @@ The example serves the Worker on a custom domain only and turns off the `workers
 
 ```sh
 npm run migrate      # creates the tables in D1
-npm run deploy       # prints the Worker URL
+npm run deploy       # builds the join page, then prints the Worker URL
 ```
+
+`npm run deploy` first runs `npm run build:join`, which installs and bundles the join page in `web/join/` to `web/join/dist/`. The `assets` entry in `wrangler.jsonc` uploads that folder, and the Worker serves it at `/join/assets/*`. If you call `npx wrangler deploy` yourself, run `npm run build:join` before it.
 
 | Variable in `wrangler.jsonc` | Default | Purpose |
 | --- | --- | --- |
@@ -350,6 +352,8 @@ Kleinanzeigen, WG-Gesucht and ImmoScout24 offer no public API, and their terms r
 cd worker && npm test && npm run typecheck
 ```
 
+The join page is a React app in `worker/web/join/` with beUI components from the `@beui` shadcn registry. Run `npm run dev` there to work on it against the sample data in its `index.html`, and `npm run build:join` in `worker/` to bundle it. Add a beUI component with `npx shadcn@latest add @beui/<name>` in that folder.
+
 The parser tests run offline against trimmed pages in `worker/test/fixtures`. Placeholders replace the personal names, phone numbers and email addresses in those pages.
 
 Files in `worker/`:
@@ -358,7 +362,8 @@ Files in `worker/`:
 - `src/kleinanzeigen.ts`, `src/kaApi.ts`, `src/wggesucht.ts` and `src/immoscout.ts` build URLs, fetch and parse. `src/sites.ts` registers them.
 - `src/commute.ts` does the travel-time lookups.
 - `src/accounts.ts`, `src/accountSites.ts` and `src/accountTools.ts` handle inboxes, conversations and sending. `src/setup.ts` is the setup page, `src/is24SignIn.ts` is the ImmoScout24 email sign-in and `src/vault.ts` seals sessions.
-- `src/oauth.ts` handles invites, the sign-in page and OAuth tokens.
+- `src/oauth.ts` handles invites, the sign-in page, the join page shell and OAuth tokens.
+- `web/join/` is the join page app. `src/App.tsx` is the page, `src/components/motion/` holds the beUI components and `public/_headers` sets the headers of the bundled files.
 - `src/auth.ts`, `src/guard.ts`, `src/throttle.ts` and `src/web.ts` check keys and requests, throttle failed sign-ins and pace the site sessions.
 - `src/diagnostic.ts` holds the checks behind the `diagnostic_*` tools, which `src/accountTools.ts` registers.
 - `src/loginTicket.ts` holds the login tickets and the signed messages of the sign-in browser.

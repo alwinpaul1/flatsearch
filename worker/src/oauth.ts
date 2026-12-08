@@ -2,7 +2,7 @@ import { constantTimeEqual, digest, LABEL_PATTERN } from "./auth";
 import { allowed } from "./diagnostic";
 import { SECURITY_HEADERS } from "./guard";
 import { BROKER_LABEL } from "./loginTicket";
-import { escape, EXTENSION_URL, hashToken, newToken, ONBOARDING_TTL_SECONDS, outcome, page, TOP } from "./setup";
+import { escape, hashToken, newToken, ONBOARDING_TTL_SECONDS, outcome, page, TOP } from "./setup";
 import type { FailedAuthThrottle, Limiter } from "./throttle";
 
 export const ACCESS_PREFIX = "fso_";
@@ -269,30 +269,64 @@ async function activeKey(ctx: OAuthContext, label: string): Promise<number | nul
   return row?.id ?? null;
 }
 
-const step = (heading: string, how: string, command: string): string =>
-  `<h2>${heading}</h2><p class="how">${how}</p><pre class="mono">${escape(command)}</pre>`;
-
 export const agentPrompt = (server: string): string =>
   `Add the remote MCP server "flatsearch" at ${server} (Streamable HTTP, no API key or header; it signs in with OAuth in my browser). `
   + `For Claude Code run: claude mcp add --transport http flatsearch ${server} . For Codex run: codex mcp add flatsearch --url ${server} . `
   + "Then start the sign-in so the browser page opens, and tell me when it is connected.";
 
-function joinBody(server: string, code: string, expires: number | null): string {
-  const until = expires === null ? "" : ` This invite works until ${new Date(expires * 1000).toISOString().slice(0, 10)}.`;
-  return `${TOP}<h1>You are invited to flatsearch</h1>`
-    + `<p class="lead">flatsearch lets your AI assistant search rental flats on Kleinanzeigen and WG-Gesucht. Add the server to your MCP client with one of the steps below. `
-    + `The client then opens a sign-in page in your browser. The address below carries your invite, so that page only asks for a name.${until}</p>`
-    + `<h2>Before you start</h2><p class="how">To read and send messages from your own accounts, install the Chrome extension `
-    + `<a href="${EXTENSION_URL}" target="_blank" rel="noopener noreferrer">EditThisCookie (V3)</a> and sign in on kleinanzeigen.de and wg-gesucht.de in the same Chrome. `
-    + `During sign-in you open the extension on each site, press Export and upload the file. Searching works without it.</p>`
-    + step("Any AI agent", "Paste this message into your agent and it adds the server for you.", agentPrompt(server))
-    + step("Claude Code", `Run this in a terminal. Then type <span class="mono">/mcp</span> in Claude Code and choose flatsearch to sign in.`,
-      `claude mcp add --transport http flatsearch ${server}`)
-    + step("Claude Desktop and claude.ai", "Open Settings, then Connectors. Choose Add custom connector and paste this address.", server)
-    + step("Codex", `Run this in a terminal. If no sign-in page opens, run <span class="mono">codex mcp login flatsearch</span>.`,
-      `codex mcp add flatsearch --url ${server}`)
-    + step("Other clients", "A client that only starts local servers can use mcp-remote as the command.", `npx -y mcp-remote ${server}`)
-    + step("Invite code", "If the sign-in page still asks for a code, enter this one.", code);
+export interface JoinData {
+  server: string;
+  code: string;
+  expires: string | null;
+  commands: { claudeCode: string; codex: string; codexLogin: string; mcpRemote: string; agent: string };
+}
+
+export const JOIN_ASSETS = `${JOIN_PREFIX}assets/`;
+export const JOIN_CSP = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'none'; "
+  + "base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+const JSON_BREAKERS: Record<string, string> = { "<": "\\u003c", ">": "\\u003e", "&": "\\u0026", "\u2028": "\\u2028", "\u2029": "\\u2029" };
+
+export const scriptJson = (value: unknown): string => JSON.stringify(value).replace(/[<>&\u2028\u2029]/g, (c) => JSON_BREAKERS[c]);
+
+export const joinData = (server: string, code: string, expires: number | null): JoinData => ({
+  server,
+  code,
+  expires: expires === null ? null : new Date(expires * 1000).toISOString().slice(0, 10),
+  commands: {
+    claudeCode: `claude mcp add --transport http flatsearch ${server}`,
+    codex: `codex mcp add flatsearch --url ${server}`,
+    codexLogin: "codex mcp login flatsearch",
+    mcpRemote: `npx -y mcp-remote ${server}`,
+    agent: agentPrompt(server),
+  },
+});
+
+const plain = (heading: string, how: string, command: string): string => `<h2>${heading}</h2><p>${how}</p><pre>${escape(command)}</pre>`;
+
+function joinFallback(data: JoinData): string {
+  const until = data.expires === null ? "" : ` This invite works until ${data.expires}.`;
+  return `<noscript><div class="nojs"><h1>Add flatsearch to your AI agent</h1>`
+    + `<p>This page needs JavaScript for its copy buttons. Without it, copy a command below by hand.${until}</p>`
+    + plain("Claude Code", "Run this in a terminal. Then type /mcp in Claude Code and choose flatsearch to sign in.", data.commands.claudeCode)
+    + plain("Claude Desktop and claude.ai", "Open Settings, then Connectors. Choose Add custom connector and paste this address.", data.server)
+    + plain("Codex", `Run this in a terminal. If no sign-in page opens, run ${data.commands.codexLogin}.`, data.commands.codex)
+    + plain("Any agent", "Paste this message into your agent and it adds the server for you.", data.commands.agent)
+    + plain("mcp-remote", "A client that only starts local servers can use mcp-remote as its command.", data.commands.mcpRemote)
+    + plain("Invite code", "If the sign-in page still asks for a code, enter this one.", data.code)
+    + `</div></noscript>`;
+}
+
+export function joinPage(data: JoinData): Response {
+  const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">`
+    + `<meta name="robots" content="noindex"><meta name="color-scheme" content="light dark"><title>Join flatsearch</title>`
+    + `<link rel="stylesheet" href="${JOIN_ASSETS}join.css"></head><body><div id="root"></div>${joinFallback(data)}`
+    + `<script id="join-data" type="application/json">${scriptJson(data)}</script>`
+    + `<script type="module" src="${JOIN_ASSETS}join.js"></script></body></html>`;
+  return new Response(html, {
+    headers: {
+      ...SECURITY_HEADERS, "Content-Type": "text/html; charset=utf-8", "Content-Security-Policy": JOIN_CSP,
+    },
+  });
 }
 
 export async function join(request: Request, url: URL, ctx: OAuthContext): Promise<Response> {
@@ -316,7 +350,7 @@ export async function join(request: Request, url: URL, ctx: OAuthContext): Promi
     if (await ctx.guard.fail(ctx.client, ctx.env.AUTH_FAILURES)) console.warn(`blocked ${ctx.client} after repeated invalid invite links`);
     return refusal(404, heading, INVALID_LINK);
   }
-  const response = await page(200, "Join flatsearch", joinBody(`${ctx.origin}${INVITE_ROUTE_PREFIX}${code}`, code, invite.expires));
+  const response = joinPage(joinData(`${ctx.origin}${INVITE_ROUTE_PREFIX}${code}`, code, invite.expires));
   const maxAge = invite.expires === null ? INVITE_COOKIE_SECONDS : Math.min(INVITE_COOKIE_SECONDS, invite.expires - now);
   response.headers.append("Set-Cookie", inviteCookie(code, maxAge));
   return response;

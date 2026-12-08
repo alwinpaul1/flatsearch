@@ -1,0 +1,124 @@
+@import "tailwindcss";
+
+@theme inline {
+  --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-soft: var(--soft);
+  --color-border: var(--border);
+  --color-border-strong: var(--border-strong);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-ring: var(--ring);
+  --color-success: var(--success);
+  --color-success-wash: var(--success-wash);
+  --shadow-card: var(--card-shadow);
+  --text-display: clamp(2rem, 1.55rem + 1.6vw, 2.75rem);
+  --text-display--line-height: 1.12;
+  --text-lead: clamp(0.9375rem, 0.9rem + 0.2vw, 1.0625rem);
+  --text-lead--line-height: 1.65;
+  --spacing-page: clamp(1rem, 0.2rem + 3.4vw, 2.5rem);
+  --spacing-section: clamp(2.5rem, 1.6rem + 3.2vw, 4rem);
+  --spacing-gutter: clamp(2.5rem, 5.5vw, 5rem);
+}
+
+:root {
+  color-scheme: light dark;
+  --background: #f4f4f3;
+  --card: #ffffff;
+  --muted: #fafaf9;
+  --foreground: #1a1a19;
+  --soft: #4f4f4c;
+  --muted-foreground: #70706c;
+  --border: rgba(26, 26, 25, 0.12);
+  --border-strong: rgba(26, 26, 25, 0.24);
+  --primary: #1a1a19;
+  --primary-foreground: #ffffff;
+  --ring: #1d4ed8;
+  --success: #22744a;
+  --success-wash: rgba(34, 116, 74, 0.1);
+  --card-shadow: 0 1px 2px rgba(26, 26, 25, 0.05), 0 8px 24px rgba(26, 26, 25, 0.05);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --background: #141413;
+    --card: #1d1d1b;
+    --muted: #161616;
+    --foreground: #ededeb;
+    --soft: #b5b5b0;
+    --muted-foreground: #8d8d88;
+    --border: rgba(237, 237, 235, 0.1);
+    --border-strong: rgba(237, 237, 235, 0.22);
+    --primary: #ededeb;
+    --primary-foreground: #161616;
+    --ring: #8eb0ff;
+    --success: #6fc497;
+    --success-wash: rgba(111, 196, 151, 0.12);
+    --card-shadow: 0 0 0 0 transparent;
+  }
+}
+
+@layer base {
+  html {
+    -webkit-text-size-adjust: 100%;
+  }
+  body {
+    margin: 0;
+    min-height: 100dvh;
+    background: var(--background);
+    color: var(--foreground);
+    font-family: var(--font-sans);
+    font-size: 14px;
+    line-height: 1.5;
+  }
+  :focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    * {
+      transition-duration: 0s !important;
+      animation-duration: 0s !important;
+    }
+  }
+  .nojs {
+    max-width: 40rem;
+    margin: 0 auto;
+    padding: 32px 20px;
+  }
+  .nojs h1 {
+    margin: 0 0 12px;
+    font-size: 20px;
+    font-weight: 600;
+  }
+  .nojs h2 {
+    margin: 24px 0 8px;
+    font-size: 14px;
+    font-weight: 600;
+  }
+  .nojs p {
+    margin: 0 0 8px;
+    color: var(--soft);
+  }
+  .nojs pre {
+    margin: 0;
+    padding: 12px;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    background: var(--card);
+    font-family: var(--font-mono);
+    font-size: 13px;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    user-select: all;
+    -webkit-user-select: all;
+  }
+}

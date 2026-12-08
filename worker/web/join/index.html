@@ -1,0 +1,14 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width,initial-scale=1">
+    <meta name="color-scheme" content="light dark">
+    <title>Join flatsearch</title>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script id="join-data" type="application/json">{"server":"https://flatsearch.example/mcp/i/fsi_AbCdEfGhIjKlMnOpQrSt","code":"fsi_AbCdEfGhIjKlMnOpQrSt","expires":"2026-12-15","commands":{"claudeCode":"claude mcp add --transport http flatsearch https://flatsearch.example/mcp/i/fsi_AbCdEfGhIjKlMnOpQrSt","codex":"codex mcp add flatsearch --url https://flatsearch.example/mcp/i/fsi_AbCdEfGhIjKlMnOpQrSt","codexLogin":"codex mcp login flatsearch","mcpRemote":"npx -y mcp-remote https://flatsearch.example/mcp/i/fsi_AbCdEfGhIjKlMnOpQrSt","agent":"Add the remote MCP server \"flatsearch\" at https://flatsearch.example/mcp/i/fsi_AbCdEfGhIjKlMnOpQrSt (Streamable HTTP, no API key or header; it signs in with OAuth in my browser). For Claude Code run: claude mcp add --transport http flatsearch https://flatsearch.example/mcp/i/fsi_AbCdEfGhIjKlMnOpQrSt . For Codex run: codex mcp add flatsearch --url https://flatsearch.example/mcp/i/fsi_AbCdEfGhIjKlMnOpQrSt . Then start the sign-in so the browser page opens, and tell me when it is connected."}}</script>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

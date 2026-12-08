@@ -26,13 +26,14 @@ One server covers all three major German rental sites, including messaging with 
 
 - The join page at `/join/<code>` shows how to add the server in each client and carries the invite.
 - The sign-in page at `/authorize` asks for a name, and asks for an invite code only when the address does not carry one.
-- The setup pages at `/account/<token>` connect one site each, by cookie upload with the EditThisCookie (V3) Chrome extension or, for ImmoScout24, by email and password or a one-time code. Each link works once for 10 minutes.
+- The setup pages at `/account/<token>` connect one site each. The main way is "Sign in in a secure browser window", the site's real login page in a browser on the server. A cookie upload with the EditThisCookie (V3) Chrome extension is the fallback, and ImmoScout24 also takes an email and password or a one-time code. Each link works once for 10 minutes.
 - Pages open in Telegram's in-app browser and in whatever browser an MCP client launches, often a different one from where the join link was opened.
 
 ## Capabilities and Constraints
 
 - The pages are server-rendered HTML from the Cloudflare Worker in `worker/` (`src/setup.ts`, `src/oauth.ts`).
-- The pages handle session tokens and passwords, so they run no JavaScript, load no external assets and send a strict hash-based CSP. This is a standing project rule in CLAUDE.md.
+- The setup and sign-in pages handle session tokens and passwords, so they run no JavaScript, load no external assets and send a strict hash-based CSP. This is a standing project rule in CLAUDE.md.
+- The join page handles no token or password. It is a React app that the Worker serves from its own origin, with no external asset.
 - The pages must work in in-app browsers, including Telegram's and the one an MCP client opens.
 - The pages are in English only, although the rental sites are German.
 - The pages follow the system light or dark setting through `prefers-color-scheme`. Both modes are required states.

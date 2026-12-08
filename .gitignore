@@ -2,6 +2,8 @@
 .impeccable/
 .claude/
 worker/node_modules/
+worker/web/join/node_modules/
+worker/web/join/dist/
 worker/.wrangler/
 worker/wrangler.jsonc
 worker/.dev.vars
