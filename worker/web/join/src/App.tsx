@@ -1,3 +1,4 @@
+import { Clock3 } from "lucide-react";
 import { MotionConfig, motion } from "motion/react";
 import type { ReactNode } from "react";
 import { cn } from "@/lib/utils";
@@ -5,7 +6,7 @@ import { CommandBlock } from "@/components/command-block";
 import { Logo } from "@/components/logo";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/motion/card";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/motion/tabs";
-import { type JoinData, longDate } from "@/data";
+import { expiryLabel, type JoinData, longDate } from "@/data";
 import { EASE_OUT } from "@/lib/ease";
 
 const CLIENTS = ["claude-code", "claude-apps", "codex", "agent", "mcp-remote"] as const;
@@ -97,10 +98,14 @@ export function App({ data }: { data: JoinData }) {
             <Logo className="size-[30px] flex-none" />
             <span className="text-2xl leading-none font-semibold tracking-[-0.02em]">flatsearch</span>
           </div>
-          <p className="m-0 flex items-center gap-2 text-[13px] text-soft">
-            <span aria-hidden="true" className="size-2 flex-none rounded-full bg-success" />
-            {data.expires ? `Invite valid until ${longDate(data.expires)}` : "Invite valid"}
-          </p>
+          {data.expires && (
+            <p className="m-0 inline-flex items-center gap-2 rounded-full border border-border px-3 py-1 text-[13px] text-soft">
+              <Clock3 aria-hidden="true" size={14} strokeWidth={1.5} className="flex-none text-muted-foreground" />
+              <span>{expiryLabel(data.expires)}</span>
+              <span aria-hidden="true" className="text-muted-foreground">·</span>
+              <time dateTime={data.expires} className="tabular-nums text-muted-foreground">{longDate(data.expires)}</time>
+            </p>
+          )}
         </header>
 
         <main className="mt-section grid grid-cols-1 gap-x-gutter gap-y-8 lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)] lg:grid-rows-[auto_1fr] lg:gap-y-12">
@@ -120,7 +125,7 @@ export function App({ data }: { data: JoinData }) {
               </CardHeader>
               <CardContent className="px-4 @md:px-6">
                 <Tabs<Client> defaultValue="claude-code">
-                  <TabsList aria-label="MCP client" wrapperClassName="rounded-full border border-border bg-muted p-1">
+                  <TabsList aria-label="MCP client" className="bg-muted" wrapperClassName="w-fit rounded-full border border-border bg-muted">
                     {CLIENTS.map((client) => (
                       <TabsTrigger key={client} value={client} className="min-h-9 pointer-coarse:min-h-11">
                         {CLIENT_LABELS[client]}
