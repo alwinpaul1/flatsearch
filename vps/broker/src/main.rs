@@ -32,7 +32,7 @@ use crate::worker::WorkerClient;
 
 static ASSETS: Dir<'_> = include_dir!("$CARGO_MANIFEST_DIR/assets");
 const COOKIE_NAME: &str = "__Host-fsb";
-const CSP: &str = "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+const CSP: &str = "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; font-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 const REAP_EVERY: Duration = Duration::from_secs(60);
 const VNC_DIAL: Duration = Duration::from_secs(5);
 const VNC_KEEPALIVE: Duration = Duration::from_secs(20);
@@ -83,6 +83,7 @@ fn content_type(path: &str) -> &'static str {
         Some("js") => "text/javascript; charset=utf-8",
         Some("css") => "text/css; charset=utf-8",
         Some("svg") => "image/svg+xml",
+        Some("woff2") => "font/woff2",
         Some("txt") => "text/plain; charset=utf-8",
         _ => "application/octet-stream",
     }
@@ -317,10 +318,11 @@ mod tests {
 
     #[test]
     fn the_viewer_assets_are_embedded_and_pages_are_not_served_as_assets() {
-        for name in ["viewer.html", "invalid.html", "busy.html", "viewer.js", "viewer.css", "novnc/core/rfb.js", "novnc/vendor/pako/lib/zlib/inflate.js", "novnc/LICENSE.txt"] {
+        for name in ["viewer.html", "invalid.html", "busy.html", "viewer.js", "viewer.css", "novnc/core/rfb.js", "novnc/vendor/pako/lib/zlib/inflate.js", "novnc/LICENSE.txt", "fonts/instrument-sans-latin-wght-normal.woff2"] {
             assert!(asset(name).is_some(), "{name}");
         }
         assert_eq!(content_type("novnc/core/rfb.js"), "text/javascript; charset=utf-8");
+        assert_eq!(content_type("fonts/instrument-sans-latin-wght-normal.woff2"), "font/woff2");
         let viewer = std::str::from_utf8(asset("viewer.html").unwrap()).unwrap();
         assert!(!viewer.contains("style=") && !viewer.contains("<script>") && !viewer.contains("http://") && !viewer.contains("https://"));
         assert!(viewer.contains("color-scheme"));

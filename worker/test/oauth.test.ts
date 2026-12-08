@@ -210,7 +210,7 @@ test("the sign-in page is strict: hash CSP, no script, no external asset, both c
   expect(response.status).toBe(200);
   const html = await response.text();
   const csp = response.headers.get("Content-Security-Policy") as string;
-  expect(csp).toMatch(/^default-src 'none'; style-src 'sha256-[A-Za-z0-9+/=]+'; form-action 'self' http:\/\/localhost:53124; base-uri 'none'; frame-ancestors 'none'$/);
+  expect(csp).toMatch(/^default-src 'none'; style-src 'sha256-[A-Za-z0-9+/=]+'; font-src 'self'; form-action 'self' http:\/\/localhost:53124; base-uri 'none'; frame-ancestors 'none'$/);
   expect(response.headers.get("X-Frame-Options")).toBe("DENY");
   expect(response.headers.get("Cache-Control")).toBe("no-store");
   expect(response.headers.get("Referrer-Policy")).toBe("no-referrer");
@@ -545,7 +545,7 @@ test("with account storage configured, the sign-in walks through the site steps 
   const kaPage = await s.send(first);
   const kaHtml = await kaPage.text();
   expect(kaPage.status).toBe(200);
-  expect(kaPage.headers.get("Content-Security-Policy")).toMatch(/^default-src 'none'; style-src 'sha256-[A-Za-z0-9+/=]+'; form-action 'self' http:\/\/localhost:53124; base-uri 'none'; frame-ancestors 'none'$/);
+  expect(kaPage.headers.get("Content-Security-Policy")).toMatch(/^default-src 'none'; style-src 'sha256-[A-Za-z0-9+/=]+'; font-src 'self'; form-action 'self' http:\/\/localhost:53124; base-uri 'none'; frame-ancestors 'none'$/);
   expect(kaHtml).toContain("Connect Kleinanzeigen");
   expect(kaHtml).toContain("Step 1 of 3");
   expect(kaHtml).toContain("https://chromewebstore.google.com/detail/editthiscookie-v3/ojfebgpkimhlhcblbalbfjblapadhbol");

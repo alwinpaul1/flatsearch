@@ -307,12 +307,12 @@ function joinFallback(data: JoinData): string {
   const until = data.expires === null ? "" : ` Invite valid until ${data.expires}.`;
   return `<noscript><div class="nojs"><h1>Add flatsearch to your AI agent</h1>`
     + `<p>Copy the command for your client.${until}</p>`
-    + plain("Claude Code", "Run this, then type /mcp and choose flatsearch.", data.commands.claudeCode)
-    + plain("Claude Desktop and claude.ai", "Open Settings, Connectors, Add custom connector and paste this address.", data.server)
-    + plain("Codex", `Run this. No sign-in page? Run ${data.commands.codexLogin}.`, data.commands.codex)
-    + plain("Any agent", "Paste this into your agent.", data.commands.agent)
-    + plain("mcp-remote", "For clients that only start local servers.", data.commands.mcpRemote)
-    + plain("Invite code", "Only if the sign-in page asks for one.", data.code)
+    + plain("Claude Code", "Run this, then /mcp.", data.commands.claudeCode)
+    + plain("Claude Desktop and claude.ai", "Settings, Connectors, Add custom connector.", data.server)
+    + plain("Codex", `Run this. If no sign-in opens: ${data.commands.codexLogin}`, data.commands.codex)
+    + plain("Any agent", "Paste into your agent.", data.commands.agent)
+    + plain("mcp-remote", "For local-only clients.", data.commands.mcpRemote)
+    + plain("Invite code", "If asked.", data.code)
     + `</div></noscript>`;
 }
 

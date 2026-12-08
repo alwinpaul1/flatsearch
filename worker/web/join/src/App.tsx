@@ -1,6 +1,6 @@
-import { Clock3 } from "lucide-react";
+import { Clock3, Lock } from "lucide-react";
 import { MotionConfig, motion } from "motion/react";
-import { type ReactNode, useRef } from "react";
+import type { ReactNode } from "react";
 import { cn } from "@/lib/utils";
 import { CommandBlock } from "@/components/command-block";
 import { Logo } from "@/components/logo";
@@ -8,7 +8,6 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/motion/ca
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/motion/tabs";
 import { expiryLabel, type JoinData, longDate } from "@/data";
 import { EASE_OUT } from "@/lib/ease";
-import { useLiquidGlass } from "@/lib/use-liquid-glass";
 
 const CLIENTS = ["claude-code", "claude-apps", "codex", "agent", "mcp-remote"] as const;
 type Client = (typeof CLIENTS)[number];
@@ -22,9 +21,9 @@ const CLIENT_LABELS: Record<Client, string> = {
 };
 
 const STEPS: { title: string; body: string }[] = [
-  { title: "Add the server", body: "Copy the command for your client." },
-  { title: "Sign in", body: "The page asks only for a name." },
-  { title: "Connect your accounts", body: "Sign in to each site in a secure browser window, or skip. Search works without accounts." },
+  { title: "Add the server", body: "Copy your client's command" },
+  { title: "Sign in", body: "Enter a name" },
+  { title: "Connect your accounts", body: "Sign in to each site, or skip" },
 ];
 
 function Mono({ children }: { children: ReactNode }) {
@@ -42,14 +41,14 @@ function ClientPanel({ client, data }: { client: Client; data: JoinData }) {
         <>
           <CommandBlock kind="shell" name="the Claude Code command" value={data.commands.claudeCode} />
           <Hint>
-            Then type <Mono>/mcp</Mono> and choose flatsearch
+            Then run <Mono>/mcp</Mono>
           </Hint>
         </>
       );
     case "claude-apps":
       return (
         <>
-          <Hint>In Claude Desktop or claude.ai, open Settings &gt; Connectors &gt; Add custom connector and paste this address</Hint>
+          <Hint>Settings &gt; Connectors &gt; Add custom connector</Hint>
           <CommandBlock name="the server address" value={data.server} />
         </>
       );
@@ -57,21 +56,21 @@ function ClientPanel({ client, data }: { client: Client; data: JoinData }) {
       return (
         <>
           <CommandBlock kind="shell" name="the Codex command" value={data.commands.codex} />
-          <Hint>No sign-in page? Run this too</Hint>
+          <Hint>If no sign-in opens</Hint>
           <CommandBlock kind="shell" name="the Codex sign-in command" value={data.commands.codexLogin} />
         </>
       );
     case "agent":
       return (
         <>
-          <Hint>Paste this into your agent</Hint>
+          <Hint>Paste into your agent</Hint>
           <CommandBlock name="the message for your agent" value={data.commands.agent} />
         </>
       );
     case "mcp-remote":
       return (
         <>
-          <Hint>For clients that only start local servers</Hint>
+          <Hint>For local-only clients</Hint>
           <CommandBlock kind="shell" name="the mcp-remote command" value={data.commands.mcpRemote} />
         </>
       );
@@ -83,8 +82,6 @@ function ClientPanel({ client, data }: { client: Client; data: JoinData }) {
 }
 
 const SETTLE = { type: "spring", bounce: 0, duration: 0.5 } as const;
-const CARD_GLASS = { scale: -90, chroma: 5, blur: 5, saturate: 1.8, fallbackBlur: 22 };
-const CHIP_GLASS = { scale: -60, chroma: 4, border: 0.2, mapBlur: 6, blur: 4, saturate: 1.8, fallbackBlur: 22 };
 
 function Rise({ order, solid = false, className, children }: { order: number; solid?: boolean; className?: string; children: ReactNode }) {
   return (
@@ -100,10 +97,6 @@ function Rise({ order, solid = false, className, children }: { order: number; so
 }
 
 export function App({ data }: { data: JoinData }) {
-  const card = useRef<HTMLDivElement>(null);
-  const chip = useRef<HTMLParagraphElement>(null);
-  useLiquidGlass(card, CARD_GLASS);
-  useLiquidGlass(chip, CHIP_GLASS);
   return (
     <MotionConfig reducedMotion="user">
       <div className="mx-auto w-full max-w-[1200px] px-page pt-[clamp(1.5rem,1rem+2vw,2.5rem)] pb-section">
@@ -113,7 +106,7 @@ export function App({ data }: { data: JoinData }) {
             <span className="text-2xl leading-none font-semibold tracking-[-0.02em]">flatsearch</span>
           </div>
           {data.expires && (
-            <p ref={chip} className="glass m-0 inline-flex items-center gap-2 rounded-full border border-glass-edge bg-chip px-3.5 py-1.5 text-[13px] text-soft shadow-chip">
+            <p className="glass m-0 inline-flex items-center gap-2 rounded-full border border-glass-edge bg-chip px-3.5 py-1.5 text-[13px] text-soft shadow-chip">
               <Clock3 aria-hidden="true" size={14} strokeWidth={1.5} className="flex-none text-muted-foreground" />
               <span>{expiryLabel(data.expires)}</span>
               <span aria-hidden="true" className="text-muted-foreground">·</span>
@@ -131,7 +124,7 @@ export function App({ data }: { data: JoinData }) {
           </Rise>
 
           <Rise order={1} solid className="@container lg:col-start-2 lg:row-span-2 lg:row-start-1">
-            <Card ref={card} className="glass gap-5 rounded-[28px] border-glass-edge bg-card shadow-card">
+            <Card className="glass gap-5 rounded-[28px] border-glass-edge bg-card shadow-card">
               <CardHeader className="px-4 @md:px-6">
                 <CardTitle as="h2" className="text-lg font-semibold">
                   Choose your client
@@ -153,13 +146,18 @@ export function App({ data }: { data: JoinData }) {
                   ))}
                 </Tabs>
               </CardContent>
-              <CardContent className="border-t border-border px-4 pt-5 @md:px-6">
-                <h2 className="m-0 text-sm font-medium text-foreground">Invite code</h2>
-                <p className="mt-1 mb-3 text-[13px] leading-5 text-soft">Only if the sign-in page asks for one</p>
+              <CardContent className="flex flex-col gap-3 border-t border-border px-4 pt-5 @md:px-6">
+                <div className="flex items-baseline justify-between gap-4">
+                  <h2 className="m-0 text-sm font-medium text-foreground">Invite code</h2>
+                  <span className="text-[13px] text-muted-foreground">Only if the sign-in page asks</span>
+                </div>
                 <CommandBlock name="the invite code" value={data.code} />
+                <p className="m-0 flex items-center gap-2 text-[13px] text-muted-foreground">
+                  <Lock aria-hidden="true" size={14} strokeWidth={1.5} className="flex-none" />
+                  Keep the address and code private
+                </p>
               </CardContent>
             </Card>
-            <p className="mt-3 mb-0 px-4 text-[13px] text-muted-foreground @md:px-6">These commands carry your invite. Keep them private.</p>
           </Rise>
 
           <Rise order={2}>

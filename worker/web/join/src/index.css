@@ -1,7 +1,7 @@
 @import "tailwindcss";
 
 @theme inline {
-  --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font-sans: "Instrument Sans Variable", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
   --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
@@ -34,15 +34,11 @@
 
 :root {
   color-scheme: light dark;
-  --background: #eef1f7;
-  --orb-a: #c9dbff;
-  --orb-b: #ffdcc9;
-  --orb-c: #cdeee0;
-  --orb-d: #e0d4ff;
-  --card: rgba(255, 255, 255, 0.56);
+  --background: #f5f5f4;
+  --card: rgba(255, 255, 255, 0.92);
   --card-solid: #ffffff;
   --muted: rgba(22, 24, 38, 0.05);
-  --chip: rgba(255, 255, 255, 0.5);
+  --chip: rgba(255, 255, 255, 0.92);
   --foreground: #15161a;
   --soft: #3d3f47;
   --muted-foreground: #585a63;
@@ -62,11 +58,7 @@
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --background: #090a0f;
-    --orb-a: #1b2f66;
-    --orb-b: #4a2440;
-    --orb-c: #0f3d3d;
-    --orb-d: #3a1f5c;
+    --background: #121212;
     --card: rgba(24, 26, 36, 0.44);
     --card-solid: #16171d;
     --muted: rgba(255, 255, 255, 0.06);
@@ -127,12 +119,6 @@
     margin: 0;
     min-height: 100dvh;
     background-color: var(--background);
-    background-image:
-      radial-gradient(min(34rem, 85vw) min(30rem, 75vw) at 88% 8%, var(--orb-a) 0%, var(--orb-a) 38%, transparent 72%),
-      radial-gradient(min(26rem, 80vw) min(24rem, 72vw) at 46% 62%, var(--orb-b) 0%, var(--orb-b) 30%, transparent 70%),
-      radial-gradient(min(28rem, 80vw) min(26rem, 72vw) at 6% 92%, var(--orb-c) 0%, var(--orb-c) 34%, transparent 72%),
-      radial-gradient(min(24rem, 70vw) min(22rem, 64vw) at 98% 96%, var(--orb-d) 0%, var(--orb-d) 32%, transparent 70%);
-    background-repeat: no-repeat;
     color: var(--foreground);
     font-family: var(--font-sans);
     font-size: 14px;

@@ -74,7 +74,7 @@ test("the ImmoScout24 page offers the email sign-in first and the cookie upload 
   const { url, instructions } = await service.login("immoscout");
   const response = await service.setupPage(new Request(url), tokenOf(url));
   const html = await response.text();
-  expect(response.headers.get("Content-Security-Policy")).toMatch(/^default-src 'none'; style-src 'sha256-[A-Za-z0-9+/=]+'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'$/);
+  expect(response.headers.get("Content-Security-Policy")).toMatch(/^default-src 'none'; style-src 'sha256-[A-Za-z0-9+/=]+'; font-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'$/);
   expect(html).not.toMatch(/<script|<img|<link|\ssrc=|style="/i);
   expect(html).toContain("prefers-color-scheme:dark");
   expect(html.indexOf('type="password"')).toBeGreaterThan(0);
