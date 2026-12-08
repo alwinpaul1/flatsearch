@@ -27,7 +27,7 @@ use tokio::time::Instant;
 
 use crate::allow::Allowlist;
 use crate::ctl::CtlClient;
-use crate::session::{available_mb, Action, App, Command, Config, Phase, HARD_CAP};
+use crate::session::{available_mb, Action, App, Command, Config, Phase, HARD_CAP, SPARE_AGE_DEFAULT, SPARE_AGE_MAX, SPARE_AGE_MIN};
 use crate::worker::WorkerClient;
 
 static ASSETS: Dir<'_> = include_dir!("$CARGO_MANIFEST_DIR/assets");
@@ -244,6 +244,8 @@ async fn main() {
         max_slots: env("FSB_MAX_SLOTS", "4").parse().unwrap_or(4),
         min_free_mb: env("FSB_MIN_FREE_MB", "700").parse().unwrap_or(700),
         log_refused_hosts: env("FSB_LOG_REFUSED_HOSTS", "0") == "1",
+        warm_spares: env("FSB_WARM_SPARES", "0").parse::<usize>().unwrap_or(0).min(1),
+        spare_max_age: Duration::from_secs(env("FSB_SPARE_MAX_AGE_SECONDS", "").parse().unwrap_or(SPARE_AGE_DEFAULT).clamp(SPARE_AGE_MIN, SPARE_AGE_MAX)),
     };
     let app: Shared = Arc::new(App::new(
         config,
@@ -275,7 +277,11 @@ async fn main() {
             reaper.reap(false).await;
         }
     });
-    println!("fs-broker ready slots={} min_free_mb={}", app.config.max_slots, app.config.min_free_mb);
+    if app.config.warm_spares > 0 {
+        let keeper = Arc::clone(&app);
+        tokio::spawn(async move { keeper.tend_spare().await });
+    }
+    println!("fs-broker ready slots={} min_free_mb={} warm_spares={} spare_max_age={}s", app.config.max_slots, app.config.min_free_mb, app.config.warm_spares, app.config.spare_max_age.as_secs());
     let stop = Arc::clone(&app);
     let served = axum::serve(web, router.into_make_service_with_connect_info::<SocketAddr>()).with_graceful_shutdown(async move {
         let mut terminate = signal(SignalKind::terminate()).expect("signal handler");

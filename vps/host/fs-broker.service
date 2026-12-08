@@ -11,7 +11,7 @@ ExecStartPre=/usr/local/lib/flatsearch-login/fsb-ctl reap all
 ExecStart=/usr/bin/docker run --rm --name fs-broker --label flatsearch=broker --cgroup-parent=fsb.slice \
   --network name=fsb-edge --network name=fsb-slots,ip=172.31.250.2 --read-only --cap-drop ALL --security-opt no-new-privileges \
   --user 64100:64100 --pids-limit 128 --memory 128m --memory-swap 128m --cpus 1 \
-  -v /run/fsb-ctl:/run/ctl -e FSB_BROKER_KEY -e FSB_HMAC -e FSB_PUBLIC_HOST -e FSB_WORKER_URL -e FSB_MAX_SLOTS -e FSB_MIN_FREE_MB -e FSB_LOG_REFUSED_HOSTS \
+  -v /run/fsb-ctl:/run/ctl -e FSB_BROKER_KEY -e FSB_HMAC -e FSB_PUBLIC_HOST -e FSB_WORKER_URL -e FSB_MAX_SLOTS -e FSB_MIN_FREE_MB -e FSB_LOG_REFUSED_HOSTS -e FSB_WARM_SPARES -e FSB_SPARE_MAX_AGE_SECONDS \
   --log-driver none fsb-broker
 ExecStopPost=/usr/local/lib/flatsearch-login/fsb-ctl reap all
 Restart=always

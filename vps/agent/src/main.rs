@@ -1,15 +1,18 @@
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
+use std::net::{SocketAddr, TcpStream};
 use std::os::fd::OwnedFd;
+use std::os::unix::fs::OpenOptionsExt;
 use std::os::unix::process::CommandExt;
 use std::process::{Child, Command, Stdio};
-use std::sync::mpsc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{mpsc, Arc, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use command_fds::{CommandFdExt, FdMapping};
-use fsb_common::{valid_secret, valid_size, AgentState, ExportCookie, Harvest, Site, AGENT_PORT, TOKEN_HEADER};
+use fsb_common::{valid_secret, valid_size, AgentState, ExportCookie, Handoff, Harvest, Site, AGENT_PORT, SPARE_POLL_PATH, TOKEN_HEADER, TOKEN_LENGTH};
 use nix::sys::signal::{kill, killpg, Signal};
 use nix::unistd::Pid;
 use serde::Deserialize;
@@ -28,6 +31,14 @@ const DEAD_PROXY: &str = "http://127.0.0.1:9";
 
 const WINDOW_WAIT: Duration = Duration::from_secs(35);
 const LAUNCHER_WAIT: Duration = Duration::from_secs(5);
+const WINDOW_POLL: Duration = Duration::from_millis(50);
+const BLANK_PAGE: &str = "about:blank";
+const VNC_PASSWORD_FILE: &str = "/tmp/vncpw";
+const SERVE_TICK: Duration = Duration::from_millis(500);
+const POLL_DIAL: Duration = Duration::from_secs(3);
+const POLL_READ: Duration = Duration::from_secs(20);
+const POLL_RETRY: Duration = Duration::from_secs(1);
+const MAX_POLL_REPLY: u64 = 2048;
 
 #[derive(Deserialize)]
 struct Target {
@@ -78,7 +89,6 @@ fn window_command(flag: &str, id: &str) {
 }
 
 struct Config {
-    token: String,
     proxy: String,
     width: u32,
     height: u32,
@@ -98,12 +108,20 @@ fn common_args() -> Vec<String> {
     .collect()
 }
 
-fn login_args(site: Site, config: &Config) -> Vec<String> {
+fn window_args(page: String, config: &Config) -> Vec<String> {
     let mut args = common_args();
     args.push(format!("--proxy-server=http://{}", config.proxy));
     args.push(format!("--window-size={},{}", config.width, config.height));
-    args.push(format!("--app={}", site.login_url()));
+    args.push(page);
     args
+}
+
+fn login_args(site: Site, config: &Config) -> Vec<String> {
+    window_args(format!("--app={}", site.login_url()), config)
+}
+
+fn warm_args(config: &Config) -> Vec<String> {
+    window_args(BLANK_PAGE.to_string(), config)
 }
 
 fn harvest_args() -> Vec<String> {
@@ -144,6 +162,7 @@ fn export_cookies(site: Site, raw: &Value) -> Vec<ExportCookie> {
 struct Browser {
     child: Option<Child>,
     windows: Vec<Owned>,
+    warm: Vec<String>,
     selected: Option<Site>,
 }
 
@@ -160,7 +179,7 @@ impl Browser {
         self.windows.retain(|window| listed.iter().any(|found| found.id == window.id));
         if let Some(site) = self.selected {
             for found in &listed {
-                if !self.windows.iter().any(|window| window.id == found.id) {
+                if !self.windows.iter().any(|window| window.id == found.id) && !self.warm.contains(&found.id) {
                     self.windows.push(Owned { id: found.id.clone(), site, main: false });
                 }
             }
@@ -182,6 +201,30 @@ impl Browser {
             for window in self.windows.iter().filter(|window| window.site == site && window.main == main) {
                 window_command("-a", &window.id);
             }
+        }
+    }
+
+    fn warm_up(&mut self, config: &Config) -> bool {
+        let before: Vec<String> = list_windows().into_iter().map(|found| found.id).collect();
+        let mut command = Command::new(CHROME);
+        command.args(warm_args(config)).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).process_group(0);
+        let Ok(spawned) = command.spawn() else { return false };
+        self.child = Some(spawned);
+        let deadline = Instant::now() + WINDOW_WAIT;
+        while Instant::now() < deadline && self.alive() {
+            self.warm = list_windows().into_iter().map(|found| found.id).filter(|id| !before.contains(id)).collect();
+            if !self.warm.is_empty() {
+                return true;
+            }
+            thread::sleep(WINDOW_POLL);
+        }
+        self.stop();
+        false
+    }
+
+    fn drop_warm(&mut self) {
+        for id in std::mem::take(&mut self.warm) {
+            window_command("-c", &id);
         }
     }
 
@@ -217,10 +260,12 @@ impl Browser {
                 self.windows.push(Owned { id: found.id, site, main: true });
                 self.selected = Some(site);
                 self.raise(site);
+                self.drop_warm();
                 return Ok(());
             }
-            thread::sleep(Duration::from_millis(150));
+            thread::sleep(WINDOW_POLL);
         }
+        self.drop_warm();
         Err("the browser window did not open".to_string())
     }
 
@@ -240,6 +285,7 @@ impl Browser {
             end(&mut child);
         }
         self.windows.clear();
+        self.warm.clear();
         self.selected = None;
         for name in ["SingletonLock", "SingletonSocket", "SingletonCookie"] {
             let _ = fs::remove_file(format!("{PROFILE}/{name}"));
@@ -326,13 +372,67 @@ fn end(child: &mut Child) {
     let _ = killpg(group, Signal::SIGKILL);
     let _ = child.wait();
 }
-fn authorized(request: &Request, token: &str) -> bool {
+fn authorized(request: &Request, token: Option<&String>) -> bool {
+    let Some(token) = token else { return false };
     request
         .headers()
         .iter()
         .find(|header| header.field.as_str().as_str().eq_ignore_ascii_case(TOKEN_HEADER))
         .map(|header| bool::from(header.value.as_str().as_bytes().ct_eq(token.as_bytes())))
         .unwrap_or(false)
+}
+
+fn poll_request(warm: bool) -> String {
+    format!("GET {SPARE_POLL_PATH}?warm={} HTTP/1.1\r\nHost: broker\r\nConnection: close\r\n\r\n", u8::from(warm))
+}
+
+fn poll_reply(text: &str) -> Result<Option<Handoff>, ()> {
+    let (head, body) = text.split_once("\r\n\r\n").ok_or(())?;
+    match head.split(' ').nth(1) {
+        Some("204") => Ok(None),
+        Some("200") => serde_json::from_str::<Handoff>(body).ok().filter(Handoff::valid).map(Some).ok_or(()),
+        _ => Err(()),
+    }
+}
+
+fn ask_broker(proxy: &str, warm: bool) -> Result<Option<Handoff>, ()> {
+    let address: SocketAddr = proxy.parse().map_err(|_| ())?;
+    let mut stream = TcpStream::connect_timeout(&address, POLL_DIAL).map_err(|_| ())?;
+    stream.set_read_timeout(Some(POLL_READ)).map_err(|_| ())?;
+    stream.set_write_timeout(Some(POLL_DIAL)).map_err(|_| ())?;
+    stream.write_all(poll_request(warm).as_bytes()).map_err(|_| ())?;
+    let mut text = String::new();
+    stream.take(MAX_POLL_REPLY).read_to_string(&mut text).map_err(|_| ())?;
+    poll_reply(&text)
+}
+
+fn set_vnc_password(password: &str) -> bool {
+    let Ok(mut child) = Command::new("vncpasswd").arg("-f").stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn() else { return false };
+    let fed = child.stdin.take().is_some_and(|mut input| input.write_all(format!("{password}\n").as_bytes()).is_ok());
+    let Ok(output) = child.wait_with_output() else { return false };
+    if !fed || !output.status.success() || output.stdout.len() < 8 {
+        return false;
+    }
+    let fresh = format!("{VNC_PASSWORD_FILE}.new");
+    let _ = fs::remove_file(&fresh);
+    let written = fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&fresh).and_then(|mut file| file.write_all(&output.stdout));
+    written.is_ok() && fs::rename(&fresh, VNC_PASSWORD_FILE).is_ok()
+}
+
+fn await_claim(proxy: String, warm: Arc<AtomicBool>, token: Arc<OnceLock<String>>) {
+    loop {
+        match ask_broker(&proxy, warm.load(Ordering::Relaxed)) {
+            Ok(Some(handoff)) => {
+                if set_vnc_password(&handoff.vnc_password) {
+                    let _ = token.set(handoff.token);
+                    return;
+                }
+                thread::sleep(POLL_RETRY);
+            }
+            Ok(None) => {}
+            Err(()) => thread::sleep(POLL_RETRY),
+        }
+    }
 }
 
 fn answer(request: Request, status: u16, body: &Value) {
@@ -349,19 +449,39 @@ fn target(request: &mut Request) -> Option<Site> {
 fn main() {
     let read = |name: &str| std::env::var(name).unwrap_or_default();
     let config = Config {
-        token: read("FSB_TOKEN"),
         proxy: read("FSB_PROXY"),
         width: read("FSB_WIDTH").parse().unwrap_or(1280),
         height: read("FSB_HEIGHT").parse().unwrap_or(800),
     };
-    if !valid_secret(&config.token, 32) || !valid_size(config.width, config.height) || config.proxy.is_empty() {
+    let given = read("FSB_TOKEN");
+    let spare = given.is_empty() && matches!(read("FSB_MODE").as_str(), "spare" | "verifyspare");
+    if !(spare || valid_secret(&given, TOKEN_LENGTH)) || !valid_size(config.width, config.height) || config.proxy.is_empty() {
         eprintln!("fsb-agent: invalid configuration");
         std::process::exit(2);
     }
+    let token: Arc<OnceLock<String>> = Arc::new(OnceLock::new());
+    let warm = Arc::new(AtomicBool::new(false));
     let server = Server::http(("0.0.0.0", AGENT_PORT)).expect("bind agent port");
-    let mut browser = Browser { child: None, windows: Vec::new(), selected: None };
-    for mut request in server.incoming_requests() {
-        if !authorized(&request, &config.token) {
+    let mut browser = Browser { child: None, windows: Vec::new(), warm: Vec::new(), selected: None };
+    if spare {
+        warm.store(browser.warm_up(&config), Ordering::Relaxed);
+        let (proxy, flag, slot) = (config.proxy.clone(), Arc::clone(&warm), Arc::clone(&token));
+        thread::spawn(move || await_claim(proxy, flag, slot));
+    } else {
+        let _ = token.set(given);
+    }
+    loop {
+        let mut request = match server.recv_timeout(SERVE_TICK) {
+            Ok(Some(request)) => request,
+            Ok(None) => {
+                if token.get().is_none() {
+                    warm.store(browser.alive(), Ordering::Relaxed);
+                }
+                continue;
+            }
+            Err(_) => break,
+        };
+        if !authorized(&request, token.get()) {
             answer(request, 401, &json!({ "error": "unauthorized" }));
             continue;
         }
@@ -400,7 +520,7 @@ mod tests {
     use super::*;
 
     fn config() -> Config {
-        Config { token: "t".repeat(32), proxy: "172.31.250.2:3128".into(), width: 1280, height: 800 }
+        Config { proxy: "172.31.250.2:3128".into(), width: 1280, height: 800 }
     }
 
     #[test]
@@ -413,6 +533,45 @@ mod tests {
                 assert!(!args.iter().any(|arg| arg.contains(banned)), "{banned}");
             }
         }
+    }
+
+    #[test]
+    fn the_warm_browser_opens_only_a_blank_page_with_the_same_flags_as_a_login_window() {
+        let warm = warm_args(&config());
+        let login = login_args(Site::Wggesucht, &config());
+        assert_eq!(warm.last().unwrap(), "about:blank");
+        assert!(!warm.iter().any(|arg| arg.starts_with("--app=")));
+        assert_eq!(warm[..warm.len() - 1], login[..login.len() - 1]);
+        assert!(!warm.iter().any(|arg| arg.contains("http") && !arg.starts_with("--proxy-server=")));
+        for banned in ["--no-sandbox", "--disable-setuid-sandbox", "--remote-debugging", "--enable-automation", "AutomationControlled", "--disable-web-security", "--user-agent"] {
+            assert!(!warm.iter().any(|arg| arg.contains(banned)), "{banned}");
+        }
+    }
+
+    #[test]
+    fn a_claim_reply_is_accepted_only_with_a_well_formed_token_and_password() {
+        assert_eq!(poll_request(true), "GET /spare?warm=1 HTTP/1.1\r\nHost: broker\r\nConnection: close\r\n\r\n");
+        assert!(poll_request(false).starts_with("GET /spare?warm=0 "));
+        assert_eq!(poll_reply("HTTP/1.1 204 No Content\r\nContent-Length: 0\r\n\r\n"), Ok(None));
+        let body = format!("{{\"token\":\"{}\",\"vnc_password\":\"Ab3dEf9h\"}}", "t".repeat(32));
+        let handoff = poll_reply(&format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\n{body}")).unwrap().unwrap();
+        assert_eq!((handoff.token.len(), handoff.vnc_password.as_str()), (32, "Ab3dEf9h"));
+        assert_eq!(poll_reply("HTTP/1.1 200 OK\r\n\r\n{\"token\":\"short\",\"vnc_password\":\"Ab3dEf9h\"}"), Err(()));
+        assert_eq!(poll_reply("HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n"), Err(()));
+        assert_eq!(poll_reply("HTTP/1.1 200 OK"), Err(()));
+        assert_eq!(poll_reply(""), Err(()));
+    }
+
+    #[test]
+    fn nothing_is_authorized_before_a_token_exists() {
+        let token: OnceLock<String> = OnceLock::new();
+        assert!(token.get().is_none());
+        let request: Request = tiny_http::TestRequest::new().with_header(Header::from_bytes(TOKEN_HEADER, "t".repeat(32)).unwrap()).into();
+        assert!(!authorized(&request, token.get()));
+        let _ = token.set("t".repeat(32));
+        assert!(authorized(&request, token.get()));
+        let other = "u".repeat(32);
+        assert!(!authorized(&request, Some(&other)));
     }
 
     #[test]

@@ -18,6 +18,7 @@ const JAIL_BASE: &str = "/srv/jailer";
 const JAIL_DIR: &str = "/srv/jailer/firecracker";
 const NETNS_DIR: &str = "/run/netns";
 const SLOT_CONF: &str = "/etc/flatsearch-login/slot.conf";
+const BROKER_CONF: &str = "/etc/flatsearch-login/broker.conf";
 const BRIDGE: &str = "fsb-slots0";
 const BROKER_IP: &str = "172.31.250.2";
 const VM_UNIT: &str = "/etc/systemd/system/fsb-vm@.service";
@@ -30,6 +31,11 @@ const FIRST_HOST: u8 = 100;
 const FIRST_UID: u32 = 64110;
 const HARD_MAX_SLOTS: usize = 8;
 const MAX_AGE_SECONDS: u64 = 22 * 60;
+const CLAIMED_CAP_SECONDS: u64 = 24 * 60;
+const SPARE_AGE_DEFAULT: u64 = 6 * 60 * 60;
+const SPARE_AGE_MIN: u64 = 60;
+const SPARE_AGE_MAX: u64 = 24 * 60 * 60;
+const SPARE_AGE_MARGIN: u64 = 600;
 const MAX_LINE: usize = 256;
 const CONF_BYTES: usize = 4096;
 const SWAP_BYTES: u64 = 384 * 1024 * 1024;
@@ -40,6 +46,8 @@ const BOOT_ARGS: &str = "reboot=k panic=1 pci=off nomodule ipv6.disable=1 i8042.
 #[derive(Debug, PartialEq)]
 enum Request {
     Start { id: String, width: u32, height: u32, token: String, vnc_password: String },
+    Spare { id: String, width: u32, height: u32 },
+    Claim { id: String },
     Destroy { id: String },
     List,
 }
@@ -48,6 +56,23 @@ enum Request {
 enum Mode {
     Session,
     Verify,
+    Spare,
+    Claimed,
+}
+
+impl Mode {
+    fn key(self) -> &'static str {
+        match self {
+            Mode::Session => "session",
+            Mode::Verify => "verify",
+            Mode::Spare => "spare",
+            Mode::Claimed => "claimed",
+        }
+    }
+
+    fn warm(self) -> bool {
+        matches!(self, Mode::Spare | Mode::Claimed)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -60,8 +85,7 @@ struct Record {
 struct Guest<'a> {
     width: u32,
     height: u32,
-    token: &'a str,
-    vnc_password: &'a str,
+    secrets: Option<(&'a str, &'a str)>,
     host_ip: Option<Ipv4Addr>,
 }
 
@@ -81,6 +105,11 @@ fn parse(line: &str) -> Option<Request> {
                 vnc_password: vnc_password.to_string(),
             })
         }
+        ["spare", id, width, height] => {
+            let (width, height) = (width.parse().ok()?, height.parse().ok()?);
+            (valid_slot_id(id) && valid_size(width, height)).then(|| Request::Spare { id: id.to_string(), width, height })
+        }
+        ["claim", id] => valid_slot_id(id).then(|| Request::Claim { id: id.to_string() }),
         ["destroy", id] => valid_slot_id(id).then(|| Request::Destroy { id: id.to_string() }),
         ["list"] => Some(Request::List),
         _ => None,
@@ -96,8 +125,12 @@ fn run(program: &str, args: &[&str]) -> Option<String> {
     output.status.success().then(|| String::from_utf8_lossy(&output.stdout).trim().to_string())
 }
 
-fn unit(id: &str) -> String {
-    format!("fsb-vm@{id}.service")
+fn unit(id: &str, warm: bool) -> String {
+    format!("{}@{id}.service", if warm { "fsb-spare" } else { "fsb-vm" })
+}
+
+fn cap_timer(id: &str) -> String {
+    format!("fsb-cap-{id}")
 }
 
 fn record_path(id: &str) -> String {
@@ -144,6 +177,8 @@ fn parse_record(text: &str) -> Option<Record> {
     let index: usize = found.get("FSB_INDEX")?.parse().ok()?;
     let mode = match found.get("FSB_MODE").map(String::as_str) {
         Some("verify") => Mode::Verify,
+        Some("spare") => Mode::Spare,
+        Some("claimed") => Mode::Claimed,
         _ => Mode::Session,
     };
     (index < HARD_MAX_SLOTS).then(|| Record { index, started: found.get("FSB_STARTED").and_then(|at| at.parse().ok()).unwrap_or(0), mode })
@@ -161,7 +196,7 @@ fn traces(records: &[String], jails: &[String], spaces: &[String], units: &str) 
     let mut ids: Vec<String> = Vec::new();
     let from_records = records.iter().filter_map(|name| name.strip_prefix("vm-")?.strip_suffix(".env"));
     let from_spaces = spaces.iter().filter_map(|name| name.strip_prefix("fsb-"));
-    let from_units = units.split_whitespace().filter_map(|word| word.strip_prefix("fsb-vm@")?.strip_suffix(".service"));
+    let from_units = units.split_whitespace().filter_map(|word| word.strip_prefix("fsb-vm@").or_else(|| word.strip_prefix("fsb-spare@"))?.strip_suffix(".service"));
     for id in from_records.chain(jails.iter().map(String::as_str)).chain(from_spaces).chain(from_units) {
         if valid_slot_id(id) && !ids.iter().any(|known| known == id) {
             ids.push(id.to_string());
@@ -172,18 +207,22 @@ fn traces(records: &[String], jails: &[String], spaces: &[String], units: &str) 
 }
 
 fn machines() -> Option<Vec<(String, Option<Record>)>> {
-    let units = run("systemctl", &["list-units", "fsb-vm@*", "--all", "--no-legend", "--plain"])?;
+    let units = run("systemctl", &["list-units", "fsb-vm@*", "fsb-spare@*", "--all", "--no-legend", "--plain"])?;
     let ids = traces(&names(RUN_DIR), &names(JAIL_DIR), &names(NETNS_DIR), &units);
     Some(ids.into_iter().map(|id| { let record = read_record(&id); (id, record) }).collect())
 }
 
 fn slot_info(id: &str, record: &Option<Record>, at: u64) -> SlotInfo {
-    SlotInfo { id: id.to_string(), age_seconds: at.saturating_sub(record.as_ref().map_or(0, |record| record.started)) }
+    SlotInfo {
+        id: id.to_string(),
+        age_seconds: at.saturating_sub(record.as_ref().map_or(0, |record| record.started)),
+        spare: record.as_ref().is_some_and(|record| record.mode == Mode::Spare),
+    }
 }
 
 fn sessions() -> Option<Vec<SlotInfo>> {
     let at = now();
-    Some(machines()?.iter().filter(|(_, record)| record.as_ref().is_none_or(|record| record.mode == Mode::Session)).map(|(id, record)| slot_info(id, record, at)).collect())
+    Some(machines()?.iter().filter(|(_, record)| record.as_ref().is_none_or(|record| record.mode != Mode::Verify)).map(|(id, record)| slot_info(id, record, at)).collect())
 }
 
 fn free_index(taken: &[usize], links: &[String]) -> Option<usize> {
@@ -234,7 +273,11 @@ fn room(memory: &Memory, live: u64) -> bool {
 }
 
 fn cleanup(id: &str) {
-    let index = read_record(id).map(|record| record.index);
+    let record = read_record(id);
+    if record.as_ref().is_none_or(|record| record.mode == Mode::Claimed) {
+        let _ = run("systemctl", &["stop", "--no-block", &format!("{}.timer", cap_timer(id))]);
+    }
+    let index = record.map(|record| record.index);
     let _ = run("ip", &["netns", "delete", &netns(id)]);
     if let Some(index) = index {
         let _ = run("ip", &["link", "delete", &host_link(index)]);
@@ -245,21 +288,35 @@ fn cleanup(id: &str) {
 }
 
 fn destroy(id: &str) {
-    let _ = run("systemctl", &["stop", &unit(id)]);
+    let kinds: &[bool] = match read_record(id).map(|record| record.mode.warm()) {
+        Some(true) => &[true],
+        Some(false) => &[false],
+        None => &[false, true],
+    };
+    for warm in kinds {
+        let _ = run("systemctl", &["stop", &unit(id, *warm)]);
+    }
     cleanup(id);
-    let _ = run("systemctl", &["reset-failed", &unit(id)]);
+    for warm in kinds {
+        let _ = run("systemctl", &["reset-failed", &unit(id, *warm)]);
+    }
+}
+
+fn guest_mode(mode: Mode, with_secrets: bool) -> &'static str {
+    match (mode, with_secrets) {
+        (Mode::Verify, true) => "verify",
+        (Mode::Verify, false) => "verifyspare",
+        (Mode::Session, _) => "session",
+        (Mode::Spare | Mode::Claimed, _) => "spare",
+    }
 }
 
 fn guest_settings(index: usize, mode: Mode, guest: &Guest) -> Vec<u8> {
-    let mut text = format!(
-        "FSB_WIDTH={}\nFSB_HEIGHT={}\nFSB_TOKEN={}\nFSB_VNC_PASSWORD={}\nFSB_PROXY={BROKER_IP}:{PROXY_PORT}\nFSB_ADDRESS={}\nFSB_MODE={}\n",
-        guest.width,
-        guest.height,
-        guest.token,
-        guest.vnc_password,
-        address(index),
-        if mode == Mode::Verify { "verify" } else { "session" },
-    );
+    let mut text = format!("FSB_WIDTH={}\nFSB_HEIGHT={}\n", guest.width, guest.height);
+    if let Some((token, vnc_password)) = guest.secrets {
+        text.push_str(&format!("FSB_TOKEN={token}\nFSB_VNC_PASSWORD={vnc_password}\n"));
+    }
+    text.push_str(&format!("FSB_PROXY={BROKER_IP}:{PROXY_PORT}\nFSB_ADDRESS={}\nFSB_MODE={}\n", address(index), guest_mode(mode, guest.secrets.is_some())));
     if let Some(ip) = guest.host_ip {
         text.push_str(&format!("FSB_HOST_IP={ip}\n"));
     }
@@ -339,7 +396,14 @@ fn lock() -> Option<fs::File> {
     Some(file)
 }
 
+fn record_text(index: usize, started: u64, mode: Mode) -> String {
+    format!("FSB_INDEX={index}\nFSB_STARTED={started}\nFSB_MODE={}\n", mode.key())
+}
+
 fn launch(id: &str, mode: Mode, guest: &Guest) -> Result<usize, &'static str> {
+    if mode.warm() == guest.secrets.is_some() && mode != Mode::Verify {
+        return Err("bad request");
+    }
     let _held = lock().ok_or("launcher is locked")?;
     let existing = machines().ok_or("systemd unavailable")?;
     if existing.len() >= HARD_MAX_SLOTS {
@@ -353,7 +417,7 @@ fn launch(id: &str, mode: Mode, guest: &Guest) -> Result<usize, &'static str> {
     }
     let taken: Vec<usize> = existing.iter().filter_map(|(_, record)| record.as_ref().map(|record| record.index)).collect();
     let index = free_index(&taken, &names("/sys/class/net")).ok_or("no free address")?;
-    let body = format!("FSB_INDEX={index}\nFSB_STARTED={}\nFSB_MODE={}\n", now(), if mode == Mode::Verify { "verify" } else { "session" });
+    let body = record_text(index, now(), mode);
     let written = fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(record_path(id)).and_then(|mut file| file.write_all(body.as_bytes()));
     if written.is_err() {
         return Err("record not written");
@@ -362,18 +426,44 @@ fn launch(id: &str, mode: Mode, guest: &Guest) -> Result<usize, &'static str> {
         destroy(id);
         return Err(reason);
     }
-    if run("systemctl", &["start", &unit(id)]).is_none() {
+    if run("systemctl", &["start", &unit(id, mode.warm())]).is_none() {
         destroy(id);
         return Err("unit did not start");
     }
     Ok(index)
 }
 
-fn start(id: &str, width: u32, height: u32, token: &str, vnc_password: &str) -> CtlReply {
-    match launch(id, Mode::Session, &Guest { width, height, token, vnc_password, host_ip: None }) {
+fn refused(reason: &str) -> CtlReply {
+    CtlReply { ok: false, error: Some(reason.to_string()), ..CtlReply::default() }
+}
+
+fn start(id: &str, mode: Mode, width: u32, height: u32, secrets: Option<(&str, &str)>) -> CtlReply {
+    match launch(id, mode, &Guest { width, height, secrets, host_ip: None }) {
         Ok(index) => CtlReply { ok: true, ip: Some(address(index).to_string()), ..CtlReply::default() },
-        Err(reason) => CtlReply { ok: false, error: Some(reason.to_string()), ..CtlReply::default() },
+        Err(reason) => refused(reason),
     }
+}
+
+fn claim(id: &str) -> CtlReply {
+    let Some(_held) = lock() else { return refused("launcher is locked") };
+    let Some(record) = read_record(id).filter(|record| record.mode == Mode::Spare) else { return refused("no such spare") };
+    let spare = unit(id, true);
+    if run("systemctl", &["is-active", &spare]).is_none() {
+        return refused("spare is not running");
+    }
+    let fresh = format!("{}.new", record_path(id));
+    let _ = fs::remove_file(&fresh);
+    let written = fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&fresh).and_then(|mut file| file.write_all(record_text(record.index, now(), Mode::Claimed).as_bytes()));
+    if written.is_err() || fs::rename(&fresh, record_path(id)).is_err() {
+        let _ = fs::remove_file(&fresh);
+        return refused("record not written");
+    }
+    let after = format!("--on-active={CLAIMED_CAP_SECONDS}");
+    let timer = run("systemd-run", &["--quiet", "--collect", "--unit", &cap_timer(id), &after, "--timer-property=AccuracySec=1s", "/usr/bin/systemctl", "stop", &spare]);
+    if timer.is_none() {
+        return refused("cap timer not started");
+    }
+    CtlReply { ok: true, ip: Some(address(record.index).to_string()), ..CtlReply::default() }
 }
 
 fn boot(id: &str) -> ! {
@@ -382,7 +472,7 @@ fn boot(id: &str) -> ! {
         std::process::exit(1);
     };
     let output = match record.mode {
-        Mode::Session => Stdio::null(),
+        Mode::Session | Mode::Spare | Mode::Claimed => Stdio::null(),
         Mode::Verify => match fs::OpenOptions::new().append(true).create(true).mode(0o600).open(log_path(id)) {
             Ok(file) => Stdio::from(file),
             Err(_) => Stdio::null(),
@@ -409,20 +499,27 @@ fn broker_started() -> Option<u64> {
     run("date", &["-d", started, "+%s"])?.parse().ok()
 }
 
-fn stale(slot: &SlotInfo, at: u64, broker_since: Option<u64>) -> bool {
+fn spare_age_limit(conf: &str) -> u64 {
+    settings(conf).get("FSB_SPARE_MAX_AGE_SECONDS").and_then(|text| text.parse::<u64>().ok()).unwrap_or(SPARE_AGE_DEFAULT).clamp(SPARE_AGE_MIN, SPARE_AGE_MAX) + SPARE_AGE_MARGIN
+}
+
+fn stale(slot: &SlotInfo, at: u64, broker_since: Option<u64>, spare_limit: u64) -> bool {
     let started = at.saturating_sub(slot.age_seconds);
-    slot.age_seconds > MAX_AGE_SECONDS || broker_since.is_none_or(|since| started + 2 < since)
+    let limit = if slot.spare { spare_limit } else { MAX_AGE_SECONDS };
+    slot.age_seconds > limit || broker_since.is_none_or(|since| started + 2 < since)
 }
 
 fn reap(everything: bool) -> usize {
+    let _held = lock();
     let found = machines().unwrap_or_default();
     let since = if everything { None } else { broker_started() };
     let at = now();
+    let spare_limit = spare_age_limit(&fs::read_to_string(BROKER_CONF).unwrap_or_default());
     let doomed: Vec<&String> = found
         .iter()
         .filter(|(id, record)| match record {
             Some(record) if record.mode == Mode::Verify && !everything => at.saturating_sub(record.started) > VERIFY_WAIT.as_secs() + 60,
-            _ => everything || stale(&slot_info(id, record, at), at, since),
+            _ => everything || stale(&slot_info(id, record, at), at, since, spare_limit),
         })
         .map(|(id, _)| id)
         .collect();
@@ -443,7 +540,7 @@ fn status_field(status: &str, name: &str) -> String {
 }
 
 fn inspect_jail(id: &str, index: usize, guest_kernel: Option<&str>) -> Vec<(bool, String)> {
-    let pid = run("systemctl", &["show", &unit(id), "-p", "MainPID", "--value"]).unwrap_or_default();
+    let pid = run("systemctl", &["show", &unit(id, false), "-p", "MainPID", "--value"]).unwrap_or_default();
     let status = fs::read_to_string(format!("/proc/{pid}/status")).unwrap_or_default();
     let link = |who: &str, kind: &str| fs::read_link(format!("/proc/{who}/ns/{kind}")).map(|path| path.to_string_lossy().to_string()).unwrap_or_default();
     let apart = |kind: &str| !link(&pid, kind).is_empty() && link(&pid, kind) != link("self", kind);
@@ -463,7 +560,7 @@ fn inspect_jail(id: &str, index: usize, guest_kernel: Option<&str>) -> Vec<(bool
         (apart("pid"), "the VMM is in its own PID namespace".to_string()),
         (apart("mnt"), "the VMM is in its own mount namespace (the jail is its root)".to_string()),
         (addresses.is_empty(), "the VMM's network namespace has no IP address".to_string()),
-        (cgroup.contains(&format!("/fsb.slice/{}", unit(id))), format!("the VMM is in the cgroup {}", cgroup.trim())),
+        (cgroup.contains(&format!("/fsb.slice/{}", unit(id, false))), format!("the VMM is in the cgroup {}", cgroup.trim())),
     ];
     match guest_kernel {
         Some(kernel) => checks.push((kernel != host_kernel, format!("the guest runs its own kernel {kernel}, the host runs {host_kernel}"))),
@@ -472,13 +569,41 @@ fn inspect_jail(id: &str, index: usize, guest_kernel: Option<&str>) -> Vec<(bool
     checks
 }
 
-fn verify() -> bool {
+fn settings_keys(id: &str) -> Option<Vec<String>> {
+    let bytes = fs::read(format!("{}/root/settings.img", jail(id))).ok()?;
+    let text = String::from_utf8_lossy(&bytes).replace('\0', "");
+    Some(settings(&text).into_keys().collect())
+}
+
+fn holds_no_secret(keys: &[String]) -> bool {
+    !keys.iter().any(|key| key == "FSB_TOKEN" || key == "FSB_VNC_PASSWORD")
+}
+
+fn verify_live() -> bool {
+    let spares: Vec<String> = machines().unwrap_or_default().into_iter().filter(|(_, record)| record.as_ref().is_some_and(|record| record.mode == Mode::Spare)).map(|(id, _)| id).collect();
+    if spares.is_empty() {
+        println!("note no unclaimed spare is running right now");
+        return true;
+    }
+    let mut passed = spares.len() == 1;
+    println!("{:<4} at most one unclaimed spare is running ({})", if passed { "PASS" } else { "FAIL" }, spares.len());
+    for id in spares {
+        let keys = settings_keys(&id).unwrap_or_else(|| vec!["FSB_TOKEN".to_string()]);
+        let clean = holds_no_secret(&keys);
+        println!("{:<4} the running spare {} was booted with no token and no VNC password (its settings disk holds {})", if clean { "PASS" } else { "FAIL" }, &id[..8], keys.join(" "));
+        passed &= clean;
+    }
+    passed
+}
+
+fn verify(spare: bool) -> bool {
     const HEX: &[u8] = b"0123456789abcdef";
     const ALNUM: &[u8] = b"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789ab";
     let (Some(id), Some(token), Some(password)) = (random_text(16, HEX), random_text(32, ALNUM), random_text(8, ALNUM)) else { return false };
     let host_ip = std::env::var("FSB_HOST_IP").ok().and_then(|text| text.parse().ok());
     let began = Instant::now();
-    let index = match launch(&id, Mode::Verify, &Guest { width: 1280, height: 800, token: &token, vnc_password: &password, host_ip }) {
+    let secrets = (!spare).then_some((token.as_str(), password.as_str()));
+    let index = match launch(&id, Mode::Verify, &Guest { width: 1280, height: 800, secrets, host_ip }) {
         Ok(index) => index,
         Err(reason) => {
             println!("FAIL the check microVM did not start: {reason}");
@@ -491,14 +616,18 @@ fn verify() -> bool {
         thread::sleep(Duration::from_millis(250));
         text = fs::read_to_string(log_path(&id)).unwrap_or(text);
         let kernel = text.lines().find_map(|line| line.trim().strip_prefix("KERNEL "));
-        if checks.is_empty() && kernel.is_some() {
+        if !spare && checks.is_empty() && kernel.is_some() {
             checks = inspect_jail(&id, index, kernel);
         }
-        if text.contains("FSB-VERIFY-END") || fs::metadata(log_path(&id)).is_ok_and(|meta| meta.len() > VERIFY_LOG_LIMIT) || run("systemctl", &["is-active", &unit(&id)]).is_none() {
+        if text.contains("FSB-VERIFY-END") || fs::metadata(log_path(&id)).is_ok_and(|meta| meta.len() > VERIFY_LOG_LIMIT) || run("systemctl", &["is-active", &unit(&id, false)]).is_none() {
             break;
         }
     }
     text = fs::read_to_string(log_path(&id)).unwrap_or(text);
+    if spare {
+        let keys = settings_keys(&id).unwrap_or_else(|| vec!["FSB_TOKEN".to_string()]);
+        checks.push((holds_no_secret(&keys), format!("the settings disk of an unclaimed spare holds no token and no VNC password: {}", keys.join(" "))));
+    }
     destroy(&id);
     let lines: Vec<&str> = text.lines().map(str::trim).collect();
     let inside: Vec<&str> = lines.iter().copied().skip_while(|line| !line.ends_with("FSB-VERIFY-BEGIN")).skip(1).take_while(|line| !line.contains("FSB-VERIFY-END")).filter(|line| !line.starts_with("KERNEL ")).collect();
@@ -533,12 +662,16 @@ fn main() {
         }
         ["boot", id] if valid_slot_id(id) => boot(id),
         ["cleanup", id] if valid_slot_id(id) => cleanup(id),
-        ["verify"] => std::process::exit(if verify() { 0 } else { 1 }),
+        ["verify"] => std::process::exit(if verify(false) { 0 } else { 1 }),
+        ["verify", "spare"] => std::process::exit(if verify(true) { 0 } else { 1 }),
+        ["verify", "live"] => std::process::exit(if verify_live() { 0 } else { 1 }),
         [] => {
             let mut line = String::new();
             let _ = std::io::stdin().lock().take(MAX_LINE as u64 + 2).read_line(&mut line);
             let reply = match parse(line.trim_end_matches(['\r', '\n'])) {
-                Some(Request::Start { id, width, height, token, vnc_password }) => start(&id, width, height, &token, &vnc_password),
+                Some(Request::Start { id, width, height, token, vnc_password }) => start(&id, Mode::Session, width, height, Some((&token, &vnc_password))),
+                Some(Request::Spare { id, width, height }) => start(&id, Mode::Spare, width, height, None),
+                Some(Request::Claim { id }) => claim(&id),
                 Some(Request::Destroy { id }) => {
                     destroy(&id);
                     CtlReply { ok: true, ..CtlReply::default() }
@@ -552,7 +685,7 @@ fn main() {
             println!("{}", serde_json::to_string(&reply).unwrap_or_else(|_| "{\"ok\":false}".into()));
         }
         _ => {
-            eprintln!("usage: fsb-ctl [reap all|reap stale|verify|boot <id>|cleanup <id>]");
+            eprintln!("usage: fsb-ctl [reap all|reap stale|verify|verify spare|verify live|boot <id>|cleanup <id>]");
             std::process::exit(2);
         }
     }
@@ -566,7 +699,7 @@ mod tests {
     const OTHER: &str = "fedcba9876543210";
 
     fn guest<'a>() -> Guest<'a> {
-        Guest { width: 1280, height: 800, token: "tttttttttttttttttttttttttttttttt", vnc_password: "Ab3dEf9h", host_ip: None }
+        Guest { width: 1280, height: 800, secrets: Some(("tttttttttttttttttttttttttttttttt", "Ab3dEf9h")), host_ip: None }
     }
 
     #[test]
@@ -576,13 +709,16 @@ mod tests {
             id: ID.into(), width: 1280, height: 800, token: token.clone(), vnc_password: "Ab3dEf9h".into(),
         }));
         assert_eq!(parse(&format!("destroy {ID}")), Some(Request::Destroy { id: ID.into() }));
+        assert_eq!(parse(&format!("spare {ID} 1280 800")), Some(Request::Spare { id: ID.into(), width: 1280, height: 800 }));
+        assert_eq!(parse(&format!("claim {ID}")), Some(Request::Claim { id: ID.into() }));
         assert_eq!(parse("list"), Some(Request::List));
         for bad in [
             "", "list all", "exec sh", "verify", &format!("boot {ID}"), &format!("cleanup {ID}"), &format!("destroy {ID} extra"), "destroy ../../etc", "destroy 0123456789abcdeg",
             &format!("start {ID} 1280 800 {token} short"), &format!("start {ID} 99999 800 {token} Ab3dEf9h"),
             &format!("start {ID} 1280 800 {token}; Ab3dEf9h"), &format!("start {ID} 1280 800 $(id) Ab3dEf9h"),
             &format!("start {ID} -1 800 {token} Ab3dEf9h"), &format!("destroy {ID}\nlist"), &format!("destroy  {ID}"),
-            &format!("start {ID} 1280 800 {token} Ab3dEf9h --no-seccomp"),
+            &format!("start {ID} 1280 800 {token} Ab3dEf9h --no-seccomp"), &format!("spare {ID} 1280 800 {token} Ab3dEf9h"), &format!("spare {ID} 1280"),
+            &format!("spare {ID} 99999 800"), &format!("claim {ID} {token}"), "claim ../../etc", "claim",
         ] {
             assert_eq!(parse(bad), None, "{bad}");
         }
@@ -594,8 +730,8 @@ mod tests {
         let records = vec![format!("vm-{ID}.env"), format!("vm-{ID}.log"), "lock".to_string(), "vm-nothex.env".to_string()];
         let jails = vec![OTHER.to_string(), "..".to_string()];
         let spaces = vec![format!("fsb-{ID}"), "walletify".to_string()];
-        let units = "fsb-vm@aaaaaaaaaaaaaaaa.service loaded failed failed flatsearch\nfsb-vm@../x.service loaded";
-        assert_eq!(traces(&records, &jails, &spaces, units), vec![ID.to_string(), "aaaaaaaaaaaaaaaa".to_string(), OTHER.to_string()]);
+        let units = "fsb-vm@aaaaaaaaaaaaaaaa.service loaded failed failed flatsearch\nfsb-vm@../x.service loaded\nfsb-spare@bbbbbbbbbbbbbbbb.service loaded active running\nfsb-cap-cccccccccccccccc.timer loaded";
+        assert_eq!(traces(&records, &jails, &spaces, units), vec![ID.to_string(), "aaaaaaaaaaaaaaaa".to_string(), "bbbbbbbbbbbbbbbb".to_string(), OTHER.to_string()]);
         assert!(traces(&[], &[], &[], "").is_empty());
     }
 
@@ -606,7 +742,13 @@ mod tests {
         assert_eq!(parse_record("FSB_INDEX=8\nFSB_STARTED=5\n"), None);
         assert_eq!(parse_record("FSB_STARTED=5\n"), None);
         assert_eq!(slot_info(ID, &None, 1300).age_seconds, 1300);
-        assert_eq!(slot_info(ID, &parse_record("FSB_INDEX=1\nFSB_STARTED=1000\n"), 1300), SlotInfo { id: ID.into(), age_seconds: 300 });
+        assert_eq!(slot_info(ID, &parse_record("FSB_INDEX=1\nFSB_STARTED=1000\n"), 1300), SlotInfo { id: ID.into(), age_seconds: 300, spare: false });
+        assert_eq!(parse_record(&record_text(2, 7, Mode::Spare)), Some(Record { index: 2, started: 7, mode: Mode::Spare }));
+        assert_eq!(parse_record(&record_text(2, 9, Mode::Claimed)), Some(Record { index: 2, started: 9, mode: Mode::Claimed }));
+        assert!(slot_info(ID, &parse_record(&record_text(2, 7, Mode::Spare)), 10).spare);
+        assert!(!slot_info(ID, &parse_record(&record_text(2, 9, Mode::Claimed)), 10).spare);
+        assert_eq!(unit(ID, false), format!("fsb-vm@{ID}.service"));
+        assert_eq!(unit(ID, true), format!("fsb-spare@{ID}.service"));
     }
 
     #[test]
@@ -655,14 +797,37 @@ mod tests {
     }
 
     #[test]
+    fn a_spare_boots_with_no_token_and_no_vnc_password() {
+        let unclaimed = Guest { secrets: None, ..guest() };
+        for (mode, name) in [(Mode::Spare, "spare"), (Mode::Verify, "verifyspare")] {
+            let text = String::from_utf8(guest_settings(3, mode, &unclaimed).into_iter().filter(|byte| *byte != 0).collect()).unwrap();
+            assert_eq!(text, format!("FSB_WIDTH=1280\nFSB_HEIGHT=800\nFSB_PROXY=172.31.250.2:3128\nFSB_ADDRESS=172.31.250.103\nFSB_MODE={name}\n"));
+            let keys: Vec<String> = settings(&text).into_keys().collect();
+            assert!(holds_no_secret(&keys));
+        }
+        let session: Vec<String> = settings(&String::from_utf8_lossy(&guest_settings(3, Mode::Session, &guest())).replace('\0', "")).into_keys().collect();
+        assert!(!holds_no_secret(&session));
+        assert_eq!(launch(ID, Mode::Spare, &guest()), Err("bad request"));
+        assert_eq!(launch(ID, Mode::Session, &unclaimed), Err("bad request"));
+    }
+
+    #[test]
     fn a_slot_is_stale_when_old_or_when_no_broker_owns_it() {
         let at = 100_000;
-        let young = SlotInfo { id: ID.into(), age_seconds: 60 };
-        let old = SlotInfo { id: ID.into(), age_seconds: MAX_AGE_SECONDS + 1 };
-        assert!(!stale(&young, at, Some(at - 3600)));
-        assert!(stale(&old, at, Some(at - 3600)));
-        assert!(stale(&young, at, None));
-        assert!(stale(&young, at, Some(at - 10)));
+        let young = SlotInfo { id: ID.into(), age_seconds: 60, spare: false };
+        let old = SlotInfo { id: ID.into(), age_seconds: MAX_AGE_SECONDS + 1, spare: false };
+        assert!(!stale(&young, at, Some(at - 3600), 22_200));
+        assert!(stale(&old, at, Some(at - 3600), 22_200));
+        assert!(stale(&young, at, None, 22_200));
+        assert!(stale(&young, at, Some(at - 10), 22_200));
+        let spare = |age_seconds: u64| SlotInfo { id: ID.into(), age_seconds, spare: true };
+        assert!(!stale(&spare(MAX_AGE_SECONDS + 1), at, Some(at - 90_000), 22_200));
+        assert!(stale(&spare(22_201), at, Some(at - 90_000), 22_200));
+        assert!(stale(&spare(60), at, Some(at - 10), 22_200));
+        assert_eq!(spare_age_limit(""), 22_200);
+        assert_eq!(spare_age_limit("FSB_WARM_SPARES=1\nFSB_SPARE_MAX_AGE_SECONDS=120\n"), 720);
+        assert_eq!(spare_age_limit("FSB_SPARE_MAX_AGE_SECONDS=5\n"), 660);
+        assert_eq!(spare_age_limit("FSB_SPARE_MAX_AGE_SECONDS=9999999\n"), 87_000);
     }
 
     #[test]

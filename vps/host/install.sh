@@ -75,6 +75,9 @@ systemd-tmpfiles --create /etc/tmpfiles.d/fsb.conf
 for unit in fsb.slice fsb-firewall.service fsb-ctl.socket fsb-ctl@.service fsb-vm@.service fs-broker.service fs-tunnel.service fsb-reaper.service fsb-reaper.timer; do
   install -m 0644 "host/$unit" "/etc/systemd/system/$unit"
 done
+sed -e 's/^RuntimeMaxSec=.*/RuntimeMaxSec=90000/' -e 's/^Description=.*/Description=flatsearch sign-in warm spare microVM %i/' host/fsb-vm@.service > "$WORK/fsb-spare@.service"
+grep -q '^RuntimeMaxSec=90000$' "$WORK/fsb-spare@.service"
+install -m 0644 "$WORK/fsb-spare@.service" /etc/systemd/system/fsb-spare@.service
 systemctl daemon-reload
 
 docker network inspect fsb-edge >/dev/null 2>&1 || docker network create --driver bridge --subnet 172.31.249.0/24 \

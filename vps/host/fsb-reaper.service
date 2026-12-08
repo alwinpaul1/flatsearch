@@ -1,5 +1,5 @@
 [Unit]
-Description=flatsearch sign-in: remove browser containers that no live broker session owns
+Description=flatsearch sign-in: remove microVMs that no live broker session owns
 After=docker.service
 
 [Service]

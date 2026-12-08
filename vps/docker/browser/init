@@ -39,10 +39,12 @@ drop() {
 }
 
 cd /home/browser
-if [ "$FSB_MODE" = verify ]; then
+if [ "$FSB_MODE" = verify ] || [ "$FSB_MODE" = verifyspare ]; then
+  role=vm
+  [ "$FSB_MODE" = verifyspare ] && role=spare
   drop /usr/local/bin/entrypoint.sh </dev/null >/dev/null 2>&1 &
   echo FSB-VERIFY-BEGIN >/dev/console
-  drop /usr/local/bin/fsb-verify-inside vm </dev/null >/dev/console 2>&1
+  drop /usr/local/bin/fsb-verify-inside "$role" </dev/null >/dev/console 2>&1
   echo "FSB-VERIFY-END $?" >/dev/console
   sleep 30
 else

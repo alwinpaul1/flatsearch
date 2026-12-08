@@ -1,6 +1,7 @@
 import RFB from "./novnc/core/rfb.js";
 
 const POLL_MS = 1500;
+const SOON_MS = 250;
 const LEAVE_MS = 1200;
 const KEY_CONTROL = 0xffe3;
 const KEY_BACKSPACE = 0xff08;
@@ -23,6 +24,7 @@ let rfb = null;
 let seen = "";
 let over = false;
 let leaving = false;
+let soon = 0;
 
 function post(action, site) {
   return fetch("/api/command", {
@@ -150,7 +152,11 @@ async function poll() {
     for (const id of ["signed", "skip", "paste", "keys", "leave"]) el(id).hidden = true;
     return;
   }
-  if (response.ok) render(await response.json());
+  if (!response.ok) return;
+  const view = await response.json();
+  render(view);
+  clearTimeout(soon);
+  if (view.phase === "starting" || (view.phase === "ready" && !view.active)) soon = setTimeout(poll, SOON_MS);
 }
 
 function keysym(char) {

@@ -53,6 +53,17 @@ impl CtlClient {
         }
     }
 
+    pub async fn spare(&self, id: &str, width: u32, height: u32) -> Started {
+        match self.call(format!("spare {id} {width} {height}")).await {
+            Some(reply) => started(&reply),
+            None => Started::Failed,
+        }
+    }
+
+    pub async fn claim(&self, id: &str) -> bool {
+        self.call(format!("claim {id}")).await.is_some_and(|reply| reply.ok)
+    }
+
     pub async fn destroy(&self, id: &str) -> bool {
         self.call(format!("destroy {id}")).await.is_some_and(|reply| reply.ok)
     }

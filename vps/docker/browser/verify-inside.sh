@@ -51,8 +51,34 @@ if [ "$role" = vm ]; then
   done
   [ -z "$peers" ] && say PASS "no other session's browser is reachable" || say FAIL "reachable sessions:$peers"
 fi
+if [ "$role" = spare ]; then
+  ask() {
+    timeout 8 bash -c 'exec 3<>/dev/tcp/$1/$2 && printf "%b" "$3" >&3 && head -1 <&3' _ "$1" "$2" "$3" 2>/dev/null
+  }
+  at=0
+  until timeout 1 bash -c 'exec 3<>/dev/tcp/127.0.0.1/7000' 2>/dev/null || [ "$at" -ge 40 ]; do at=$((at + 1)); sleep 0.25; done
+  at=0
+  until DISPLAY=:1 wmctrl -l 2>/dev/null | grep -q . || [ "$at" -ge 80 ]; do at=$((at + 1)); sleep 0.25; done
+  if [ -z "${FSB_TOKEN:-}" ] && [ -z "${FSB_VNC_PASSWORD:-}" ]; then say PASS "an unclaimed spare was given no token and no VNC password at boot"; else say FAIL "the spare was given a token or a VNC password at boot"; fi
+  agent=$(pgrep -x fsb-agent | head -1)
+  if [ -n "$agent" ] && ! tr '\0' '\n' < "/proc/$agent/environ" | grep -q -E '^FSB_(TOKEN|VNC_PASSWORD)='; then say PASS "the unclaimed agent has no token and no VNC password in its environment"; else say FAIL "the agent is missing or holds a token or a VNC password"; fi
+  none=$(ask 127.0.0.1 7000 'GET /state HTTP/1.1\r\nHost: agent\r\nConnection: close\r\n\r\n')
+  guess=$(ask 127.0.0.1 7000 'GET /state HTTP/1.1\r\nHost: agent\r\nx-fsb-token: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\r\nConnection: close\r\n\r\n')
+  case "$none|$guess" in *" 401 "*"|"*" 401 "*) say PASS "the unclaimed agent refuses every request, with or without a token" ;; *) say FAIL "the unclaimed agent answered: $none | $guess" ;; esac
+  [ "$(stat -c '%s %a' /tmp/vncpw 2>/dev/null)" = "8 600" ] && say PASS "the VNC password of an unclaimed spare is 8 random bytes made inside the guest" || say FAIL "unexpected VNC password file: $(stat -c '%s %a' /tmp/vncpw 2>&1)"
+  main=$(ps -eo args | grep -e '[-]-user-data-dir=/profile' | grep -v -e ' --type=' -e crashpad | head -1)
+  at=0
+  until [ "$(DISPLAY=:1 wmctrl -l 2>/dev/null | cut -d' ' -f5- | sort -u | tr '\n' ';')" = "about:blank - Google Chrome;" ] || [ "$at" -ge 40 ]; do at=$((at + 1)); sleep 0.25; done
+  titles=$(DISPLAY=:1 wmctrl -l 2>/dev/null | cut -d' ' -f5- | sort -u | tr '\n' ';')
+  case "$main" in *" about:blank") opened=blank ;; *) opened=other ;; esac
+  if [ "$opened" = blank ] && [ "$titles" = "about:blank - Google Chrome;" ] && ! echo "$main" | grep -q -e 'https://' -e '[-]-app='; then say PASS "the warm Chrome has opened only about:blank (window titles: $titles)"; else say FAIL "the warm Chrome opened something else: titles: $titles command: $(echo "$main" | cut -c1-60) ... $(echo "$main" | rev | cut -c1-80 | rev)"; fi
+  tunnel=$(ask 172.31.250.2 3128 'CONNECT www.wg-gesucht.de:443 HTTP/1.1\r\nHost: www.wg-gesucht.de:443\r\n\r\n')
+  case "$tunnel" in *" 403 "*) say PASS "the broker's proxy refuses an unclaimed browser, so it cannot load a site" ;; *) say FAIL "the proxy answered an unclaimed browser: $tunnel" ;; esac
+  claim=$(ask 172.31.250.2 3128 'GET /spare?warm=1 HTTP/1.1\r\nHost: broker\r\nConnection: close\r\n\r\n')
+  case "$claim" in *" 403 "*) say PASS "the broker gives a session's token only to the spare it booted itself: this microVM is refused" ;; *) say FAIL "the broker answered a foreign claim request: $claim" ;; esac
+fi
 case "$role" in
-  slot|vm)
+  slot|vm|spare)
     closed 1.1.1.1 443 && say PASS "no direct internet route (only the broker's allowlist proxy)"
     renderer=$(pgrep -f -- '--type=renderer' | head -1)
     if [ -n "$renderer" ]; then

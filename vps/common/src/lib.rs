@@ -5,6 +5,9 @@ pub const VNC_PORT: u16 = 5900;
 pub const PROXY_PORT: u16 = 3128;
 pub const BUSY: &str = "busy";
 pub const TOKEN_HEADER: &str = "x-fsb-token";
+pub const SPARE_POLL_PATH: &str = "/spare";
+pub const TOKEN_LENGTH: usize = 32;
+pub const VNC_PASSWORD_LENGTH: usize = 8;
 pub const MIN_WIDTH: u32 = 320;
 pub const MAX_WIDTH: u32 = 1920;
 pub const MIN_HEIGHT: u32 = 320;
@@ -118,9 +121,23 @@ pub struct AgentState {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct Handoff {
+    pub token: String,
+    pub vnc_password: String,
+}
+
+impl Handoff {
+    pub fn valid(&self) -> bool {
+        valid_secret(&self.token, TOKEN_LENGTH) && valid_secret(&self.vnc_password, VNC_PASSWORD_LENGTH)
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct SlotInfo {
     pub id: String,
     pub age_seconds: u64,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub spare: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, Default)]
@@ -189,6 +206,17 @@ mod tests {
         assert!(valid_size(390, 700));
         assert!(!valid_size(100, 700));
         assert!(!valid_size(1280, 5000));
+    }
+
+    #[test]
+    fn a_handoff_carries_exactly_one_token_and_one_vnc_password() {
+        let handoff: Handoff = serde_json::from_str(&format!("{{\"token\":\"{}\",\"vnc_password\":\"Ab3dEf9h\"}}", "t".repeat(32))).unwrap();
+        assert!(handoff.valid());
+        assert!(!Handoff { token: "short".into(), vnc_password: "Ab3dEf9h".into() }.valid());
+        assert!(!Handoff { token: "t".repeat(32), vnc_password: "Ab3dEf9;".into() }.valid());
+        let slot: SlotInfo = serde_json::from_str("{\"id\":\"0123456789abcdef\",\"age_seconds\":5}").unwrap();
+        assert!(!slot.spare);
+        assert!(!serde_json::to_string(&slot).unwrap().contains("spare"));
     }
 
     #[test]

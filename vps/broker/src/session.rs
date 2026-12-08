@@ -1,9 +1,10 @@
 use std::collections::HashMap;
 use std::net::Ipv4Addr;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
-use fsb_common::{AgentState, Harvest, Site, AGENT_PORT, TOKEN_HEADER};
+use fsb_common::{AgentState, Handoff, Harvest, Site, AGENT_PORT, TOKEN_HEADER, TOKEN_LENGTH, VNC_PASSWORD_LENGTH};
 use rand::distributions::Alphanumeric;
 use rand::Rng;
 use serde::{Deserialize, Serialize};
@@ -29,6 +30,19 @@ const TITLE_STABLE_POLLS: u8 = 2;
 const DEAD_BROWSER_POLLS: u8 = 3;
 const START_WIDTH: u32 = 1280;
 const START_HEIGHT: u32 = 800;
+pub const SPARE_POLL_HOLD: Duration = Duration::from_secs(5);
+pub const SPARE_AGE_DEFAULT: u64 = 6 * 60 * 60;
+pub const SPARE_AGE_MIN: u64 = 60;
+pub const SPARE_AGE_MAX: u64 = 24 * 60 * 60;
+const SPARE_STALE: Duration = Duration::from_secs(12);
+const SPARE_BOOT: Duration = Duration::from_secs(45);
+const SPARE_TICK: Duration = Duration::from_secs(1);
+const SPARE_AFTER_CLAIM: Duration = Duration::from_secs(3);
+const SPARE_RETRY: Duration = Duration::from_secs(5);
+const SPARE_RETRY_MAX: Duration = Duration::from_secs(300);
+const CLAIM_CONFIRM: Duration = Duration::from_secs(3);
+const CLAIM_POLL: Duration = Duration::from_millis(25);
+const QUEUE_POLL: Duration = Duration::from_millis(250);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -116,6 +130,8 @@ pub struct Session {
     pub active: Option<usize>,
     pub phase: Phase,
     pub slot_ip: Option<Ipv4Addr>,
+    slot_id: Option<String>,
+    handoff: bool,
     agent_token: String,
     pub vnc_password: String,
     created: Instant,
@@ -161,11 +177,64 @@ pub struct Config {
     pub max_slots: usize,
     pub min_free_mb: u64,
     pub log_refused_hosts: bool,
+    pub warm_spares: usize,
+    pub spare_max_age: Duration,
+}
+
+pub struct Spare {
+    id: String,
+    ip: Option<Ipv4Addr>,
+    born: Instant,
+    ready_at: Option<Instant>,
+    last_seen: Instant,
+    warm: bool,
+}
+
+impl Spare {
+    fn claimable(&self, now: Instant, max_age: Duration) -> Option<Ipv4Addr> {
+        let fresh = self.ready_at.is_some() && self.warm && now.duration_since(self.last_seen) <= SPARE_STALE && now.duration_since(self.born) < max_age;
+        self.ip.filter(|_| fresh)
+    }
+
+    fn fault(&self, now: Instant, max_age: Duration) -> Option<(&'static str, bool)> {
+        if self.ready_at.is_none() {
+            return (now.duration_since(self.born) > SPARE_BOOT).then_some(("boot_timeout", true));
+        }
+        if now.duration_since(self.last_seen) > SPARE_STALE {
+            return Some(("unresponsive", true));
+        }
+        if !self.warm {
+            return Some(("browser_gone", true));
+        }
+        (now.duration_since(self.born) >= max_age).then_some(("aged", false))
+    }
+}
+
+struct SpareGate {
+    next_boot: Instant,
+    failures: u32,
+}
+
+#[derive(Debug, PartialEq)]
+enum Grant {
+    Cold,
+    Spare(String, Ipv4Addr),
+}
+
+#[derive(Debug, PartialEq)]
+enum Chore {
+    Nothing,
+    Boot(String),
+    Retire(String, &'static str, bool),
 }
 
 pub struct App {
     pub config: Config,
     pub sessions: Mutex<HashMap<String, Session>>,
+    spare: Mutex<Option<Spare>>,
+    spare_gate: Mutex<SpareGate>,
+    claims: watch::Sender<u64>,
+    stopping: AtomicBool,
     pub ctl: CtlClient,
     pub worker: WorkerClient,
     pub allow: Allowlist,
@@ -203,11 +272,138 @@ fn next_open(steps: &[Step]) -> Option<usize> {
 impl App {
     pub fn new(config: Config, ctl: CtlClient, worker: WorkerClient, allow: Allowlist, memory: fn() -> u64) -> App {
         let agent = reqwest::Client::builder().no_proxy().build().expect("agent client");
-        App { config, sessions: Mutex::new(HashMap::new()), ctl, worker, allow, agent, memory }
+        App {
+            config,
+            sessions: Mutex::new(HashMap::new()),
+            spare: Mutex::new(None),
+            spare_gate: Mutex::new(SpareGate { next_boot: Instant::now(), failures: 0 }),
+            claims: watch::channel(0).0,
+            stopping: AtomicBool::new(false),
+            ctl,
+            worker,
+            allow,
+            agent,
+            memory,
+        }
     }
 
     pub fn lock(&self) -> MutexGuard<'_, HashMap<String, Session>> {
         self.sessions.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    fn spare_lock(&self) -> MutexGuard<'_, Option<Spare>> {
+        self.spare.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    fn gate_lock(&self) -> MutexGuard<'_, SpareGate> {
+        self.spare_gate.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    pub fn claims(&self) -> watch::Receiver<u64> {
+        self.claims.subscribe()
+    }
+
+    pub fn handoff(&self, peer: Ipv4Addr) -> Option<Handoff> {
+        self.lock()
+            .values()
+            .find(|session| session.handoff && session.phase == Phase::Starting && session.slot_ip == Some(peer))
+            .map(|session| Handoff { token: session.agent_token.clone(), vnc_password: session.vnc_password.clone() })
+    }
+
+    pub fn spare_peer(&self, peer: Ipv4Addr) -> bool {
+        let unclaimed = self.spare_lock().as_ref().is_some_and(|held| held.ip == Some(peer));
+        unclaimed || self.handoff(peer).is_some()
+    }
+
+    pub fn spare_seen(&self, peer: Ipv4Addr, warm: bool) -> bool {
+        let mut spare = self.spare_lock();
+        let Some(held) = spare.as_mut().filter(|held| held.ip == Some(peer)) else { return false };
+        let now = Instant::now();
+        held.last_seen = now;
+        held.warm = warm;
+        if warm && held.ready_at.is_none() {
+            held.ready_at = Some(now);
+            self.gate_lock().failures = 0;
+            println!("spare={} ready after {:.1}s", &held.id[..8], now.duration_since(held.born).as_secs_f32());
+        }
+        true
+    }
+
+    fn spare_failed(&self) {
+        let mut gate = self.gate_lock();
+        gate.failures = gate.failures.saturating_add(1);
+        let wait = SPARE_RETRY.saturating_mul(1u32 << (gate.failures - 1).min(8)).min(SPARE_RETRY_MAX);
+        gate.next_boot = Instant::now() + wait;
+    }
+
+    fn spare_chore(&self) -> Chore {
+        if self.config.warm_spares == 0 || self.stopping.load(Ordering::Relaxed) {
+            return Chore::Nothing;
+        }
+        let sessions = self.lock();
+        let mut spare = self.spare_lock();
+        let now = Instant::now();
+        if let Some(held) = spare.as_ref() {
+            let short = held.ready_at.is_some() && (self.memory)() < self.config.min_free_mb / 2;
+            let Some((reason, failure)) = held.fault(now, self.config.spare_max_age).or(short.then_some(("memory", false))) else { return Chore::Nothing };
+            let id = spare.take().map(|held| held.id).unwrap_or_default();
+            return Chore::Retire(id, reason, failure);
+        }
+        let queued = sessions.values().any(|session| matches!(session.phase, Phase::Waiting | Phase::Starting));
+        let busy = sessions.values().filter(|session| session.holds_slot()).count();
+        if queued || busy + 1 > self.config.max_slots || now < self.gate_lock().next_boot || (self.memory)() < self.config.min_free_mb {
+            return Chore::Nothing;
+        }
+        let id = random_hex(8);
+        *spare = Some(Spare { id: id.clone(), ip: None, born: now, ready_at: None, last_seen: now, warm: false });
+        Chore::Boot(id)
+    }
+
+    fn forget_spare(&self, id: &str) -> bool {
+        let mut spare = self.spare_lock();
+        let held = spare.as_ref().is_some_and(|held| held.id == id);
+        if held {
+            *spare = None;
+        }
+        held
+    }
+
+    async fn boot_spare(&self, id: &str) {
+        match self.ctl.spare(id, START_WIDTH, START_HEIGHT).await {
+            Started::Ready(ip) => {
+                let kept = self.spare_lock().as_mut().filter(|held| held.id == id).map(|held| held.ip = Some(ip)).is_some();
+                if !kept {
+                    self.ctl.destroy(id).await;
+                }
+            }
+            Started::Busy => {
+                self.forget_spare(id);
+                self.gate_lock().next_boot = Instant::now() + SPARE_RETRY;
+            }
+            Started::Failed => {
+                self.forget_spare(id);
+                self.ctl.destroy(id).await;
+                self.spare_failed();
+                eprintln!("spare={} did not start", &id[..8]);
+            }
+        }
+    }
+
+    pub async fn tend_spare(&self) {
+        loop {
+            sleep(SPARE_TICK).await;
+            match self.spare_chore() {
+                Chore::Nothing => {}
+                Chore::Boot(id) => self.boot_spare(&id).await,
+                Chore::Retire(id, reason, failure) => {
+                    self.ctl.destroy(&id).await;
+                    if failure {
+                        self.spare_failed();
+                    }
+                    println!("spare={} replaced reason={reason}", &id[..8.min(id.len())]);
+                }
+            }
+        }
     }
 
     pub fn open(self: &Arc<Self>, ticket: String, redeemed: Redeemed) -> Option<(String, String)> {
@@ -232,8 +428,10 @@ impl App {
             active: None,
             phase: Phase::Waiting,
             slot_ip: None,
-            agent_token: random_text(32),
-            vnc_password: random_text(8),
+            slot_id: None,
+            handoff: false,
+            agent_token: random_text(TOKEN_LENGTH),
+            vnc_password: random_text(VNC_PASSWORD_LENGTH),
             created: now,
             deadline: now + life,
             ready_at: None,
@@ -271,18 +469,62 @@ impl App {
             .map(|session| session.online.subscribe())
     }
 
-    fn reserve(&self, id: &str) -> bool {
+    fn reserve(&self, id: &str) -> Option<Grant> {
         let mut sessions = self.lock();
         let busy = sessions.values().filter(|session| session.holds_slot()).count();
         let first = sessions.values().filter(|session| session.phase == Phase::Waiting).min_by_key(|session| session.created).map(|session| session.id.clone());
         let booting = sessions.values().any(|session| session.phase == Phase::Starting);
-        if first.as_deref() != Some(id) || booting || busy >= self.config.max_slots || (self.memory)() < self.config.min_free_mb {
-            return false;
+        if first.as_deref() != Some(id) {
+            return None;
         }
-        if let Some(session) = sessions.get_mut(id) {
+        let mut spare = self.spare_lock();
+        if let Some(held) = spare.as_ref() {
+            let now = Instant::now();
+            let ip = held.claimable(now, self.config.spare_max_age)?;
+            let taken = spare.take()?;
+            let session = sessions.get_mut(id)?;
             session.phase = Phase::Starting;
+            session.slot_id = Some(taken.id.clone());
+            session.slot_ip = Some(ip);
+            session.handoff = true;
+            session.online.send_replace(true);
+            self.gate_lock().next_boot = now + SPARE_AFTER_CLAIM;
+            self.claims.send_modify(|count| *count += 1);
+            return Some(Grant::Spare(taken.id, ip));
         }
-        true
+        if booting || busy >= self.config.max_slots || (self.memory)() < self.config.min_free_mb {
+            return None;
+        }
+        let session = sessions.get_mut(id)?;
+        session.phase = Phase::Starting;
+        session.slot_id = Some(id.to_string());
+        Some(Grant::Cold)
+    }
+
+    fn release(&self, id: &str) {
+        self.edit(id, |session| {
+            if session.phase == Phase::Starting {
+                session.phase = Phase::Waiting;
+                session.online.send_replace(false);
+            }
+            session.slot_id = None;
+            session.slot_ip = None;
+            session.handoff = false;
+        });
+    }
+
+    async fn confirm(&self, id: &str) -> bool {
+        let until = Instant::now() + CLAIM_CONFIRM;
+        loop {
+            if self.agent::<AgentState>(id, "/state", None, Duration::from_millis(500)).await.is_some() {
+                self.edit(id, |session| session.handoff = false);
+                return true;
+            }
+            if Instant::now() >= until {
+                return false;
+            }
+            sleep(CLAIM_POLL).await;
+        }
     }
 
     pub async fn destroy(&self, id: &str, outcome: Outcome) {
@@ -292,7 +534,8 @@ impl App {
             if matches!(session.phase, Phase::Ended(_)) {
                 return;
             }
-            let held = session.holds_slot();
+            let held = session.slot_id.take().filter(|_| session.holds_slot());
+            session.handoff = false;
             session.online.send_replace(false);
             session.phase = Phase::Ended(outcome);
             session.ended_at = Some(Instant::now());
@@ -309,8 +552,10 @@ impl App {
             );
             held
         };
-        if held && !self.ctl.destroy(id).await {
-            eprintln!("slot={} destroy not confirmed", &id[..8]);
+        if let Some(slot) = held {
+            if !self.ctl.destroy(&slot).await {
+                eprintln!("slot={} destroy not confirmed", &slot[..8.min(slot.len())]);
+            }
         }
     }
 
@@ -436,22 +681,52 @@ impl App {
 
     async fn run(&self, id: &str, inbox: &mut mpsc::UnboundedReceiver<Command>) -> Outcome {
         let Some(deadline) = self.edit(id, |session| session.deadline) else { return Outcome::Failed };
-        let Some((token, password)) = self.edit(id, |session| (session.agent_token.clone(), session.vnc_password.clone())) else { return Outcome::Failed };
+        let Some((token, password, opened)) = self.edit(id, |session| (session.agent_token.clone(), session.vnc_password.clone(), session.created)) else { return Outcome::Failed };
+        let mut handed = None;
         let ip = loop {
-            while !self.reserve(id) {
-                if let Some(outcome) = self.queued(inbox, deadline, Duration::from_secs(1)).await {
+            let grant = loop {
+                match self.edit(id, |session| session.phase) {
+                    Some(Phase::Ended(outcome)) => return outcome,
+                    None => return Outcome::Failed,
+                    Some(_) => {}
+                }
+                if let Some(grant) = self.reserve(id) {
+                    break grant;
+                }
+                if let Some(outcome) = self.queued(inbox, deadline, QUEUE_POLL).await {
                     return outcome;
                 }
-            }
-            match self.ctl.start(id, START_WIDTH, START_HEIGHT, &token, &password).await {
-                Started::Ready(ip) => break ip,
-                Started::Failed => return Outcome::Failed,
-                Started::Busy => {
-                    self.edit(id, |session| session.phase = Phase::Waiting);
-                    if let Some(outcome) = self.queued(inbox, deadline, BUSY_RETRY).await {
-                        return outcome;
+            };
+            match grant {
+                Grant::Spare(spare, ip) => {
+                    let (claimed, confirmed) = {
+                        let record = self.ctl.claim(&spare);
+                        let answer = self.confirm(id);
+                        tokio::pin!(record, answer);
+                        tokio::select! {
+                            claimed = &mut record => (claimed, claimed && answer.await),
+                            confirmed = &mut answer => (confirmed && record.await, confirmed),
+                        }
+                    };
+                    if claimed && confirmed {
+                        handed = Some(opened.elapsed());
+                        break ip;
                     }
+                    self.release(id);
+                    self.ctl.destroy(&spare).await;
+                    self.spare_failed();
+                    eprintln!("spare={} claim failed recorded={claimed} answered={confirmed}", &spare[..8.min(spare.len())]);
                 }
+                Grant::Cold => match self.ctl.start(id, START_WIDTH, START_HEIGHT, &token, &password).await {
+                    Started::Ready(ip) => break ip,
+                    Started::Failed => return Outcome::Failed,
+                    Started::Busy => {
+                        self.release(id);
+                        if let Some(outcome) = self.queued(inbox, deadline, BUSY_RETRY).await {
+                            return outcome;
+                        }
+                    }
+                },
             }
         };
         self.edit(id, |session| {
@@ -479,6 +754,10 @@ impl App {
             session.ready_at = Some(Instant::now());
             session.last_input = Instant::now();
         });
+        match handed {
+            Some(handed) => println!("session={} start=spare handoff_ms={} ready_ms={}", &id[..8], handed.as_millis(), opened.elapsed().as_millis()),
+            None => println!("session={} start=cold ready_ms={}", &id[..8], opened.elapsed().as_millis()),
+        }
         let mut ticker = interval(Duration::from_secs(1));
         ticker.set_missed_tick_behavior(MissedTickBehavior::Delay);
         let (mut ticks, mut stable, mut dead) = (0u64, 0u8, 0u8);
@@ -556,9 +835,17 @@ impl App {
     pub async fn reap(&self, everything: bool) {
         let Some(slots) = self.ctl.list().await else { return };
         for slot in slots {
-            let owned = self.lock().get(&slot.id).is_some_and(Session::holds_slot);
-            if everything || !owned || slot.age_seconds > REAP_AGE_SECONDS {
-                self.destroy(&slot.id, Outcome::Expired).await;
+            let (owner, spare) = {
+                let sessions = self.lock();
+                let owner = sessions.values().find(|session| session.holds_slot() && session.slot_id.as_deref() == Some(slot.id.as_str())).map(|session| session.id.clone());
+                (owner, self.spare_lock().as_ref().is_some_and(|held| held.id == slot.id))
+            };
+            let aged = !slot.spare && !spare && slot.age_seconds > REAP_AGE_SECONDS;
+            if everything || aged || (owner.is_none() && !spare) {
+                if let Some(owner) = owner {
+                    self.destroy(&owner, Outcome::Expired).await;
+                }
+                self.forget_spare(&slot.id);
                 self.ctl.destroy(&slot.id).await;
                 println!("slot={} reaped", &slot.id[..8.min(slot.id.len())]);
             }
@@ -566,9 +853,14 @@ impl App {
     }
 
     pub async fn shutdown(&self) {
+        self.stopping.store(true, Ordering::Relaxed);
         let ids: Vec<String> = self.lock().keys().cloned().collect();
         for id in ids {
             self.destroy(&id, Outcome::Stopped).await;
+        }
+        let spare = self.spare_lock().take();
+        if let Some(held) = spare {
+            self.ctl.destroy(&held.id).await;
         }
     }
 }
@@ -578,8 +870,12 @@ mod tests {
     use super::*;
 
     fn app(max_slots: usize, memory: fn() -> u64) -> Arc<App> {
+        with_spares(max_slots, memory, 0)
+    }
+
+    fn with_spares(max_slots: usize, memory: fn() -> u64, warm_spares: usize) -> Arc<App> {
         Arc::new(App::new(
-            Config { public_host: "login.example".into(), max_slots, min_free_mb: 500, log_refused_hosts: false },
+            Config { public_host: "login.example".into(), max_slots, min_free_mb: 500, log_refused_hosts: false, warm_spares, spare_max_age: Duration::from_secs(600) },
             CtlClient::new("/nonexistent/ctl.sock".into()),
             WorkerClient::new("https://flatsearch.example".into(), "k".into(), "s".into()),
             Allowlist::parse("wg-gesucht.de"),
@@ -624,7 +920,7 @@ mod tests {
         sleep(Duration::from_secs(5)).await;
         assert_eq!(phase(&app, &first), Some(Phase::Waiting));
         assert_eq!(phase(&app, &second), Some(Phase::Waiting));
-        assert!(!app.reserve(&second));
+        assert!(app.reserve(&second).is_none());
         app.command(&second, Command { action: Action::Cancel, site: None });
         settle().await;
         assert_eq!(phase(&app, &second), Some(Phase::Ended(Outcome::Cancelled)));
@@ -636,12 +932,144 @@ mod tests {
     async fn only_one_browser_boots_at_a_time() {
         let app = app(5, || 4000);
         let (first, _) = app.open("a".repeat(43), redeemed(vec![Site::Wggesucht])).unwrap();
-        assert!(app.reserve(&first));
+        assert_eq!(app.reserve(&first), Some(Grant::Cold));
         let (second, _) = app.open("b".repeat(43), redeemed(vec![Site::Wggesucht])).unwrap();
-        assert!(!app.reserve(&second));
+        assert!(app.reserve(&second).is_none());
         app.edit(&first, |session| session.phase = Phase::Ready);
-        assert!(app.reserve(&second));
+        assert_eq!(app.reserve(&second), Some(Grant::Cold));
         assert_eq!(phase(&app, &second), Some(Phase::Starting));
+        assert_eq!(app.spare_chore(), Chore::Nothing);
+    }
+
+    const SPARE_IP: Ipv4Addr = Ipv4Addr::new(172, 31, 250, 100);
+
+    fn booted(app: &App) -> String {
+        let Chore::Boot(id) = app.spare_chore() else { panic!("no spare was booted") };
+        assert_eq!(app.spare_chore(), Chore::Nothing);
+        app.spare_lock().as_mut().unwrap().ip = Some(SPARE_IP);
+        id
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_spare_is_booted_only_when_nobody_waits_and_memory_and_slots_allow_it() {
+        assert_eq!(app(5, || 4000).spare_chore(), Chore::Nothing);
+        assert_eq!(with_spares(5, || 499, 1).spare_chore(), Chore::Nothing);
+        assert_eq!(with_spares(0, || 4000, 1).spare_chore(), Chore::Nothing);
+        let full = with_spares(1, || 4000, 1);
+        let (busy, _) = full.open("a".repeat(43), redeemed(vec![Site::Wggesucht])).unwrap();
+        assert_eq!(full.spare_chore(), Chore::Nothing);
+        full.edit(&busy, |session| session.phase = Phase::Ready);
+        assert_eq!(full.spare_chore(), Chore::Nothing);
+        let queued = with_spares(5, || 100, 1);
+        queued.open("a".repeat(43), redeemed(vec![Site::Wggesucht])).unwrap();
+        assert_eq!(queued.spare_chore(), Chore::Nothing);
+        let idle = with_spares(5, || 4000, 1);
+        let id = booted(&idle);
+        assert_eq!(id.len(), 16);
+        assert!(idle.spare_lock().as_ref().unwrap().claimable(Instant::now(), Duration::from_secs(600)).is_none());
+        idle.stopping.store(true, Ordering::Relaxed);
+        idle.forget_spare(&id);
+        assert_eq!(idle.spare_chore(), Chore::Nothing);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_first_session_takes_the_ready_spare_and_only_that_browser_gets_its_token() {
+        let app = with_spares(5, || 4000, 1);
+        let spare = booted(&app);
+        assert!(app.spare_peer(SPARE_IP));
+        assert!(app.handoff(SPARE_IP).is_none());
+        assert!(app.proxy_pass(SPARE_IP).is_none());
+        assert!(!app.spare_seen("172.31.250.101".parse().unwrap(), true));
+        assert!(app.spare_seen(SPARE_IP, false));
+        assert!(app.spare_lock().as_ref().unwrap().claimable(Instant::now(), Duration::from_secs(600)).is_none());
+        assert!(app.spare_seen(SPARE_IP, true));
+        let claims = app.claims();
+        let id = {
+            let (commands, _inbox) = mpsc::unbounded_channel();
+            let now = Instant::now();
+            let session = Session {
+                id: "f".repeat(16), secret: "s".repeat(64), ticket: "t".repeat(43), steps: Vec::new(), active: None, phase: Phase::Waiting, slot_ip: None, slot_id: None,
+                handoff: false, agent_token: random_text(TOKEN_LENGTH), vnc_password: random_text(VNC_PASSWORD_LENGTH), created: now, deadline: now + HARD_CAP,
+                ready_at: None, last_input: now, viewers: 0, viewer_gone: None, next: None, ended_at: None, online: watch::channel(false).0, commands,
+            };
+            app.lock().insert(session.id.clone(), session);
+            "f".repeat(16)
+        };
+        assert_eq!(app.reserve(&id), Some(Grant::Spare(spare.clone(), SPARE_IP)));
+        assert!(claims.has_changed().unwrap());
+        assert!(app.spare_lock().is_none());
+        assert!(!app.spare_seen(SPARE_IP, true));
+        let handoff = app.handoff(SPARE_IP).unwrap();
+        assert!(handoff.valid());
+        assert_eq!(handoff.token, app.lock().get(&id).unwrap().agent_token);
+        assert!(app.handoff("172.31.250.101".parse().unwrap()).is_none());
+        assert!(app.proxy_pass(SPARE_IP).is_some());
+        assert_eq!(app.spare_chore(), Chore::Nothing);
+        app.edit(&id, |session| session.handoff = false);
+        assert!(app.handoff(SPARE_IP).is_none());
+        assert!(!app.spare_peer(SPARE_IP));
+        app.release(&id);
+        assert_eq!(phase(&app, &id), Some(Phase::Waiting));
+        assert!(app.proxy_pass(SPARE_IP).is_none());
+        app.destroy(&id, Outcome::Cancelled).await;
+        app.release(&id);
+        assert_eq!(phase(&app, &id), Some(Phase::Ended(Outcome::Cancelled)));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_spare_that_is_old_silent_or_without_a_browser_is_replaced_and_never_handed_out() {
+        let app = with_spares(5, || 4000, 1);
+        let slow = booted(&app);
+        sleep(SPARE_BOOT + Duration::from_secs(1)).await;
+        assert_eq!(app.spare_chore(), Chore::Retire(slow, "boot_timeout", true));
+        let silent = booted(&app);
+        assert!(app.spare_seen(SPARE_IP, true));
+        sleep(SPARE_STALE + Duration::from_secs(1)).await;
+        assert!(app.spare_lock().as_ref().unwrap().claimable(Instant::now(), Duration::from_secs(600)).is_none());
+        assert_eq!(app.spare_chore(), Chore::Retire(silent, "unresponsive", true));
+        let broken = booted(&app);
+        assert!(app.spare_seen(SPARE_IP, true));
+        assert!(app.spare_seen(SPARE_IP, false));
+        assert_eq!(app.spare_chore(), Chore::Retire(broken, "browser_gone", true));
+        let old = booted(&app);
+        for _ in 0..60 {
+            assert!(app.spare_seen(SPARE_IP, true));
+            assert_eq!(app.spare_lock().as_ref().unwrap().claimable(Instant::now(), Duration::from_secs(600)), Some(SPARE_IP));
+            assert_eq!(app.spare_chore(), Chore::Nothing);
+            sleep(Duration::from_secs(9)).await;
+        }
+        sleep(Duration::from_secs(61)).await;
+        assert!(app.spare_seen(SPARE_IP, true));
+        assert!(app.spare_lock().as_ref().unwrap().claimable(Instant::now(), Duration::from_secs(600)).is_none());
+        assert_eq!(app.spare_chore(), Chore::Retire(old, "aged", false));
+        assert!(app.spare_lock().is_none());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn failed_spares_back_off_and_low_memory_gives_the_spare_back() {
+        static FREE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(4000);
+        let app = with_spares(5, || FREE.load(Ordering::Relaxed), 1);
+        let first = booted(&app);
+        app.forget_spare(&first);
+        app.spare_failed();
+        assert_eq!(app.spare_chore(), Chore::Nothing);
+        sleep(SPARE_RETRY + Duration::from_secs(1)).await;
+        let second = booted(&app);
+        app.forget_spare(&second);
+        app.spare_failed();
+        sleep(SPARE_RETRY + Duration::from_secs(1)).await;
+        assert_eq!(app.spare_chore(), Chore::Nothing);
+        sleep(SPARE_RETRY).await;
+        let third = booted(&app);
+        assert!(app.spare_seen(SPARE_IP, true));
+        assert_eq!(app.gate_lock().failures, 0);
+        FREE.store(300, Ordering::Relaxed);
+        assert_eq!(app.spare_chore(), Chore::Nothing);
+        FREE.store(249, Ordering::Relaxed);
+        assert_eq!(app.spare_chore(), Chore::Retire(third, "memory", false));
+        assert_eq!(app.spare_chore(), Chore::Nothing);
+        FREE.store(4000, Ordering::Relaxed);
+        assert!(matches!(app.spare_chore(), Chore::Boot(_)));
     }
 
     #[tokio::test(start_paused = true)]
