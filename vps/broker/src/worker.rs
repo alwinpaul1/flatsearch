@@ -1,6 +1,6 @@
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use fsb_common::{Harvest, Site};
+use fsb_common::{AppSignIn, Harvest, Site};
 use hmac::{Hmac, Mac};
 use serde::Deserialize;
 use serde_json::json;
@@ -22,6 +22,8 @@ pub struct Redeemed {
     pub sites: Vec<Site>,
     pub next: Option<String>,
     pub expires_in_seconds: u64,
+    #[serde(default)]
+    pub is24_app: Option<AppSignIn>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -31,6 +33,20 @@ pub struct Stored {
     pub message: Option<String>,
     #[serde(default)]
     pub retry: bool,
+}
+
+pub struct AppCode {
+    pub code: String,
+    pub state: String,
+}
+
+fn result_body(ticket: &str, site: Site, harvest: &Harvest, app: Option<&AppCode>) -> serde_json::Value {
+    let mut body = json!({ "ticket": ticket, "site": site, "cookies": harvest.cookies, "user_agent": harvest.user_agent });
+    if let Some(app) = app {
+        body["app_code"] = json!(app.code);
+        body["app_state"] = json!(app.state);
+    }
+    body
 }
 
 pub fn signature(secret: &str, ticket: &str, site: &str, timestamp: u64, body: &[u8]) -> String {
@@ -74,9 +90,9 @@ impl WorkerClient {
         (!redeemed.sites.is_empty()).then_some(redeemed)
     }
 
-    pub async fn store(&self, ticket: &str, site: Site, harvest: &Harvest) -> Stored {
+    pub async fn store(&self, ticket: &str, site: Site, harvest: &Harvest, app: Option<&AppCode>) -> Stored {
         let failed = |message: &str| Stored { ok: false, message: Some(message.to_string()), retry: true };
-        let Ok(body) = serde_json::to_vec(&json!({ "ticket": ticket, "site": site, "cookies": harvest.cookies, "user_agent": harvest.user_agent })) else {
+        let Ok(body) = serde_json::to_vec(&result_body(ticket, site, harvest, app)) else {
             return failed("The session could not be sent.");
         };
         let Ok(response) = self.post(RESULT_PATH, ticket, site.key(), body).await else {
@@ -116,6 +132,21 @@ mod tests {
             signature(&"h".repeat(48), &"t".repeat(43), "wggesucht", 1_800_000_000, br#"{"ticket":"x"}"#),
             include_str!("../tests/signature.txt").trim()
         );
+    }
+
+    #[test]
+    fn a_result_carries_the_app_code_only_when_one_was_captured() {
+        let harvest = Harvest { user_agent: "Mozilla/5.0 test".into(), cookies: Vec::new() };
+        let plain = result_body("t", Site::Immoscout, &harvest, None);
+        assert_eq!(plain, json!({ "ticket": "t", "site": "immoscout", "cookies": [], "user_agent": "Mozilla/5.0 test" }));
+        let app = AppCode { code: "c".repeat(43), state: "s".repeat(24) };
+        let with = result_body("t", Site::Immoscout, &harvest, Some(&app));
+        assert_eq!(with["app_code"], json!("c".repeat(43)));
+        assert_eq!(with["app_state"], json!("s".repeat(24)));
+        let redeemed: Redeemed = serde_json::from_str(r#"{"ok":true,"sites":["immoscout"],"next":null,"expires_in_seconds":1500}"#).unwrap();
+        assert!(redeemed.is24_app.is_none());
+        let offered: Redeemed = serde_json::from_str(&format!(r#"{{"sites":["immoscout"],"next":null,"expires_in_seconds":1500,"is24_app":{{"challenge":"{}","state":"{}"}}}}"#, "c".repeat(43), "s".repeat(24))).unwrap();
+        assert!(offered.is24_app.is_some_and(|sign_in| sign_in.valid()));
     }
 
     #[test]

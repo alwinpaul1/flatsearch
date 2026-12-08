@@ -183,9 +183,9 @@ test("a reply goes through the website route with the cookies and the form token
   expect(calls[1].headers["x-xsrf-communication-mgr-token"]).toBe("form-token");
   expect(calls[1].headers.Cookie).toBe("SSO=web-secret; IS24VisitId=v");
   expect(calls[1].body).toEqual({ message: "Guten Tag" });
-  await expect(service.contact("immoscout", "170000001", "Hallo", true, {})).rejects.toThrow(/needs the email sign-in/);
+  await expect(service.contact("immoscout", "170000001", "Hallo", true, {})).rejects.toThrow(/needs the app sign-in/);
   expect([...storage.data.keys()].filter((k) => k.startsWith("sent:"))).toHaveLength(1);
-  expect((await service.status() as any).sites.immoscout).toMatchObject({ connected: true, messaging: "read and reply; first contact needs the email sign-in", renewal: "website_cookies" });
+  expect((await service.status() as any).sites.immoscout).toMatchObject({ connected: true, messaging: "read and reply; first contact needs the app sign-in", renewal: "website_cookies" });
 });
 
 test("a reply is not sent when ImmoScout24 hands out no form token", async () => {
@@ -307,7 +307,7 @@ test("a first contact puts the address and phone from contact_fields on the form
 
 test("a first contact without an app token tells the user to do the email sign-in", async () => {
   const { service } = await connected(() => ({ json: {} }));
-  await expect(service.contact("immoscout", "170000001", "Hallo", true, {})).rejects.toThrow(/needs the email sign-in/);
+  await expect(service.contact("immoscout", "170000001", "Hallo", true, {})).rejects.toThrow(/needs the app sign-in/);
 });
 
 test("an expired ImmoScout24 session reports ended in keepalive and asks to connect again", async () => {

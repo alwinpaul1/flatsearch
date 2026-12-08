@@ -2,8 +2,8 @@ import { createHash, createHmac, randomBytes } from "node:crypto";
 import { beforeEach, expect, test, vi } from "vitest";
 
 import { AccountService } from "../src/accounts";
-import { WG_PAGE_USER_AGENT } from "../src/accountSites";
-import { BROKER_LABEL, MAX_TRIES_PER_SITE, REDEEM_PATH, RESULT_PATH, TICKET_TTL_SECONDS } from "../src/loginTicket";
+import { IS24_TOKEN, WG_PAGE_USER_AGENT, type Is24State } from "../src/accountSites";
+import { BROKER_LABEL, MAX_TRIES_PER_SITE, parseBrokerMessage, REDEEM_PATH, RESULT_PATH, TICKET_TTL_SECONDS, type Ticket } from "../src/loginTicket";
 import { d1LinkIndex } from "../src/linkIndex";
 import { hashToken, LINK_TTL_SECONDS, MAX_BROWSER_STARTS } from "../src/setup";
 import { unseal } from "../src/vault";
@@ -252,6 +252,107 @@ test("in the onboarding chain one ticket covers every open site, takes one resul
   const status = await service.status() as any;
   expect(status.sites.kleinanzeigen.connected && status.sites.wggesucht.connected).toBe(true);
   expect(status.sites.immoscout.connected).toBe(false);
+});
+
+const IS24_COOKIES = [cookie("sid", "web", ".immobilienscout24.de", EXPIRY), cookie("idx", "okta-session", "login.immobilienscout24.de")];
+const APP_CODE = "q7Xk2mP9vLr4TnB8sYc1dWe6hJf3gKa5uZt0oIxQyRw";
+
+function is24Side(token: () => { status?: number; json: unknown }) {
+  return setup((call) => (call.url.includes("/nachrichten-manager/api/seeker/conversations") ? { json: [] } : call.url === IS24_TOKEN ? token() : { status: 500 }));
+}
+
+test("an immoscout ticket carries a PKCE secret that only the Worker holds, and the broker gets the challenge and the state", async () => {
+  const { service, storage } = is24Side(() => ({ status: 500, json: {} }));
+  const { hash } = await ticketFor(service, "immoscout");
+  const ticket = (await storage.get<Ticket>(`ticket:${hash}`))!;
+  expect(ticket.app!.verifier).toMatch(/^[A-Za-z0-9_-]{43}$/);
+  expect(ticket.app!.state).toMatch(/^[A-Za-z0-9_-]{24}$/);
+  const redeemed = (await service.redeemLogin(hash))!;
+  const challenge = createHash("sha256").update(ticket.app!.verifier).digest("base64url");
+  expect(redeemed.is24_app).toEqual({ challenge, state: ticket.app!.state });
+  expect(JSON.stringify(redeemed)).not.toContain(ticket.app!.verifier);
+  const other = await ticketFor(setup().service, "kleinanzeigen");
+  expect(other.hash).not.toBe(hash);
+});
+
+test("a code from the sign-in browser is exchanged with the ticket's verifier and stored next to the cookies", async () => {
+  const access = fakeJwt({ exp: 2_000_000_000 });
+  const { service, storage, calls } = is24Side(() => ({ json: { access_token: access, refresh_token: "app-refresh-9", expires_in: 3600 } }));
+  const { hash } = await ticketFor(service, "immoscout");
+  const ticket = (await storage.get<Ticket>(`ticket:${hash}`))!;
+  await service.redeemLogin(hash);
+  expect(await service.completeLogin(hash, "immoscout", IS24_COOKIES, CHROME, { code: APP_CODE, state: ticket.app!.state })).toEqual({ ok: true, first_contact: true });
+  const exchange = calls.find((call) => call.url === IS24_TOKEN)!;
+  const sent = new URLSearchParams(String(exchange.body));
+  expect(Object.fromEntries(sent)).toEqual({
+    client_id: "is24-android-de", grant_type: "authorization_code", code: APP_CODE, code_verifier: ticket.app!.verifier, redirect_uri: "immobilienscout24.de:/loginCallback",
+  });
+  expect(exchange.headers.Cookie).toBeUndefined();
+  const stored = await unseal<Is24State>(SECRET, "me", "immoscout", (await storage.get<string>("vault:immoscout"))!);
+  expect(stored).toMatchObject({ cookies: "sid=web", access_token: access, refresh_token: "app-refresh-9", user_agent: CHROME });
+  expect((await service.status() as any).sites.immoscout).toMatchObject({
+    connected: true, messaging: "read and send", first_contact: true, renewal: "app_token+website_cookies", sign_in: ["app_sign_in", "website_session"],
+  });
+  expect(await storage.get(`ticket:${hash}`)).toBeUndefined();
+  expect(logged.join("\n")).not.toMatch(new RegExp(`${APP_CODE}|${ticket.app!.verifier}|app-refresh-9`));
+});
+
+test("without a code, with a foreign state or with a refused code the cookies are still stored and first contact stays off", async () => {
+  let tokenCalls = 0;
+  const refused = () => (tokenCalls++, { status: 400, json: { error: "invalid_grant", error_description: "The authorization code is invalid or has expired." } });
+  for (const kind of ["none", "foreign-state", "refused"] as const) {
+    tokenCalls = 0;
+    const { service, storage } = is24Side(refused);
+    const { hash } = await ticketFor(service, "immoscout");
+    const ticket = (await storage.get<Ticket>(`ticket:${hash}`))!;
+    await service.redeemLogin(hash);
+    const app = kind === "none" ? undefined : { code: APP_CODE, state: kind === "refused" ? ticket.app!.state : "x".repeat(24) };
+    expect(await service.completeLogin(hash, "immoscout", IS24_COOKIES, CHROME, app)).toEqual({ ok: true, first_contact: false, message: "inbox and replies only" });
+    expect(tokenCalls).toBe(kind === "refused" ? 1 : 0);
+    expect((await service.status() as any).sites.immoscout).toMatchObject({
+      connected: true, messaging: "read and reply; first contact needs the app sign-in", first_contact: false, sign_in: ["website_session"],
+    });
+  }
+  expect(logged.join("\n")).not.toContain(APP_CODE);
+});
+
+test("a browser sign-in without a code keeps an app sign-in that is already stored, and a code is never used when the cookies are refused", async () => {
+  let signedIn = true;
+  let tokenCalls = 0;
+  const access = fakeJwt({ exp: 2_000_000_000 });
+  const { service, storage } = setup((call) => (call.url.includes("/nachrichten-manager/api/seeker/conversations") ? (signedIn ? { json: [] } : { status: 401, json: {} })
+    : call.url === IS24_TOKEN ? (tokenCalls++, { json: { access_token: access, refresh_token: "app-refresh-1", expires_in: 3600 } }) : { status: 500 }));
+  const first = await ticketFor(service, "immoscout");
+  const state = (await storage.get<Ticket>(`ticket:${first.hash}`))!.app!.state;
+  await service.redeemLogin(first.hash);
+  signedIn = false;
+  expect(await service.completeLogin(first.hash, "immoscout", IS24_COOKIES, CHROME, { code: APP_CODE, state })).toMatchObject({ ok: false, retry: true });
+  expect(tokenCalls).toBe(0);
+  signedIn = true;
+  expect(await service.completeLogin(first.hash, "immoscout", IS24_COOKIES, CHROME, { code: APP_CODE, state })).toEqual({ ok: true, first_contact: true });
+  const second = await ticketFor(service, "immoscout");
+  await service.redeemLogin(second.hash);
+  expect(await service.completeLogin(second.hash, "immoscout", IS24_COOKIES, CHROME)).toEqual({ ok: true, first_contact: true });
+  expect(tokenCalls).toBe(1);
+});
+
+test("the broker message carries a code only when the code and the state are well formed, and the edge passes it to the ticket's label", async () => {
+  const encode = (body: Record<string, unknown>) => new TextEncoder().encode(JSON.stringify(body));
+  const base = { ticket: TICKET, site: "immoscout", cookies: IS24_COOKIES, user_agent: CHROME };
+  expect(parseBrokerMessage(encode({ ...base, app_code: APP_CODE, app_state: "s".repeat(24) }))!.app).toEqual({ code: APP_CODE, state: "s".repeat(24) });
+  for (const bad of [{ app_code: APP_CODE }, { app_code: "a b", app_state: "s".repeat(24) }, { app_code: APP_CODE, app_state: "short" }, { app_code: 5, app_state: "s".repeat(24) }, { app_code: "x".repeat(600), app_state: "s".repeat(24) }]) {
+    const parsed = parseBrokerMessage(encode({ ...base, ...bad }))!;
+    expect(parsed.site).toBe("immoscout");
+    expect(parsed.app).toBeUndefined();
+  }
+  const ctx = edge();
+  await ctx.index.set(`ticket:${await hashToken(TICKET)}`, "friend");
+  ctx.session.loginResult = async (...args: unknown[]) => (ctx.seen.push(["result", ...args]), { ok: true, first_contact: true }) as any;
+  const answer = await handle(brokerCall(ctx, { path: RESULT_PATH, body: { ...base, app_code: APP_CODE, app_state: "s".repeat(24) } }), ctx.env, ctx.throttle);
+  expect(await answer.json()).toEqual({ ok: true, first_contact: true });
+  expect(ctx.seen).toEqual([["result", "friend", await hashToken(TICKET), "immoscout", IS24_COOKIES, CHROME, { code: APP_CODE, state: "s".repeat(24) }]]);
+  expect(logged.join("\n")).toContain("site=immoscout stored first_contact=yes");
+  expect(logged.join("\n")).not.toContain(APP_CODE);
 });
 
 const newKey = () => `fsk_${randomBytes(32).toString("base64url")}`;

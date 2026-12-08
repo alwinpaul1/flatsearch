@@ -230,8 +230,9 @@ function is24Form(pending: Pending, notice: string, way: "password" | "cookies",
   const lead = pending.onward === undefined ? ""
     : `<p class="lead">${escape(pending.step ?? "")}${pending.step ? ". " : ""}Optional. To do it later, skip this step and ask your assistant for account_login.</p>`;
   const first = browser
-    ? browserForm("immoscout", "Lets flatsearch read your inbox and reply. Works with Google and Apple sign-in. To also send first messages to new ads, use the email sign-in below as well.")
-      + `<p class="or">Or, for first messages too</p><h2>Sign in with your ImmoScout24 email and password</h2>`
+    ? browserForm("immoscout", "Lets flatsearch read your inbox and reply. Works with Google and Apple sign-in. The window then asks ImmoScout24 for its app sign-in, "
+      + "which also allows first messages to new ads. If it shows a second sign-in page, sign in there with your ImmoScout24 email and password, or press Skip to keep the inbox and replies only.")
+      + `<p class="or">Or, without the browser window</p><h2>Sign in with your ImmoScout24 email and password</h2>`
     : `<p class="tag">Recommended</p><h2>Sign in with your ImmoScout24 email and password</h2>`;
   return `${TOP}<h1>${TITLES.immoscout}</h1>${lead}${notice}`
     + first
@@ -243,7 +244,7 @@ function is24Form(pending: Pending, notice: string, way: "password" | "cookies",
     + `<button type="submit">Sign in</button></form>`
     + `<details class="alt"${way === "cookies" ? " open" : ""}><summary>No password? Upload cookies instead<span>For accounts that sign in with Google or Apple</span></summary>`
     + `<ul class="gives"><li>Lets flatsearch read your inbox and reply.</li>`
-    + `<li>To send a first message to a new ad, use the email sign-in above. To get a password, choose "Passwort vergessen" on the ImmoScout24 sign-in page `
+    + `<li>To send a first message to a new ad, use the ${browser ? "secure browser window or the " : ""}email sign-in above. To get a password, choose "Passwort vergessen" on the ImmoScout24 sign-in page `
     + `with the address of your Google or Apple account, then sign in above.</li></ul>`
     + `<form method="post" enctype="multipart/form-data"><input type="hidden" name="method" value="cookies">`
     + fileField()

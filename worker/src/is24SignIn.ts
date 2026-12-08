@@ -45,6 +45,34 @@ const base64url = (bytes: Uint8Array): string => {
   return btoa(raw).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 };
 
+export const APP_CODE_PATTERN = /^[A-Za-z0-9._~-]{8,512}$/;
+export const APP_STATE_PATTERN = /^[A-Za-z0-9_-]{16,64}$/;
+
+export interface Is24AppSecret {
+  verifier: string;
+  state: string;
+}
+
+export interface Is24AppChallenge {
+  challenge: string;
+  state: string;
+}
+
+export const pkceChallenge = async (verifier: string): Promise<string> =>
+  base64url(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier))));
+
+export const newAppSecret = (): Is24AppSecret => ({
+  verifier: base64url(crypto.getRandomValues(new Uint8Array(32))), state: base64url(crypto.getRandomValues(new Uint8Array(18))),
+});
+
+export async function appChallenge(secret: Is24AppSecret): Promise<Is24AppChallenge> {
+  return { challenge: await pkceChallenge(secret.verifier), state: secret.state };
+}
+
+export function is24AppCodeTokens(io: Io, code: string, secret: Is24AppSecret): Promise<Is24Tokens> {
+  return is24CodeToken(io, code, secret.verifier, IS24_APP_REDIRECT);
+}
+
 const CHALLENGE_WORDS = /awswaf|captcha|challenge\.js|kein roboter|incapsula/i;
 
 interface Flow {
@@ -233,7 +261,7 @@ async function advance(flow: Flow, first: Reply, firstHandle: string): Promise<I
 
 export async function is24SignInStart(io: Io, email: string, password: string, trace?: Is24SignInTrace[]): Promise<Is24SignInResult> {
   const verifier = base64url(crypto.getRandomValues(new Uint8Array(32)));
-  const challenge = base64url(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier))));
+  const challenge = await pkceChallenge(verifier);
   const flow: Flow = { io, cookies: "", verifier, password, code: null, trace };
   const query = new URLSearchParams({
     client_id: IS24_APP_CLIENT, response_type: "code", scope: IS24_SCOPE, redirect_uri: IS24_APP_REDIRECT,

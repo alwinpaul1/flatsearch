@@ -67,7 +67,7 @@ export const markUntrusted = (data: Record<string, unknown>): Record<string, unk
 export function registerAccountTools(server: McpServer, service: AccountService, options: { probeAllowed: boolean; fetcher?: Fetcher; kaVersion?: string }): void {
   server.registerTool("account_status", {
     title: "Account connection status",
-    description: "Whether the user's own Kleinanzeigen, WG-Gesucht and ImmoScout24 accounts are connected to this server, and what each can do: ends_on is the date the stored sign-in cookie runs out, when the site states one. ImmoScout24 reports \"read and send\" after the email sign-in, or \"read and reply; first contact needs the email sign-in\" with only uploaded cookies. Never returns tokens.",
+    description: "Whether the user's own Kleinanzeigen, WG-Gesucht and ImmoScout24 accounts are connected to this server, and what each can do: ends_on is the date the stored sign-in cookie runs out, when the site states one. ImmoScout24 reports \"read and send\" once it holds an app sign-in (from the secure browser window or the email sign-in), or \"read and reply; first contact needs the app sign-in\" with only the website session; first_contact and sign_in (app_sign_in, website_session) say the same. Never returns tokens.",
     inputSchema: accountInputs.status,
     annotations: { readOnlyHint: true, openWorldHint: false },
   }, () => respond(() => service.status()));
@@ -77,8 +77,10 @@ export function registerAccountTools(server: McpServer, service: AccountService,
     description: "Create a single-use setup link, valid for 10 minutes, for the user to open in their own browser. The page opens the site's own "
       + "sign-in page in a secure browser window on this server, where the user signs in himself, so only the session reaches this server. "
       + "A cookie upload with the EditThisCookie (V3) Chrome extension stays available as a fallback. "
-      + "The ImmoScout24 page also offers a sign-in with the account's email and password, typed on that page only and never stored; it is the one "
-      + "way to enable first messages there. Give the link and the returned instructions to the user. Never ask for or accept a password, token or code in chat.",
+      + "On ImmoScout24 the browser window also asks ImmoScout24 for its app sign-in, which is what allows first messages; an account that signs in "
+      + "with Google usually gets it without a second step, and one with a password may be asked to sign in once more in the same window. "
+      + "The ImmoScout24 page also offers a sign-in with the account's email and password, typed on that page only and never stored, which "
+      + "enables first messages too. Give the link and the returned instructions to the user. Never ask for or accept a password, token or code in chat.",
     inputSchema: accountInputs.login,
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
   }, ({ site }) => respond(async () => ({ ...(await service.login(site)) })));

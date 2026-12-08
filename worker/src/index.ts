@@ -9,7 +9,7 @@ import { accessToken, authorize, AUTHORIZE_PATH, FINISH_PREFIX, isResourcePath, 
 import * as immoscout from "./immoscout";
 import * as kaApi from "./kaApi";
 import * as kleinanzeigen from "./kleinanzeigen";
-import { BROKER_LABEL, BROKER_PREFIX, MAX_BROKER_BODY_BYTES, REDEEM_PATH, RESULT_PATH, ticketLabel, verifiedBrokerMessage } from "./loginTicket";
+import { BROKER_LABEL, BROKER_PREFIX, MAX_BROKER_BODY_BYTES, REDEEM_PATH, RESULT_PATH, ticketLabel, verifiedBrokerMessage, type AppCallback } from "./loginTicket";
 import { buildServer, type Env, type Sessions } from "./server";
 import { AUTH_FAILED_HEADER, hashToken, lookupLabel, TOKEN_PATTERN, type LoginSite } from "./setup";
 import { clientKey, FailedAuthThrottle } from "./throttle";
@@ -77,9 +77,9 @@ export class FlatsearchSession extends DurableObject<Env> {
     return this.accounts(owner).redeemLogin(ticketHash);
   }
 
-  async loginResult(owner: string, ticketHash: string, site: LoginSite, cookies: unknown[], userAgent: unknown): Promise<LoginResult | null> {
+  async loginResult(owner: string, ticketHash: string, site: LoginSite, cookies: unknown[], userAgent: unknown, app?: AppCallback): Promise<LoginResult | null> {
     if (!LABEL_PATTERN.test(owner)) return null;
-    const result = await this.accounts(owner).completeLogin(ticketHash, site, cookies, userAgent);
+    const result = await this.accounts(owner).completeLogin(ticketHash, site, cookies, userAgent, app);
     if (result?.ok) await this.armKeepAlive(owner);
     return result;
   }
@@ -159,9 +159,12 @@ async function brokerRoute(request: Request, env: Env, url: URL, guard: FailedAu
     return Response.json({ ok: true, ...redeemed }, { headers: SECURITY_HEADERS });
   }
   if (!message.cookies || message.site === null) return reply(400, "site or cookies missing");
-  const result = await session.loginResult(label, hash, message.site, message.cookies, message.user_agent);
+  const result = await (message.app
+    ? session.loginResult(label, hash, message.site, message.cookies, message.user_agent, message.app)
+    : session.loginResult(label, hash, message.site, message.cookies, message.user_agent));
   if (!result) return reply(404, "unknown ticket");
-  console.log(`key=${label} browser sign-in site=${message.site} ${result.ok ? "stored" : "rejected"}`);
+  const firstContact = result.first_contact === undefined ? "" : ` first_contact=${result.first_contact ? "yes" : "no"}`;
+  console.log(`key=${label} browser sign-in site=${message.site} ${result.ok ? "stored" : "rejected"}${firstContact}`);
   return Response.json(result, { status: result.ok ? 200 : 422, headers: SECURITY_HEADERS });
 }
 

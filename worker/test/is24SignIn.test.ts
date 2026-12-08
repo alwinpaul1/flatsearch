@@ -123,7 +123,7 @@ test("an email sign-in walks the login server's steps, exchanges the code with P
   expect(html).not.toContain(PASSWORD);
   expect([...storage.data.keys()].filter((key) => key.startsWith("pending"))).toEqual([]);
   expect((await service.status() as any).sites.immoscout).toMatchObject({
-    connected: true, messaging: "read and send", first_contact: true, renewal: "app_token", sign_in: ["email_sign_in"],
+    connected: true, messaging: "read and send", first_contact: true, renewal: "app_token", sign_in: ["app_sign_in"],
   });
   expect((await service.setupPage(new Request(url), tokenOf(url))).status).toBe(404);
 });
@@ -249,13 +249,13 @@ test("the email sign-in and the cookie upload are stored together, whichever com
       expect(await answer.text()).toContain("Connected");
       if (step === order[0] && step === "cookies") {
         expect((await service.status() as any).sites.immoscout).toMatchObject({
-          messaging: "read and reply; first contact needs the email sign-in", first_contact: false, renewal: "website_cookies", sign_in: ["cookie_upload"],
+          messaging: "read and reply; first contact needs the app sign-in", first_contact: false, renewal: "website_cookies", sign_in: ["website_session"],
         });
       }
     }
     expect(await stored(storage)).toMatchObject({ cookies: "SSO=web-secret", sso_cookies: "SSO=web-secret", access_token: ACCESS, refresh_token: "app-refresh-1" });
     expect((await service.status() as any).sites.immoscout).toMatchObject({
-      messaging: "read and send", first_contact: true, renewal: "app_token+website_cookies", sign_in: ["email_sign_in", "cookie_upload"],
+      messaging: "read and send", first_contact: true, renewal: "app_token+website_cookies", sign_in: ["app_sign_in", "website_session"],
     });
   }
 });

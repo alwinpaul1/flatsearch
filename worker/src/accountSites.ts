@@ -1084,10 +1084,10 @@ export function parseIs24AppConversation(body: unknown, id: string): Conversatio
   return { site: "immoscout", id, ad_id: head.ad_id, ad_url: head.ad_url, title: head.title, counterpart: head.counterpart, messages };
 }
 
-export const IS24_SIGN_IN_HINT = "Call account_login for immoscout, open the link and choose the email and password sign-in.";
+export const IS24_SIGN_IN_HINT = "Call account_login for immoscout and open the link. The secure browser window enables it when ImmoScout24's app sign-in succeeds there, and the email and password sign-in on the same page always does.";
 
 export function is24Messaging(state: Pick<Is24State, "access_token" | "refresh_token">): string {
-  return state.access_token || state.refresh_token ? "read and send" : "read and reply; first contact needs the email sign-in";
+  return state.access_token || state.refresh_token ? "read and send" : "read and reply; first contact needs the app sign-in";
 }
 
 async function is24TokenCall(io: Io, params: Record<string, string>): Promise<Is24Tokens> {
@@ -1202,7 +1202,7 @@ export class Is24Account implements Account<Is24State> {
   }
 
   private async bearer(): Promise<string> {
-    if (!this.state.access_token && !this.state.refresh_token) throw new NotLoggedIn(`This needs the ImmoScout24 email sign-in. ${IS24_SIGN_IN_HINT}`);
+    if (!this.state.access_token && !this.state.refresh_token) throw new NotLoggedIn(`This needs the ImmoScout24 app sign-in. ${IS24_SIGN_IN_HINT}`);
     const fresh = this.state.access_token && (!this.state.expires_at || this.io.now() / 1000 < this.state.expires_at - EXPIRY_MARGIN_SECONDS);
     if (fresh) return this.state.access_token as string;
     if (!this.state.refresh_token) throw new NotLoggedIn(`The ImmoScout24 app sign-in has expired. ${IS24_SIGN_IN_HINT}`);
@@ -1361,7 +1361,7 @@ export class Is24Account implements Account<Is24State> {
   async contact(adId: string, text: string, fields: Record<string, string> = {}): Promise<string | null> {
     if (!IS24_AD_ID.test(adId)) throw new SiteError("That is not an ImmoScout24 ad id. Take it from a search result.");
     if (!this.state.access_token && !this.state.refresh_token) {
-      throw new NotAttempted(`First contact on ImmoScout24 needs the email sign-in. ${IS24_SIGN_IN_HINT}`);
+      throw new NotAttempted(`First contact on ImmoScout24 needs the app sign-in. ${IS24_SIGN_IN_HINT}`);
     }
     const ident = await this.identity(fields);
     const realEstateType = await this.realEstateType(adId);

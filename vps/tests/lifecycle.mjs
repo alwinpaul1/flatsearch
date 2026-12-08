@@ -717,6 +717,37 @@ const scenarios = {
     }
   },
 
+  async app() {
+    const pause = Number(process.env.FLATSEARCH_PAGE_SECONDS ?? 8) * 1000;
+    const step = (view) => view.steps.find((item) => item.site === "immoscout") ?? {};
+    const viewer = await warm("immoscout");
+    await viewer.ready();
+    await viewer.connect();
+    console.log(`  ${await viewer.warm()}`);
+    await sleep(pause);
+    await viewer.command("signed", "immoscout");
+    const asked = await viewer.until((view) => /sign in once more/.test(step(view).message ?? ""), 60, "app sign-in page");
+    console.log(`  "I'm signed in" without signing in: the silent request was answered and the app sign-in page opened after ${asked.seconds}s; message="${step(asked.view).message}"`);
+    await sleep(pause);
+    const file = join(process.env.FLATSEARCH_SHOTS ?? ".", "immoscout-app.png");
+    const shades = await viewer.screenshot(file);
+    console.log(`  screenshot ${file} with ${shades} sampled colours ${shades > 8 ? "RENDERED" : "BLANK"}; ${peaks()}`);
+    if (shades <= 8) process.exitCode = 1;
+    await viewer.command("skip", "immoscout");
+    const saved = await viewer.until((view) => step(view).state === "signing_in" && step(view).message && !/first messages/.test(step(view).message), 120, "harvest immoscout");
+    console.log(`  Skip on the app sign-in page: state=${step(saved.view).state}, message="${step(saved.view).message}" (${saved.seconds}s)`);
+    const lines = brokerLog(240).split("\n").filter((line) => line.includes("app_sign_in="));
+    console.log(`  broker: ${lines.join(" | ")}`);
+    if (!lines.some((line) => line.endsWith("app_sign_in=sign_in_needed"))) process.exitCode = 1;
+    const leaked = vps("journalctl -u fs-broker --since -5min --no-pager -o cat | grep -c -E 'loginCallback|code=|code_challenge' || true");
+    console.log(`  broker log lines with a callback address, a code or a challenge in the last 5 minutes: ${leaked}`);
+    if (leaked !== "0") process.exitCode = 1;
+    await viewer.command("cancel");
+    const { view } = await viewer.ended();
+    viewer.disconnect();
+    console.log(`  Cancel pressed: outcome ${view.outcome}`);
+  },
+
   async harvests() {
     const viewer = await Viewer.open("wggesucht");
     await viewer.ready();

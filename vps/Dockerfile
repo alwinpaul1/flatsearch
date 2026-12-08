@@ -7,6 +7,7 @@ COPY common common
 COPY agent agent
 COPY ctl ctl
 COPY broker broker
+COPY docker/browser/policy.json docker/browser/policy.json
 ENV CARGO_TARGET_DIR=/target CARGO_BUILD_JOBS=3
 RUN --mount=type=cache,target=/usr/local/cargo/registry --mount=type=cache,target=/target \
     cargo build --release --locked --target x86_64-unknown-linux-musl \

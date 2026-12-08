@@ -114,10 +114,80 @@ pub struct Harvest {
     pub cookies: Vec<ExportCookie>,
 }
 
+pub const APP_CALLBACK_PREFIX: &str = "immobilienscout24.de:/loginCallback?";
+const APP_AUTHORIZE: &str = "https://login.immobilienscout24.de/oauth2/aus1227au6oBg6hGH417/v1/authorize?client_id=is24-android-de&response_type=code&scope=openid%20profile%20offline_access&redirect_uri=immobilienscout24.de%3A%2FloginCallback&code_challenge_method=S256";
+const CHALLENGE_LENGTH: usize = 43;
+const MIN_STATE_LENGTH: usize = 16;
+const MAX_STATE_LENGTH: usize = 64;
+const MIN_CODE_LENGTH: usize = 8;
+const MAX_CODE_LENGTH: usize = 512;
+const MAX_ERROR_LENGTH: usize = 40;
+
+fn url_safe(text: &str, extra: &[u8]) -> bool {
+    text.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_' || extra.contains(&b))
+}
+
+fn valid_state(text: &str) -> bool {
+    (MIN_STATE_LENGTH..=MAX_STATE_LENGTH).contains(&text.len()) && url_safe(text, b"")
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct AppSignIn {
+    pub challenge: String,
+    pub state: String,
+}
+
+impl AppSignIn {
+    pub fn valid(&self) -> bool {
+        self.challenge.len() == CHALLENGE_LENGTH && url_safe(&self.challenge, b"") && valid_state(&self.state)
+    }
+
+    pub fn authorize_url(&self, silent: bool) -> String {
+        format!("{APP_AUTHORIZE}&code_challenge={}&state={}{}", self.challenge, self.state, if silent { "&prompt=none" } else { "" })
+    }
+}
+
+#[derive(Clone, Serialize, Deserialize, PartialEq)]
+pub struct AppCallback {
+    pub state: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub code: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+impl std::fmt::Debug for AppCallback {
+    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(out, "AppCallback {{ code: {}, error: {:?} }}", if self.code.is_some() { "set" } else { "none" }, self.error)
+    }
+}
+
+impl AppCallback {
+    pub fn parse(title: &str) -> Option<AppCallback> {
+        let query = title.trim().strip_prefix(APP_CALLBACK_PREFIX)?.split_whitespace().next()?;
+        let (mut state, mut code, mut error) = (None, None, None);
+        for pair in query.split('&') {
+            let Some((name, value)) = pair.split_once('=') else { continue };
+            match name {
+                "state" if valid_state(value) => state = Some(value.to_string()),
+                "code" if (MIN_CODE_LENGTH..=MAX_CODE_LENGTH).contains(&value.len()) && url_safe(value, b".~") => code = Some(value.to_string()),
+                "error" if !value.is_empty() && value.len() <= MAX_ERROR_LENGTH && value.bytes().all(|b| b.is_ascii_lowercase() || b == b'_') => error = Some(value.to_string()),
+                _ => {}
+            }
+        }
+        if error.is_some() {
+            code = None;
+        }
+        (code.is_some() || error.is_some()).then_some(AppCallback { state: state?, code, error })
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct AgentState {
     pub chrome: bool,
     pub titles: std::collections::BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub app: Option<AppCallback>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -217,6 +287,50 @@ mod tests {
         let slot: SlotInfo = serde_json::from_str("{\"id\":\"0123456789abcdef\",\"age_seconds\":5}").unwrap();
         assert!(!slot.spare);
         assert!(!serde_json::to_string(&slot).unwrap().contains("spare"));
+    }
+
+    #[test]
+    fn the_app_sign_in_page_is_the_fixed_okta_address_with_only_a_challenge_and_a_state() {
+        let sign_in = AppSignIn { challenge: "c".repeat(43), state: "s".repeat(24) };
+        assert!(sign_in.valid());
+        let url = sign_in.authorize_url(false);
+        assert!(url.starts_with("https://login.immobilienscout24.de/oauth2/aus1227au6oBg6hGH417/v1/authorize?client_id=is24-android-de&"));
+        assert!(url.contains("&redirect_uri=immobilienscout24.de%3A%2FloginCallback&"));
+        assert!(url.ends_with(&format!("&code_challenge={}&state={}", "c".repeat(43), "s".repeat(24))));
+        assert_eq!(sign_in.authorize_url(true), format!("{url}&prompt=none"));
+        for (challenge, state) in [("c".repeat(42), "s".repeat(24)), ("c".repeat(43), "s".repeat(15)), (format!("{}&", "c".repeat(42)), "s".repeat(24)), ("c".repeat(43), format!("{}#x", "s".repeat(24))), ("c".repeat(43), "s".repeat(65))] {
+            assert!(!AppSignIn { challenge, state }.valid());
+        }
+    }
+
+    #[test]
+    fn the_app_callback_is_read_only_from_a_title_that_is_the_callback_address() {
+        let state = "s".repeat(24);
+        let code = "q7Xk2mP9vLr4TnB8sYc1dWe6hJf3gKa5uZt0oIxQyRw";
+        let found = AppCallback::parse(&format!("immobilienscout24.de:/loginCallback?code={code}&state={state}")).unwrap();
+        assert_eq!(found, AppCallback { state: state.clone(), code: Some(code.into()), error: None });
+        assert!(!format!("{found:?}").contains(code));
+        let refused = AppCallback::parse(&format!("immobilienscout24.de:/loginCallback?state={state}&error=login_required&error_description=The+client+specified+not+to+prompt%2C+but+the+user+is+not+logged+in.")).unwrap();
+        assert_eq!(refused, AppCallback { state: state.clone(), code: None, error: Some("login_required".into()) });
+        let both = AppCallback::parse(&format!("immobilienscout24.de:/loginCallback?code={code}&state={state}&error=access_denied")).unwrap();
+        assert_eq!(both.code, None);
+        for title in [
+            format!("https://evil.example/immobilienscout24.de:/loginCallback?code={code}&state={state}"),
+            format!("login.immobilienscout24.de/oauth2/aus1227au6oBg6hGH417/v1/authorize?code={code}&state={state}"),
+            format!("Immobilien Scout GmbH - Anmelden immobilienscout24.de:/loginCallback?code={code}&state={state}"),
+            format!("immobilienscout24.de:/loginCallback?code={code}"),
+            format!("immobilienscout24.de:/loginCallback?code={code}&state=short"),
+            format!("immobilienscout24.de:/loginCallback?state={state}"),
+            format!("immobilienscout24.de:/loginCallback?code=a%20b&state={state}"),
+            format!("immobilienscout24.de:/loginCallback?code={}&state={state}", "x".repeat(513)),
+            String::new(),
+        ] {
+            assert_eq!(AppCallback::parse(&title), None, "{title}");
+        }
+        let state_json = serde_json::to_string(&AgentState { chrome: true, titles: Default::default(), app: None }).unwrap();
+        assert!(!state_json.contains("app"));
+        let old: AgentState = serde_json::from_str("{\"chrome\":true,\"titles\":{}}").unwrap();
+        assert!(old.app.is_none());
     }
 
     #[test]

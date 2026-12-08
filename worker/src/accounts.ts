@@ -3,9 +3,10 @@ import {
   type Account, type BrowserIdentity, type ConversationDetail, type ConversationList, type Fetcher, type Is24State, type KaState, type WgState,
 } from "./accountSites";
 import { runIs24SessionProbes, runKaSessionProbes } from "./diagnostic";
-import { is24SignInProbe } from "./is24SignIn";
+import { constantTimeEqual } from "./auth";
+import { appChallenge, is24AppCodeTokens, is24SignInProbe, type Is24AppChallenge } from "./is24SignIn";
 import { adRef, type SiteName } from "./sites";
-import { finishStep, MAX_TRIES_PER_SITE, mintTicket, redeemTicket, takeStep, type TicketDeps } from "./loginTicket";
+import { finishStep, MAX_TRIES_PER_SITE, mintTicket, redeemTicket, takeStep, type AppCallback, type Ticket, type TicketDeps } from "./loginTicket";
 import { connectWithCookies, discard, handleSetup, LOGIN_HOSTS, mintLink, type ConnectDeps, type DurableStore, type LinkIndex, type LoginSite, type Minted } from "./setup";
 import { seal, unseal, VaultError } from "./vault";
 import { SiteError } from "./web";
@@ -26,12 +27,14 @@ export interface LoginResult {
   ok: boolean;
   message?: string;
   retry?: boolean;
+  first_contact?: boolean;
 }
 
 export interface LoginRedeemed {
   sites: LoginSite[];
   next: string | null;
   expires_in_seconds: number;
+  is24_app?: Is24AppChallenge;
 }
 
 export function endsOn(site: SiteName, state: BrowserIdentity | null): string | null {
@@ -99,10 +102,25 @@ export class AccountService {
     return {
       sites: ticket.steps.map((step) => step.site), next: ticket.onward === undefined ? null : `${this.baseUrl}${ticket.onward}`,
       expires_in_seconds: Math.max(1, Math.floor((ticket.expiresAt - this.now()) / 1000)),
+      ...(ticket.app ? { is24_app: await appChallenge(ticket.app) } : {}),
     };
   }
 
-  async completeLogin(ticketHash: string, site: LoginSite, cookies: unknown[], userAgent: unknown): Promise<LoginResult | null> {
+  private async appSignIn(ticket: Ticket, app: AppCallback | undefined): Promise<Pick<LoginResult, "first_contact" | "message">> {
+    if (ticket.app && app && constantTimeEqual(app.state, ticket.app.state)) {
+      try {
+        const tokens = await is24AppCodeTokens({ fetcher: this.fetcher, now: this.now }, app.code, ticket.app);
+        await this.storeIs24({ access_token: tokens.access_token, refresh_token: tokens.refresh_token, expires_at: tokens.expires_at });
+      } catch {
+        console.warn(`key=${this.deps.label} browser sign-in site=immoscout app code not exchanged`);
+      }
+    }
+    const state = await this.load<Is24State>("immoscout").catch(() => null);
+    const firstContact = Boolean(state?.access_token || state?.refresh_token);
+    return firstContact ? { first_contact: true } : { first_contact: false, message: "inbox and replies only" };
+  }
+
+  async completeLogin(ticketHash: string, site: LoginSite, cookies: unknown[], userAgent: unknown, app?: AppCallback): Promise<LoginResult | null> {
     const taken = await takeStep(this.tickets, ticketHash, site);
     if (taken.kind === "gone") return null;
     if (taken.kind === "spent") return { ok: false, retry: false, message: "This sign-in was already stored or tried too often." };
@@ -120,8 +138,9 @@ export class AccountService {
     }
     await discard({ storage: this.deps.storage, index: this.deps.index }, taken.step.link);
     if ((await this.deps.storage.get<string>(`pending-site:${site}`)) === taken.step.link) await this.deps.storage.delete(`pending-site:${site}`);
+    const extra = site === "immoscout" ? await this.appSignIn(taken.ticket, app) : {};
     await finishStep(this.tickets, ticketHash, site);
-    return { ok: true };
+    return { ok: true, ...extra };
   }
 
   private serial<T>(site: LoginSite, work: () => Promise<T>): Promise<T> {
@@ -264,7 +283,7 @@ export class AccountService {
         sites[site] = {
           connected: true, user_id: state?.user_id || null, saved_at: state?.saved_at ?? null, ends_on: endsOn(site, state), renewal,
           messaging: is24 ? is24Messaging(is24) : "read and send",
-          ...(is24 ? { first_contact: is24Token, sign_in: [...(is24Token ? ["email_sign_in"] : []), ...(is24.cookies ? ["cookie_upload"] : [])] } : {}),
+          ...(is24 ? { first_contact: is24Token, sign_in: [...(is24Token ? ["app_sign_in"] : []), ...(is24.cookies ? ["website_session"] : [])] } : {}),
           ...(ka ? { expires_in_minutes: expires } : {}),
         };
       } catch (error) {
@@ -283,7 +302,8 @@ export class AccountService {
     const never = "Never paste a password, token or code into this chat.";
     if (this.loginBrowserOrigin) {
       const more = site === "immoscout"
-        ? " On ImmoScout24 this gives the inbox and replies; to also send first messages, use the email and password sign-in on the same page."
+        ? " On ImmoScout24 the window then checks ImmoScout24's app sign-in, which is what allows first messages to new ads. If it asks you to sign in a "
+          + "second time, do that with your ImmoScout24 email and password, or press Skip to keep the inbox and replies only. account_status says which applies."
         : "";
       return {
         site, ...minted,

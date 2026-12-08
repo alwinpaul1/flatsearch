@@ -49,7 +49,7 @@ The plain address `https://flatsearch.alwinpaul.me/mcp` also works. The sign-in 
 ### 3. Sign in
 
 1. Your client opens a sign-in page in the browser. Enter a name. If the page asks for a code, type the one on your invite page.
-2. The next pages connect your accounts. Press Sign in in a secure browser window, and Kleinanzeigen, WG-Gesucht and ImmoScout24 open as tabs, each on its own sign-in page. Sign in on each one, with Google if you use it, and press Done. Press Skip for now to connect a site later with `account_login`.
+2. The next pages connect your accounts. Press Sign in in a secure browser window, and Kleinanzeigen, WG-Gesucht and ImmoScout24 open as tabs, each on its own sign-in page. Sign in on each one, with Google if you use it, and press Done. On the ImmoScout24 tab the window then asks ImmoScout24 for its app sign-in, which is what allows first messages; if a second sign-in page appears, sign in there with your email and password or press Skip. Press Skip for now to connect a site later with `account_login`.
 3. The browser returns you to your client.
 
 Each person has their own label. Saved statuses, seen ads and site sessions belong to that label, and nobody else can read them.
@@ -167,12 +167,19 @@ Take every distance and travel time from these two tools. A straight line betwee
 
 **Fallback for Kleinanzeigen and WG-Gesucht.** Sign in in your own browser, export the site's cookies with EditThisCookie (V3), open the link and upload the JSON file. The Worker reads the session from the file and finds your user id itself.
 
-**ImmoScout24.** Below the browser button the page offers two more ways to connect, and you can use both.
+**ImmoScout24.** The secure browser window connects it in two stages, in the same window.
+
+1. You sign in on the website, with Google or Apple if you use them. This gives the inbox and replies.
+2. The window then opens ImmoScout24's own sign-in address for its Android app. If ImmoScout24 already knows you from stage 1, it answers at once and you see nothing. Otherwise its sign-in page appears and you sign in once more with your email and password. This gives the app's access and refresh tokens, which `contact_listing` needs. Press Skip, or wait 90 seconds, to keep the inbox and replies only.
+
+The app sign-in ends on an address that only the Android app can open, so the browser stops there and shows that address as the window title. The sign-in service reads the one-time code from that title, the same way it reads every other title, and the Worker exchanges it with a PKCE verifier that never leaves the Worker. Stage 2 was tested with ImmoScout24's real "not signed in" answer and with mocked codes. No real account has gone through it yet, so whether a Google sign-in on the website carries over to the app sign-in is not confirmed.
+
+Below the browser button the page offers two more ways to connect, and you can use all of them.
 
 1. Type your ImmoScout24 email and password. The Worker signs in once on ImmoScout24's own sign-in server, the way the Android app does, and keeps only the app's access and refresh tokens. It uses the password for that one request and never stores or logs it. If ImmoScout24 sends you an email or SMS code, the page asks for it next. This way gives every account tool.
-2. Upload the site's cookies, as for the other two sites. Use this if you sign in to ImmoScout24 with Google or Apple and have no password. It gives the inbox and replies but not `contact_listing`, because ImmoScout24 lets only the app token start a conversation. You can set a password with "Passwort vergessen" and then use the first way.
+2. Upload the site's cookies, as for the other two sites. Use this if you sign in to ImmoScout24 with Google or Apple and have no password. It gives the inbox and replies but not `contact_listing`, because ImmoScout24 lets only the app token start a conversation. You can set a password with "Passwort vergessen" and then use the first way or the browser window.
 
-`account_status` reports what each ImmoScout24 session can do in `messaging`, `first_contact` and `sign_in`. For Kleinanzeigen and WG-Gesucht it also reports `ends_on`, the day the stored session cookies run out.
+`account_status` reports what each ImmoScout24 session can do in `messaging`, `first_contact` and `sign_in` (`app_sign_in`, `website_session`). For Kleinanzeigen and WG-Gesucht it also reports `ends_on`, the day the stored session cookies run out.
 
 No password, token or code ever passes through the model. You type the ImmoScout24 password on the setup page only.
 
@@ -361,7 +368,7 @@ Files in `worker/`:
 - `src/server.ts` registers the MCP tools, prompts and the resource.
 - `src/kleinanzeigen.ts`, `src/kaApi.ts`, `src/wggesucht.ts` and `src/immoscout.ts` build URLs, fetch and parse. `src/sites.ts` registers them.
 - `src/commute.ts` does the travel-time lookups.
-- `src/accounts.ts`, `src/accountSites.ts` and `src/accountTools.ts` handle inboxes, conversations and sending. `src/setup.ts` is the setup page, `src/is24SignIn.ts` is the ImmoScout24 email sign-in and `src/vault.ts` seals sessions.
+- `src/accounts.ts`, `src/accountSites.ts` and `src/accountTools.ts` handle inboxes, conversations and sending. `src/setup.ts` is the setup page, `src/is24SignIn.ts` is the ImmoScout24 email sign-in and the PKCE helpers of the browser's app sign-in, and `src/vault.ts` seals sessions.
 - `src/oauth.ts` handles invites, the sign-in page, the join page shell and OAuth tokens.
 - `web/join/` is the join page app. `src/App.tsx` is the page, `src/components/motion/` holds the beUI components and `public/_headers` sets the headers of the bundled files.
 - `src/auth.ts`, `src/guard.ts`, `src/throttle.ts` and `src/web.ts` check keys and requests, throttle failed sign-ins and pace the site sessions.

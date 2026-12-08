@@ -4,7 +4,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
-use fsb_common::{AgentState, Handoff, Harvest, Site, AGENT_PORT, TOKEN_HEADER, TOKEN_LENGTH, VNC_PASSWORD_LENGTH};
+use fsb_common::{AgentState, AppCallback, AppSignIn, Handoff, Harvest, Site, AGENT_PORT, TOKEN_HEADER, TOKEN_LENGTH, VNC_PASSWORD_LENGTH};
 use rand::distributions::Alphanumeric;
 use rand::Rng;
 use serde::{Deserialize, Serialize};
@@ -14,7 +14,7 @@ use tokio::time::{interval, sleep, Instant, MissedTickBehavior};
 
 use crate::allow::Allowlist;
 use crate::ctl::{CtlClient, Started};
-use crate::worker::{Redeemed, WorkerClient};
+use crate::worker::{AppCode, Redeemed, WorkerClient};
 
 pub const HARD_CAP: Duration = Duration::from_secs(20 * 60);
 pub const IDLE_LIMIT: Duration = Duration::from_secs(180);
@@ -43,6 +43,49 @@ const SPARE_RETRY_MAX: Duration = Duration::from_secs(300);
 const CLAIM_CONFIRM: Duration = Duration::from_secs(3);
 const CLAIM_POLL: Duration = Duration::from_millis(25);
 const QUEUE_POLL: Duration = Duration::from_millis(250);
+const APP_PROBE_LIMIT: Duration = Duration::from_secs(12);
+const APP_SIGN_IN_WAIT: Duration = Duration::from_secs(90);
+const APP_PROBE_NOTE: &str = "Your inbox is connected. Checking whether ImmoScout24 also allows first messages.";
+const APP_SIGN_IN_NOTE: &str = "Your inbox is connected. To also send first messages to new ads, sign in once more in this window with your ImmoScout24 email and password. Or press Skip to keep the inbox and replies only.";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum AppStage {
+    Idle,
+    Probe(usize, Instant),
+    SignIn(usize, Instant),
+}
+
+impl AppStage {
+    fn step(self) -> Option<usize> {
+        match self {
+            AppStage::Idle => None,
+            AppStage::Probe(at, _) | AppStage::SignIn(at, _) => Some(at),
+        }
+    }
+}
+
+#[derive(Debug, PartialEq)]
+enum AppMove {
+    Wait,
+    Ask(&'static str),
+    Save(Option<String>, String),
+}
+
+fn app_move(stage: AppStage, expected: &str, seen: Option<AppCallback>, now: Instant, last_input: Instant) -> AppMove {
+    let (since, probing) = match stage {
+        AppStage::Idle => return AppMove::Wait,
+        AppStage::Probe(_, since) => (since, true),
+        AppStage::SignIn(_, since) => (since, false),
+    };
+    match seen.filter(|callback| callback.state == expected) {
+        Some(AppCallback { code: Some(code), .. }) => AppMove::Save(Some(code), "code".to_string()),
+        Some(_) if probing => AppMove::Ask("sign_in_needed"),
+        Some(callback) => AppMove::Save(None, callback.error.unwrap_or_else(|| "refused".to_string())),
+        None if probing && now.duration_since(since) > APP_PROBE_LIMIT => AppMove::Ask("no_answer"),
+        None if !probing && now.duration_since(since.max(last_input)) > APP_SIGN_IN_WAIT => AppMove::Save(None, "not_finished".to_string()),
+        None => AppMove::Wait,
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -132,6 +175,9 @@ pub struct Session {
     pub slot_ip: Option<Ipv4Addr>,
     slot_id: Option<String>,
     handoff: bool,
+    app: Option<AppSignIn>,
+    app_stage: AppStage,
+    app_code: Option<AppCode>,
     agent_token: String,
     pub vnc_password: String,
     created: Instant,
@@ -430,6 +476,9 @@ impl App {
             slot_ip: None,
             slot_id: None,
             handoff: false,
+            app: redeemed.is24_app.filter(AppSignIn::valid),
+            app_stage: AppStage::Idle,
+            app_code: None,
             agent_token: random_text(TOKEN_LENGTH),
             vnc_password: random_text(VNC_PASSWORD_LENGTH),
             created: now,
@@ -541,6 +590,9 @@ impl App {
             session.ended_at = Some(Instant::now());
             session.slot_ip = None;
             session.active = None;
+            session.app_stage = AppStage::Idle;
+            session.app_code = None;
+            session.app = None;
             session.ticket.clear();
             let sites: Vec<&str> = session.steps.iter().filter(|step| step.state == StepState::Connected).map(|step| step.site.key()).collect();
             println!(
@@ -559,15 +611,15 @@ impl App {
         }
     }
 
-    async fn agent<T: serde::de::DeserializeOwned>(&self, id: &str, path: &str, site: Option<Site>, limit: Duration) -> Option<T> {
+    async fn agent<T: serde::de::DeserializeOwned>(&self, id: &str, path: &str, body: Option<serde_json::Value>, limit: Duration) -> Option<T> {
         let (ip, token) = {
             let sessions = self.lock();
             let session = sessions.get(id)?;
             (session.slot_ip?, session.agent_token.clone())
         };
         let url = format!("http://{ip}:{AGENT_PORT}{path}");
-        let request = match site {
-            Some(site) => self.agent.post(url).json(&json!({ "site": site })),
+        let request = match body {
+            Some(body) => self.agent.post(url).json(&body),
             None => self.agent.get(url),
         };
         let response = request.header(TOKEN_HEADER, token).timeout(limit).send().await.ok()?;
@@ -583,7 +635,7 @@ impl App {
 
     async fn select(&self, id: &str, at: usize) {
         let Some(site) = self.edit(id, |session| session.steps.get(at).filter(|step| !step.state.settled()).map(|step| step.site)).flatten() else { return };
-        let opened: Option<serde_json::Value> = self.agent(id, "/select", Some(site), AGENT_CALL).await;
+        let opened: Option<serde_json::Value> = self.agent(id, "/select", Some(json!({ "site": site })), AGENT_CALL).await;
         self.edit(id, |session| {
             let step = &mut session.steps[at];
             if opened.is_some() {
@@ -606,10 +658,13 @@ impl App {
 
     async fn skip(&self, id: &str, at: usize) {
         let Some(site) = self.edit(id, |session| session.steps.get(at).filter(|step| !step.state.settled()).map(|step| step.site)).flatten() else { return };
-        let _: Option<serde_json::Value> = self.agent(id, "/close", Some(site), AGENT_CALL).await;
+        let _: Option<serde_json::Value> = self.agent(id, "/close", Some(json!({ "site": site })), AGENT_CALL).await;
         self.edit(id, |session| {
             session.steps[at].state = StepState::Skipped;
             session.steps[at].message = None;
+            if session.app_stage.step() == Some(at) {
+                session.app_stage = AppStage::Idle;
+            }
             if session.active == Some(at) {
                 session.active = None;
             }
@@ -617,27 +672,76 @@ impl App {
         self.advance(id).await;
     }
 
+    async fn signed(&self, id: &str, at: usize) {
+        let offer = self.edit(id, |session| {
+            let open = session.steps.get(at).is_some_and(|step| step.site == Site::Immoscout && step.state == StepState::SigningIn);
+            (open && session.app_stage == AppStage::Idle).then(|| session.app.clone()).flatten()
+        });
+        let opened = match offer.flatten() {
+            Some(sign_in) => self.app_open(id, at, &sign_in, true).await,
+            None => false,
+        };
+        if !opened {
+            self.harvest(id, at).await;
+        }
+    }
+
+    async fn app_open(&self, id: &str, at: usize, sign_in: &AppSignIn, silent: bool) -> bool {
+        let body = json!({ "site": Site::Immoscout, "app": sign_in, "silent": silent });
+        let opened = self.agent::<serde_json::Value>(id, "/app", Some(body), AGENT_CALL).await.is_some();
+        let now = Instant::now();
+        self.edit(id, |session| {
+            if opened && session.steps.get(at).is_some_and(|step| step.state == StepState::SigningIn) {
+                session.app_stage = if silent { AppStage::Probe(at, now) } else { AppStage::SignIn(at, now) };
+                session.steps[at].message = Some(if silent { APP_PROBE_NOTE } else { APP_SIGN_IN_NOTE }.to_string());
+                session.last_input = now;
+            }
+        });
+        opened
+    }
+
+    async fn app_tick(&self, id: &str, stage: AppStage, seen: Option<AppCallback>) {
+        let Some(at) = stage.step() else { return };
+        let Some((sign_in, last_input)) = self.edit(id, |session| session.app.clone().map(|sign_in| (sign_in, session.last_input))).flatten() else { return };
+        match app_move(stage, &sign_in.state, seen, Instant::now(), last_input) {
+            AppMove::Wait => {}
+            AppMove::Ask(reason) => {
+                println!("session={} immoscout app_sign_in={reason}", &id[..8.min(id.len())]);
+                if !self.app_open(id, at, &sign_in, false).await {
+                    self.harvest(id, at).await;
+                }
+            }
+            AppMove::Save(code, reason) => {
+                println!("session={} immoscout app_sign_in={reason}", &id[..8.min(id.len())]);
+                self.edit(id, |session| session.app_code = code.map(|code| AppCode { code, state: sign_in.state.clone() }));
+                self.harvest(id, at).await;
+            }
+        }
+    }
+
     async fn harvest(&self, id: &str, at: usize) {
         let found = self.edit(id, |session| {
             let step = session.steps.get_mut(at).filter(|step| step.state == StepState::SigningIn)?;
             step.state = StepState::Saving;
             step.message = None;
+            let site = step.site;
             session.online.send_replace(false);
-            Some((step.site, session.ticket.clone()))
+            session.app_stage = AppStage::Idle;
+            Some((site, session.ticket.clone(), session.app_code.take()))
         });
-        let Some((site, ticket)) = found.flatten() else { return };
+        let Some((site, ticket, app)) = found.flatten() else { return };
         #[derive(Deserialize)]
         struct Reply {
             harvest: Harvest,
         }
-        let reply: Option<Reply> = self.agent(id, "/harvest", Some(site), HARVEST_CALL).await;
+        let reply: Option<Reply> = self.agent(id, "/harvest", Some(json!({ "site": site })), HARVEST_CALL).await;
         let (state, message, again) = match reply {
             None => (StepState::Failed, Some("The browser session could not be read.".to_string()), false),
             Some(reply) => {
-                let stored = self.worker.store(&ticket, site, &reply.harvest).await;
+                let stored = self.worker.store(&ticket, site, &reply.harvest, app.as_ref()).await;
                 drop(reply);
                 if stored.ok {
-                    (StepState::Connected, None, false)
+                    (StepState::Connected, stored.message, false)
                 } else if stored.retry {
                     (StepState::SigningIn, stored.message, true)
                 } else {
@@ -772,9 +876,15 @@ impl App {
                     match (command.action, target) {
                         (Action::Cancel, _) => return Outcome::Cancelled,
                         (Action::Done, _) => return self.closing(id),
-                        (Action::Select, Some(at)) => self.select(id, at).await,
-                        (Action::Signed, Some(at)) => self.harvest(id, at).await,
-                        (Action::Skip, Some(at)) => self.skip(id, at).await,
+                        (Action::Select, Some(at)) => match self.edit(id, |session| session.app_stage.step()).flatten() {
+                            Some(open) if open != at => self.harvest(id, open).await,
+                            _ => self.select(id, at).await,
+                        },
+                        (Action::Signed, Some(at)) => self.signed(id, at).await,
+                        (Action::Skip, Some(at)) => match self.edit(id, |session| session.app_stage.step()).flatten() {
+                            Some(open) if open == at => self.harvest(id, at).await,
+                            _ => self.skip(id, at).await,
+                        },
                         (Action::Select | Action::Signed | Action::Skip, None) => {}
                     }
                     stable = 0;
@@ -801,14 +911,20 @@ impl App {
                     if ticks % 2 == 0 {
                         let active = self.edit(id, |session| session.active.map(|at| (at, session.steps[at].site))).flatten();
                         let state: Option<AgentState> = self.agent(id, "/state", None, Duration::from_secs(4)).await;
+                        let stage = self.edit(id, |session| session.app_stage).unwrap_or(AppStage::Idle);
                         match (active, state) {
                             (Some((at, site)), Some(state)) => {
                                 dead = if state.chrome { 0 } else { dead + 1 };
-                                let signed = state.titles.get(site.key()).is_some_and(|title| site.signed_in_title(title));
-                                stable = if signed { stable + 1 } else { 0 };
-                                if stable >= TITLE_STABLE_POLLS {
+                                if stage == AppStage::Idle {
+                                    let signed = state.titles.get(site.key()).is_some_and(|title| site.signed_in_title(title));
+                                    stable = if signed { stable + 1 } else { 0 };
+                                    if stable >= TITLE_STABLE_POLLS {
+                                        stable = 0;
+                                        self.signed(id, at).await;
+                                    }
+                                } else {
                                     stable = 0;
-                                    self.harvest(id, at).await;
+                                    self.app_tick(id, stage, state.app).await;
                                 }
                             }
                             (_, None) => dead += 1,
@@ -884,7 +1000,7 @@ mod tests {
     }
 
     fn redeemed(sites: Vec<Site>) -> Redeemed {
-        Redeemed { sites, next: Some("https://flatsearch.example/authorize/finish/x".into()), expires_in_seconds: 1500 }
+        Redeemed { sites, next: Some("https://flatsearch.example/authorize/finish/x".into()), expires_in_seconds: 1500, is24_app: None }
     }
 
     fn phase(app: &App, id: &str) -> Option<Phase> {
@@ -989,7 +1105,7 @@ mod tests {
             let now = Instant::now();
             let session = Session {
                 id: "f".repeat(16), secret: "s".repeat(64), ticket: "t".repeat(43), steps: Vec::new(), active: None, phase: Phase::Waiting, slot_ip: None, slot_id: None,
-                handoff: false, agent_token: random_text(TOKEN_LENGTH), vnc_password: random_text(VNC_PASSWORD_LENGTH), created: now, deadline: now + HARD_CAP,
+                handoff: false, app: None, app_stage: AppStage::Idle, app_code: None, agent_token: random_text(TOKEN_LENGTH), vnc_password: random_text(VNC_PASSWORD_LENGTH), created: now, deadline: now + HARD_CAP,
                 ready_at: None, last_input: now, viewers: 0, viewer_gone: None, next: None, ended_at: None, online: watch::channel(false).0, commands,
             };
             app.lock().insert(session.id.clone(), session);
@@ -1113,8 +1229,51 @@ mod tests {
         }
         assert!(app.open("z".repeat(43), redeemed(vec![Site::Wggesucht])).is_none());
         let other = self::app(0, || 4000);
-        let (id, _) = other.open("a".repeat(43), Redeemed { sites: vec![Site::Wggesucht], next: Some("https://evil.example/x".into()), expires_in_seconds: 1500 }).unwrap();
+        let (id, _) = other.open("a".repeat(43), Redeemed { sites: vec![Site::Wggesucht], next: Some("https://evil.example/x".into()), expires_in_seconds: 1500, is24_app: None }).unwrap();
         assert!(other.lock().get(&id).unwrap().next.is_none());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_app_sign_in_asks_silently_first_then_shows_the_page_and_never_holds_the_cookies_back_for_long() {
+        let expected = "s".repeat(24);
+        let code = || Some(AppCallback { state: "s".repeat(24), code: Some("c".repeat(43)), error: None });
+        let refused = |error: &str| Some(AppCallback { state: "s".repeat(24), code: None, error: Some(error.into()) });
+        let start = Instant::now();
+        assert_eq!(app_move(AppStage::Idle, &expected, code(), start, start), AppMove::Wait);
+        let probe = AppStage::Probe(2, start);
+        assert_eq!(app_move(probe, &expected, None, start, start), AppMove::Wait);
+        assert_eq!(app_move(probe, &expected, code(), start, start), AppMove::Save(Some("c".repeat(43)), "code".into()));
+        assert_eq!(app_move(probe, &expected, refused("login_required"), start, start), AppMove::Ask("sign_in_needed"));
+        let foreign = Some(AppCallback { state: "x".repeat(24), code: Some("c".repeat(43)), error: None });
+        assert_eq!(app_move(probe, &expected, foreign, start, start), AppMove::Wait);
+        sleep(APP_PROBE_LIMIT + Duration::from_secs(1)).await;
+        assert_eq!(app_move(probe, &expected, None, Instant::now(), start), AppMove::Ask("no_answer"));
+        let shown = AppStage::SignIn(2, Instant::now());
+        assert_eq!(shown.step(), Some(2));
+        assert_eq!(app_move(shown, &expected, code(), Instant::now(), start), AppMove::Save(Some("c".repeat(43)), "code".into()));
+        assert_eq!(app_move(shown, &expected, refused("access_denied"), Instant::now(), start), AppMove::Save(None, "access_denied".into()));
+        sleep(APP_SIGN_IN_WAIT - Duration::from_secs(1)).await;
+        assert_eq!(app_move(shown, &expected, None, Instant::now(), start), AppMove::Wait);
+        let typed = Instant::now();
+        sleep(Duration::from_secs(5)).await;
+        assert_eq!(app_move(shown, &expected, None, Instant::now(), typed), AppMove::Wait);
+        assert_eq!(app_move(shown, &expected, None, Instant::now(), start), AppMove::Save(None, "not_finished".into()));
+        assert!(APP_SIGN_IN_WAIT < IDLE_LIMIT);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_session_offers_the_app_sign_in_only_with_a_well_formed_challenge_and_drops_it_when_it_ends() {
+        let app = app(0, || 4000);
+        let good = AppSignIn { challenge: "c".repeat(43), state: "s".repeat(24) };
+        let offered = Redeemed { sites: vec![Site::Immoscout], next: None, expires_in_seconds: 1500, is24_app: Some(good.clone()) };
+        let (id, _) = app.open("a".repeat(43), offered).unwrap();
+        assert_eq!(app.lock().get(&id).unwrap().app, Some(good));
+        app.edit(&id, |session| session.app_code = Some(AppCode { code: "c".repeat(43), state: "s".repeat(24) }));
+        app.destroy(&id, Outcome::Cancelled).await;
+        assert!(app.lock().get(&id).is_some_and(|session| session.app.is_none() && session.app_code.is_none() && session.app_stage == AppStage::Idle));
+        let bad = Redeemed { sites: vec![Site::Immoscout], next: None, expires_in_seconds: 1500, is24_app: Some(AppSignIn { challenge: "short".into(), state: "s".repeat(24) }) };
+        let (other, _) = app.open("b".repeat(43), bad).unwrap();
+        assert!(app.lock().get(&other).unwrap().app.is_none());
     }
 
     #[test]

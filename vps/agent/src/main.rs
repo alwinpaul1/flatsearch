@@ -12,7 +12,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use command_fds::{CommandFdExt, FdMapping};
-use fsb_common::{valid_secret, valid_size, AgentState, ExportCookie, Handoff, Harvest, Site, AGENT_PORT, SPARE_POLL_PATH, TOKEN_HEADER, TOKEN_LENGTH};
+use fsb_common::{valid_secret, valid_size, AgentState, AppCallback, AppSignIn, ExportCookie, Handoff, Harvest, Site, AGENT_PORT, SPARE_POLL_PATH, TOKEN_HEADER, TOKEN_LENGTH};
 use nix::sys::signal::{kill, killpg, Signal};
 use nix::unistd::Pid;
 use serde::Deserialize;
@@ -39,10 +39,16 @@ const POLL_DIAL: Duration = Duration::from_secs(3);
 const POLL_READ: Duration = Duration::from_secs(20);
 const POLL_RETRY: Duration = Duration::from_secs(1);
 const MAX_POLL_REPLY: u64 = 2048;
+const MAX_TITLE: usize = 1024;
+const MAX_SHOWN_TITLE: usize = 200;
 
 #[derive(Deserialize)]
 struct Target {
     site: Site,
+    #[serde(default)]
+    app: Option<AppSignIn>,
+    #[serde(default)]
+    silent: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -55,6 +61,7 @@ struct Owned {
     id: String,
     site: Site,
     main: bool,
+    app: bool,
 }
 
 fn parse_windows(text: &str) -> Vec<Listed> {
@@ -72,7 +79,7 @@ fn parse_windows(text: &str) -> Vec<Listed> {
             if hex.is_empty() || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
                 return None;
             }
-            Some(Listed { id: id.to_string(), title: rest.trim().chars().take(200).collect() })
+            Some(Listed { id: id.to_string(), title: rest.trim().chars().take(MAX_TITLE).collect() })
         })
         .collect()
 }
@@ -120,6 +127,10 @@ fn login_args(site: Site, config: &Config) -> Vec<String> {
     window_args(format!("--app={}", site.login_url()), config)
 }
 
+fn app_args(sign_in: &AppSignIn, silent: bool, config: &Config) -> Vec<String> {
+    window_args(format!("--app={}", sign_in.authorize_url(silent)), config)
+}
+
 fn warm_args(config: &Config) -> Vec<String> {
     window_args(BLANK_PAGE.to_string(), config)
 }
@@ -164,6 +175,8 @@ struct Browser {
     windows: Vec<Owned>,
     warm: Vec<String>,
     selected: Option<Site>,
+    expected: Option<String>,
+    callback: Option<AppCallback>,
 }
 
 impl Browser {
@@ -180,7 +193,7 @@ impl Browser {
         if let Some(site) = self.selected {
             for found in &listed {
                 if !self.windows.iter().any(|window| window.id == found.id) && !self.warm.contains(&found.id) {
-                    self.windows.push(Owned { id: found.id.clone(), site, main: false });
+                    self.windows.push(Owned { id: found.id.clone(), site, main: false, app: false });
                 }
             }
         }
@@ -192,8 +205,23 @@ impl Browser {
         self.windows
             .iter()
             .filter(|window| window.main)
-            .filter_map(|window| listed.iter().find(|found| found.id == window.id).map(|found| (window.site.key().to_string(), found.title.clone())))
+            .filter_map(|window| listed.iter().find(|found| found.id == window.id).map(|found| (window.site.key().to_string(), found.title.chars().take(MAX_SHOWN_TITLE).collect())))
             .collect()
+    }
+
+    fn app_callback(&mut self) -> Option<AppCallback> {
+        let listed = self.refresh();
+        let expected = self.expected.clone()?;
+        let seen = self.windows.iter().filter(|window| window.app).find_map(|window| {
+            let title = &listed.iter().find(|found| found.id == window.id)?.title;
+            AppCallback::parse(title).filter(|callback| callback.state == expected).map(|callback| (window.id.clone(), callback))
+        });
+        if let Some((id, callback)) = seen {
+            window_command("-c", &id);
+            self.windows.retain(|window| window.id != id);
+            self.callback = Some(callback);
+        }
+        self.callback.clone()
     }
 
     fn raise(&self, site: Site) {
@@ -228,20 +256,14 @@ impl Browser {
         }
     }
 
-    fn select(&mut self, site: Site, config: &Config) -> Result<(), String> {
-        self.refresh();
+    fn launch(&mut self, args: Vec<String>) -> Result<String, String> {
         let running = self.alive();
-        if running && self.windows.iter().any(|window| window.site == site && window.main) {
-            self.selected = Some(site);
-            self.raise(site);
-            return Ok(());
-        }
         if !running {
             self.stop();
         }
         let before: Vec<String> = list_windows().into_iter().map(|found| found.id).collect();
         let mut command = Command::new(CHROME);
-        command.args(login_args(site, config)).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).process_group(0);
+        command.args(args).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).process_group(0);
         let mut spawned = command.spawn().map_err(|_| "browser did not start".to_string())?;
         if running {
             let deadline = Instant::now() + LAUNCHER_WAIT;
@@ -257,16 +279,43 @@ impl Browser {
         let deadline = Instant::now() + WINDOW_WAIT;
         while Instant::now() < deadline {
             if let Some(found) = list_windows().into_iter().find(|found| !before.contains(&found.id)) {
-                self.windows.push(Owned { id: found.id, site, main: true });
-                self.selected = Some(site);
-                self.raise(site);
-                self.drop_warm();
-                return Ok(());
+                return Ok(found.id);
             }
             thread::sleep(WINDOW_POLL);
         }
-        self.drop_warm();
         Err("the browser window did not open".to_string())
+    }
+
+    fn select(&mut self, site: Site, config: &Config) -> Result<(), String> {
+        self.refresh();
+        if self.alive() && self.windows.iter().any(|window| window.site == site && window.main) {
+            self.selected = Some(site);
+            self.raise(site);
+            return Ok(());
+        }
+        let opened = self.launch(login_args(site, config));
+        self.drop_warm();
+        self.windows.push(Owned { id: opened?, site, main: true, app: false });
+        self.selected = Some(site);
+        self.raise(site);
+        Ok(())
+    }
+
+    fn app(&mut self, site: Site, sign_in: &AppSignIn, silent: bool, config: &Config) -> Result<(), String> {
+        self.refresh();
+        if !self.alive() || !self.windows.iter().any(|window| window.site == site && window.main) {
+            return Err("the site window is not open".to_string());
+        }
+        for window in self.windows.iter().filter(|window| window.app) {
+            window_command("-c", &window.id);
+        }
+        self.windows.retain(|window| !window.app);
+        self.callback = None;
+        self.expected = Some(sign_in.state.clone());
+        let id = self.launch(app_args(sign_in, silent, config))?;
+        window_command("-a", &id);
+        self.windows.push(Owned { id, site, main: false, app: true });
+        Ok(())
     }
 
     fn close(&mut self, site: Site) {
@@ -287,6 +336,8 @@ impl Browser {
         self.windows.clear();
         self.warm.clear();
         self.selected = None;
+        self.expected = None;
+        self.callback = None;
         for name in ["SingletonLock", "SingletonSocket", "SingletonCookie"] {
             let _ = fs::remove_file(format!("{PROFILE}/{name}"));
         }
@@ -440,10 +491,10 @@ fn answer(request: Request, status: u16, body: &Value) {
     let _ = request.respond(Response::from_string(body.to_string()).with_status_code(status).with_header(header));
 }
 
-fn target(request: &mut Request) -> Option<Site> {
+fn target(request: &mut Request) -> Option<Target> {
     let mut text = String::new();
     request.as_reader().take(MAX_BODY).read_to_string(&mut text).ok()?;
-    serde_json::from_str::<Target>(&text).ok().map(|target| target.site)
+    serde_json::from_str::<Target>(&text).ok()
 }
 
 fn main() {
@@ -462,7 +513,7 @@ fn main() {
     let token: Arc<OnceLock<String>> = Arc::new(OnceLock::new());
     let warm = Arc::new(AtomicBool::new(false));
     let server = Server::http(("0.0.0.0", AGENT_PORT)).expect("bind agent port");
-    let mut browser = Browser { child: None, windows: Vec::new(), warm: Vec::new(), selected: None };
+    let mut browser = Browser { child: None, windows: Vec::new(), warm: Vec::new(), selected: None, expected: None, callback: None };
     if spare {
         warm.store(browser.warm_up(&config), Ordering::Relaxed);
         let (proxy, flag, slot) = (config.proxy.clone(), Arc::clone(&warm), Arc::clone(&token));
@@ -488,20 +539,24 @@ fn main() {
         let path = request.url().to_string();
         let method = request.method().clone();
         if method == Method::Get && path == "/state" {
-            let state = AgentState { chrome: browser.alive(), titles: browser.titles() };
+            let state = AgentState { chrome: browser.alive(), titles: browser.titles(), app: browser.app_callback() };
             answer(request, 200, &serde_json::to_value(state).expect("state"));
             continue;
         }
-        if method != Method::Post || !["/select", "/close", "/harvest"].contains(&path.as_str()) {
+        if method != Method::Post || !["/select", "/close", "/harvest", "/app"].contains(&path.as_str()) {
             answer(request, 404, &json!({ "error": "not found" }));
             continue;
         }
-        let Some(site) = target(&mut request) else {
+        let Some(Target { site, app, silent }) = target(&mut request) else {
             answer(request, 400, &json!({ "error": "bad request" }));
             continue;
         };
         let outcome = match path.as_str() {
             "/select" => browser.select(site, &config).map(|()| json!({ "ok": true })),
+            "/app" => match app.filter(AppSignIn::valid) {
+                Some(sign_in) => browser.app(site, &sign_in, silent, &config).map(|()| json!({ "ok": true })),
+                None => Err("bad request".to_string()),
+            },
             "/close" => {
                 browser.close(site);
                 Ok(json!({ "ok": true }))
@@ -533,6 +588,32 @@ mod tests {
                 assert!(!args.iter().any(|arg| arg.contains(banned)), "{banned}");
             }
         }
+    }
+
+    #[test]
+    fn the_app_sign_in_window_opens_only_the_fixed_okta_page_with_the_same_flags_as_a_login_window() {
+        let sign_in = AppSignIn { challenge: "c".repeat(43), state: "s".repeat(24) };
+        let login = login_args(Site::Immoscout, &config());
+        for silent in [false, true] {
+            let args = app_args(&sign_in, silent, &config());
+            assert_eq!(args[..args.len() - 1], login[..login.len() - 1]);
+            let page = args.last().unwrap();
+            assert!(page.starts_with("--app=https://login.immobilienscout24.de/oauth2/aus1227au6oBg6hGH417/v1/authorize?client_id=is24-android-de&"));
+            assert_eq!(page.ends_with("&prompt=none"), silent);
+            for banned in ["--no-sandbox", "--disable-setuid-sandbox", "--remote-debugging", "--enable-automation", "AutomationControlled", "--disable-web-security", "--user-agent"] {
+                assert!(!args.iter().any(|arg| arg.contains(banned)), "{banned}");
+            }
+        }
+    }
+
+    #[test]
+    fn chrome_stops_at_the_app_callback_because_the_policy_blocks_every_address_that_is_not_listed() {
+        let policy: Value = serde_json::from_str(include_str!("../../docker/browser/policy.json")).unwrap();
+        assert_eq!(policy["URLBlocklist"], json!(["*"]));
+        let allowed: Vec<&str> = policy["URLAllowlist"].as_array().unwrap().iter().filter_map(Value::as_str).collect();
+        assert!(allowed.contains(&"immobilienscout24.de"));
+        assert!(!allowed.iter().any(|entry| entry.contains("loginCallback") || entry.starts_with("immobilienscout24.de:")));
+        assert!(policy.get("AutoLaunchProtocolsFromOrigins").is_none());
     }
 
     #[test]
@@ -576,6 +657,8 @@ mod tests {
 
     #[test]
     fn the_window_list_is_parsed_with_titles_that_contain_spaces() {
+        let long = format!("0x5 0 h immobilienscout24.de:/loginCallback?code={}&state={}\n", "c".repeat(300), "s".repeat(24));
+        assert_eq!(parse_windows(&long)[0].title.len(), 372);
         let text = "0x00a00003  0 N/A Nachrichten | kleinanzeigen.de\n0x00a00010 -1 slot   \nbroken line\n0xzz 0 h t\n";
         assert_eq!(parse_windows(text), vec![
             Listed { id: "0x00a00003".into(), title: "Nachrichten | kleinanzeigen.de".into() },

@@ -1,4 +1,5 @@
 import { constantTimeEqual } from "./auth";
+import { newAppSecret, APP_CODE_PATTERN, APP_STATE_PATTERN, type Is24AppSecret } from "./is24SignIn";
 import { hashToken, newToken, TOKEN_PATTERN, type DurableStore, type LinkIndex, type LoginSite } from "./setup";
 
 export const TICKET_TTL_SECONDS = 1500;
@@ -28,6 +29,7 @@ export interface Ticket {
   expiresAt: number;
   state: TicketState;
   onward?: string;
+  app?: Is24AppSecret;
 }
 
 export interface TicketDeps {
@@ -42,6 +44,12 @@ export interface BrokerMessage {
   site: LoginSite | null;
   cookies?: unknown[];
   user_agent?: unknown;
+  app?: AppCallback;
+}
+
+export interface AppCallback {
+  code: string;
+  state: string;
 }
 
 export type Taken = { kind: "gone" } | { kind: "spent" } | { kind: "step"; step: TicketStep; ticket: Ticket };
@@ -67,6 +75,7 @@ export async function mintTicket(deps: TicketDeps, steps: TicketStep[], onward?:
   const ticket: Ticket = {
     steps, left: steps.map((step) => step.site), tries: {}, expiresAt: deps.now() + TICKET_TTL_SECONDS * 1000, state: "minted",
     ...(onward === undefined ? {} : { onward }),
+    ...(steps.some((step) => step.site === "immoscout") ? { app: newAppSecret() } : {}),
   };
   await deps.storage.put(`ticket:${hash}`, ticket);
   for (const step of steps) await deps.storage.put(`ticket-site:${step.site}`, hash);
@@ -134,11 +143,13 @@ export function parseBrokerMessage(body: Uint8Array): BrokerMessage | null {
     return null;
   }
   if (typeof data !== "object" || data === null || Array.isArray(data)) return null;
-  const { ticket, site, cookies, user_agent } = data as Record<string, unknown>;
+  const { ticket, site, cookies, user_agent, app_code, app_state } = data as Record<string, unknown>;
   if (typeof ticket !== "string" || !TOKEN_PATTERN.test(ticket)) return null;
   if (site !== undefined && (typeof site !== "string" || !(SITES as readonly string[]).includes(site))) return null;
   if (cookies !== undefined && !Array.isArray(cookies)) return null;
-  return { ticket, site: (site as LoginSite | undefined) ?? null, cookies: cookies as unknown[] | undefined, user_agent };
+  const app = typeof app_code === "string" && typeof app_state === "string" && APP_CODE_PATTERN.test(app_code) && APP_STATE_PATTERN.test(app_state)
+    ? { code: app_code, state: app_state } : undefined;
+  return { ticket, site: (site as LoginSite | undefined) ?? null, cookies: cookies as unknown[] | undefined, user_agent, ...(app ? { app } : {}) };
 }
 
 export async function verifiedBrokerMessage(

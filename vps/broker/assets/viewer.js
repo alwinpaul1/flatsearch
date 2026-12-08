@@ -84,7 +84,8 @@ function summary(view) {
     const row = document.createElement("li");
     const mark = document.createElement("span");
     mark.className = `mark ${step.state}`;
-    row.append(mark, `${step.name}: ${step.state === "not_started" || step.state === "signing_in" ? "not connected" : STATE_WORDS[step.state]}`);
+    const word = step.state === "not_started" || step.state === "signing_in" ? "not connected" : STATE_WORDS[step.state];
+    row.append(mark, `${step.name}: ${word}${step.state === "connected" && step.message ? ` (${step.message})` : ""}`);
     return row;
   }));
 }
