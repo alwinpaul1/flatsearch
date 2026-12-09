@@ -4,7 +4,21 @@ import type { JoinPageProps } from "./types";
 
 type Props = JoinPageProps;
 
-const { server, code, expires, commands, json, assets } = Astro.props;
+const { server, code, expiry, commands, assets } = Astro.props;
+
+const CLIENTS = [
+  { id: "claude-code", label: "Claude Code" },
+  { id: "claude-apps", label: "Claude app" },
+  { id: "codex", label: "Codex" },
+  { id: "agent", label: "Other agent" },
+  { id: "mcp-remote", label: "mcp-remote" },
+] as const;
+
+const STEPS = [
+  { title: "Add the server", body: "Copy your client's command" },
+  { title: "Sign in", body: "Enter a name" },
+  { title: "Connect your accounts", body: "Sign in to each site, or skip" },
+];
 ---
 <html lang="en">
   <head>
@@ -16,20 +30,95 @@ const { server, code, expires, commands, json, assets } = Astro.props;
     <link rel="stylesheet" href={`${assets}join.css`}>
   </head>
   <body>
-    <div id="root"></div>
-    <noscript>
-      <div class="nojs">
-        <h1>Add flatsearch to your AI agent</h1>
-        <p>Copy the command for your client.{expires === null ? "" : ` Invite valid until ${expires}.`}</p>
-        <JoinCommand heading="Claude Code" how="Run this, then /mcp." command={commands.claudeCode} />
-        <JoinCommand heading="Claude Desktop and claude.ai" how="Settings, Connectors, Add custom connector." command={server} />
-        <JoinCommand heading="Codex" how={`Run this. If no sign-in opens: ${commands.codexLogin}`} command={commands.codex} />
-        <JoinCommand heading="Any agent" how="Paste into your agent." command={commands.agent} />
-        <JoinCommand heading="mcp-remote" how="For local-only clients." command={commands.mcpRemote} />
-        <JoinCommand heading="Invite code" how="If asked." command={code} />
-      </div>
-    </noscript>
-    <script is:inline id="join-data" type="application/json" set:html={json}></script>
+    <div class="page">
+      <header class="head">
+        <div class="brand">
+          <svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M4 15 16 5l12 10"/>
+            <path d="M7.5 13v13h17V13"/>
+            <circle cx="15.25" cy="18.75" r="3.25"/>
+            <path d="m17.75 21.25 2.75 2.75"/>
+          </svg>
+          <b>flatsearch</b>
+        </div>
+        {expiry !== null && (
+          <p class="expiry">
+            <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 6v6h4.5"/></svg>
+            <span>{expiry.label}</span>
+            <span aria-hidden="true">·</span>
+            <time datetime={expiry.iso}>{expiry.date}</time>
+          </p>
+        )}
+      </header>
+
+      <main class="layout">
+        <div class="intro">
+          <h1>Add flatsearch to your AI agent</h1>
+          <p>Your agent searches rental flats on Kleinanzeigen, WG-Gesucht and ImmoScout24 and handles your messages there.</p>
+        </div>
+
+        <section class="card" aria-labelledby="clients-title">
+          <h2 id="clients-title" class="card-title">Choose your client</h2>
+          <div class="clients" data-tabs>
+            <div class="tabs" role="tablist" aria-label="MCP client" hidden>
+              {CLIENTS.map((client, index) => (
+                <button type="button" role="tab" id={`tab-${client.id}`} aria-controls={`panel-${client.id}`} aria-selected={index === 0 ? "true" : "false"} tabindex={index === 0 ? 0 : -1}>{client.label}</button>
+              ))}
+            </div>
+            <section class="panel" id="panel-claude-code" aria-labelledby="name-claude-code">
+              <h3 id="name-claude-code">Claude Code</h3>
+              <JoinCommand shell name="the Claude Code command" value={commands.claudeCode} />
+              <p class="hint">Then run <code>/mcp</code></p>
+            </section>
+            <section class="panel" id="panel-claude-apps" aria-labelledby="name-claude-apps">
+              <h3 id="name-claude-apps">Claude app</h3>
+              <p class="hint">Settings &gt; Connectors &gt; Add custom connector</p>
+              <JoinCommand name="the server address" value={server} />
+            </section>
+            <section class="panel" id="panel-codex" aria-labelledby="name-codex">
+              <h3 id="name-codex">Codex</h3>
+              <JoinCommand shell name="the Codex command" value={commands.codex} />
+              <p class="hint">If no sign-in opens</p>
+              <JoinCommand shell name="the Codex sign-in command" value={commands.codexLogin} />
+            </section>
+            <section class="panel" id="panel-agent" aria-labelledby="name-agent">
+              <h3 id="name-agent">Other agent</h3>
+              <p class="hint">Paste into your agent</p>
+              <JoinCommand name="the message for your agent" value={commands.agent} />
+            </section>
+            <section class="panel" id="panel-mcp-remote" aria-labelledby="name-mcp-remote">
+              <h3 id="name-mcp-remote">mcp-remote</h3>
+              <p class="hint">For local-only clients</p>
+              <JoinCommand shell name="the mcp-remote command" value={commands.mcpRemote} />
+            </section>
+          </div>
+          <div class="invite">
+            <div class="invite-head">
+              <h2>Invite code</h2>
+              <span>Only if the sign-in page asks</span>
+            </div>
+            <JoinCommand name="the invite code" value={code} />
+            <p class="private">
+              <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="18" height="11" x="3" y="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+              Keep the address and code private
+            </p>
+          </div>
+        </section>
+
+        <ol class="steps" aria-label="Steps">
+          {STEPS.map((step, index) => (
+            <li>
+              <span class="step-mark" aria-hidden="true"><span class="step-number">{index + 1}</span></span>
+              <div class="step-text">
+                <h2>{step.title}</h2>
+                <p>{step.body}</p>
+              </div>
+            </li>
+          ))}
+        </ol>
+      </main>
+    </div>
+    <p id="copy-status" class="sr-only" role="status" aria-live="polite"></p>
     <script is:inline type="module" src={`${assets}join.js`}></script>
   </body>
 </html>

@@ -38,8 +38,7 @@ export interface SignInPageProps {
 export interface JoinPageProps {
   server: string;
   code: string;
-  expires: string | null;
+  expiry: { iso: string; label: string; date: string } | null;
   commands: { claudeCode: string; codex: string; codexLogin: string; mcpRemote: string; agent: string };
-  json: string;
   assets: string;
 }

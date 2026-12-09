@@ -33,7 +33,7 @@ One server covers all three major German rental sites, including messaging with 
 
 - The pages are server-rendered HTML from the Cloudflare Worker in `worker/`. Their markup is in Astro components in `worker/pages/`, and `src/setup.ts` and `src/oauth.ts` render them per request.
 - The setup and sign-in pages handle session tokens and passwords, so they run no JavaScript, load no external assets and send a strict hash-based CSP. This is a standing project rule in CLAUDE.md.
-- The join page handles no token or password. It is a React app that the Worker serves from its own origin, with no external asset.
+- The join page handles no token or password. The Worker renders it per request and serves its one script and one stylesheet from its own origin, with no external asset.
 - The pages must work in in-app browsers, including Telegram's and the one an MCP client opens.
 - The pages are in English only, although the rental sites are German.
 - The pages follow the system light or dark setting through `prefers-color-scheme`. Both modes are required states.

@@ -7,6 +7,7 @@ import { expect, test } from "vitest";
 
 import type { SetupView } from "../pages/types";
 import { renderJoinPage, renderOutcomePage, renderSetupPage, renderSignInPage, STYLE } from "../src/generated/pages.mjs";
+import { TOKENS } from "../pages/tokens";
 import { page } from "../src/setup";
 
 const WORKER = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -87,15 +88,48 @@ test("a hostile value is escaped in the text and in the attributes of the setup,
   expect(decodeHTML(/<a class="quiet" href="([^"]*)"/.exec(outcome)?.[1] ?? "")).toBe(HOSTILE);
 });
 
-test("the join page from Astro keeps its two scripts, its stylesheet link and escaped fallback commands", async () => {
+test("the join page from Astro renders every command without script, loads only its own stylesheet and script, and escapes hostile values", async () => {
   const commands = { claudeCode: HOSTILE, codex: HOSTILE, codexLogin: HOSTILE, mcpRemote: HOSTILE, agent: HOSTILE };
-  const html = await renderJoinPage({ server: HOSTILE, code: HOSTILE, expires: HOSTILE, commands, json: "{\"a\":1}", assets: "/join/assets/" });
-  expect(html).toContain(`<script id="join-data" type="application/json">{"a":1}</script><script type="module" src="/join/assets/join.js"></script></body></html>`);
+  const html = await renderJoinPage({ server: HOSTILE, code: HOSTILE, expiry: { iso: HOSTILE, label: HOSTILE, date: HOSTILE }, commands, assets: "/join/assets/" });
+  expect(html.startsWith("<!DOCTYPE html><html lang=\"en\"><head>")).toBe(true);
+  expect(html).toContain(`<script type="module" src="/join/assets/join.js"></script></body></html>`);
   expect(html).toContain(`<link rel="stylesheet" href="/join/assets/join.css">`);
-  expect(html.match(/<script/g)).toHaveLength(2);
-  expect(html.match(/<link/g)).toHaveLength(1);
-  expect(html.match(/<pre>/g)).toHaveLength(6);
-  expect(html).not.toMatch(/<img|<style|<astro-|data-astro|<script>|<[a-z][^<>]*\s(?:style|on[a-z]+)=/i);
+  const bare = withoutAttributeValues(html);
+  expect(bare.match(/<script/g)).toHaveLength(1);
+  expect(bare.match(/<link/g)).toHaveLength(1);
+  expect(html.match(/<code data-copy-text>&quot;&gt;&lt;img src=x onerror=alert\(1\)&gt;/g)).toHaveLength(7);
+  expect(bare).not.toMatch(/<img|<style|<iframe|<object|<embed|<astro-|data-astro|<script>|<[a-z][^<>]*\s(?:style|on[a-z]+)=|javascript:/i);
+  expect(bare.match(/<[a-z][^<>]*\ssrc=/g)).toHaveLength(1);
+  expect(html).not.toMatch(/(?:src|href)="(?!\/join\/assets\/join\.(?:js|css)")/);
+  for (const value of html.match(/="[^"]*"/g) ?? []) expect(value.slice(2, -1)).not.toContain('"');
+  expect(html.match(/role="tab"/g)).toHaveLength(5);
+  expect(html.match(/<section class="panel"/g)).toHaveLength(5);
+  expect(html).not.toMatch(/<section class="panel"[^>]*hidden/);
+  expect(html).toMatch(/<div class="tabs" role="tablist" aria-label="MCP client" hidden>/);
+  expect(html.match(/<button class="copy" type="button" data-copy="[^"]*" aria-label="[^"]*" hidden>/g)).toHaveLength(7);
+  expect(html).toContain(`<p id="copy-status" class="sr-only" role="status" aria-live="polite"></p>`);
+  const without = await renderJoinPage({ server: "s", code: "c", expiry: null, commands, assets: "/join/assets/" });
+  expect(without).not.toMatch(/<time|class="expiry"/);
+});
+
+test("the join script and stylesheet are plain same-origin files with no framework, network call or inline injection", () => {
+  const script = readFileSync(join(WORKER, "web", "join", "src", "join.ts"), "utf8");
+  expect(script).not.toMatch(/react|innerHTML|outerHTML|insertAdjacentHTML|document\.write|eval\(|new Function|fetch\(|XMLHttpRequest|\.style\b|https?:\/\//i);
+  expect(script.match(/^import .*$/gm)).toEqual([`import "./join.css";`]);
+  const css = readFileSync(join(WORKER, "web", "join", "src", "join.css"), "utf8");
+  expect(css).not.toMatch(/@import|https?:\/\/|gradient|backdrop-filter/);
+  expect([...css.matchAll(/url\(([^)]*)\)/g)].map((match) => match[1])).toEqual([
+    "/join/fonts/instrument-sans-latin-wght-normal.woff2", "/join/fonts/instrument-sans-latin-ext-wght-normal.woff2",
+  ]);
+  expect(readdirSync(join(WORKER, "web", "join")).filter((name) => !["dist", "public", "src", "tsconfig.json"].includes(name))).toEqual([]);
+});
+
+test("every page stylesheet carries the same colour tokens for light and dark", () => {
+  expect(TOKENS).toContain("@media (prefers-color-scheme:dark){:root{");
+  expect(STYLE).toContain(TOKENS);
+  expect(readFileSync(join(WORKER, "web", "join", "src", "join.css"), "utf8")).toContain(TOKENS);
+  expect(readFileSync(join(WORKER, "..", "vps", "broker", "assets", "viewer.css"), "utf8")).toContain(TOKENS);
+  expect(STYLE).not.toMatch(/gradient|backdrop-filter/);
 });
 
 test("the Astro sources declare no style, script or client directive outside the two allowed places", () => {
@@ -103,14 +137,13 @@ test("the Astro sources declare no style, script or client directive outside the
   expect(files.length).toBeGreaterThan(10);
   for (const name of files) {
     const source = readFileSync(join(WORKER, "pages", name), "utf8");
-    expect(source, name).not.toMatch(/client:|define:vars|transition:|\sstyle=|<link(?! rel="stylesheet" href=\{`\$\{assets\}join\.css`\}>)/);
+    expect(source, name).not.toMatch(/client:|define:vars|transition:|set:text|\sstyle=|<link(?! rel="stylesheet" href=\{`\$\{assets\}join\.css`\}>)/);
     expect(source.match(/<style/g) ?? [], name).toEqual(name === "Layout.astro" ? ["<style"] : []);
-    expect(source.match(/<script/g) ?? [], name).toEqual(name === "JoinPage.astro" ? ["<script", "<script"] : []);
+    expect(source.match(/<script/g) ?? [], name).toEqual(name === "JoinPage.astro" ? ["<script"] : []);
+    expect(source.match(/set:html/g) ?? [], name).toEqual(name === "Layout.astro" ? ["set:html"] : []);
   }
   expect(readFileSync(join(WORKER, "pages", "Layout.astro"), "utf8")).toContain("<style is:inline set:html={STYLE}></style>");
-  const join_ = readFileSync(join(WORKER, "pages", "JoinPage.astro"), "utf8");
-  expect(join_).toContain(`<script is:inline id="join-data" type="application/json" set:html={json}></script>`);
-  expect(join_).toContain("<script is:inline type=\"module\" src={`${assets}join.js`}></script>");
+  expect(readFileSync(join(WORKER, "pages", "JoinPage.astro"), "utf8")).toContain("<script is:inline type=\"module\" src={`${assets}join.js`}></script>");
 });
 
 test("the compiled pages bundle is self-contained and names no local path", () => {

@@ -4,14 +4,14 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "npm run build:pages && wrangler dev",
+    "dev": "npm run build:pages && npm run build:join && wrangler dev",
     "build:pages": "node scripts/build-pages.mjs",
-    "build:join": "npm --prefix web/join ci && npm --prefix web/join run build",
+    "build:join": "node scripts/build-join.mjs",
     "deploy": "npm run build:pages && npm run build:join && wrangler deploy",
     "migrate": "wrangler d1 migrations apply flatsearch-db --remote",
     "keys": "node scripts/keys.mjs",
     "test": "vitest run",
-    "typecheck": "npm run build:pages && tsc --noEmit"
+    "typecheck": "npm run build:pages && tsc --noEmit && tsc --noEmit -p web/join"
   },
   "dependencies": {
     "@modelcontextprotocol/server": "^2.4.0",

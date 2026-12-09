@@ -267,24 +267,43 @@ export const agentPrompt = (server: string): string =>
   + `Claude Code: claude mcp add --transport http flatsearch ${server} . Codex: codex mcp add flatsearch --url ${server} . `
   + "Then start the sign-in and tell me when it is connected.";
 
+export interface JoinExpiry {
+  iso: string;
+  label: string;
+  date: string;
+}
+
 export interface JoinData {
   server: string;
   code: string;
-  expires: string | null;
+  expiry: JoinExpiry | null;
   commands: { claudeCode: string; codex: string; codexLogin: string; mcpRemote: string; agent: string };
 }
 
 export const JOIN_ASSETS = `${JOIN_PREFIX}assets/`;
-export const JOIN_CSP = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'none'; "
+export const JOIN_CSP = "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; connect-src 'none'; "
   + "base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
-const JSON_BREAKERS: Record<string, string> = { "<": "\\u003c", ">": "\\u003e", "&": "\\u0026", "\u2028": "\\u2028", "\u2029": "\\u2029" };
+const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+const DAY_SECONDS = 86_400;
 
-export const scriptJson = (value: unknown): string => JSON.stringify(value).replace(/[<>&\u2028\u2029]/g, (c) => JSON_BREAKERS[c]);
+export function joinExpiry(expires: number, now: number): JoinExpiry {
+  const end = new Date(expires * 1000);
+  const days = Math.floor(expires / DAY_SECONDS) - Math.floor(now / DAY_SECONDS);
+  let label: string;
+  if (days <= 0) label = "Expires today";
+  else if (days === 1) label = "Expires tomorrow";
+  else label = `Expires in ${days} days`;
+  return {
+    iso: end.toISOString().slice(0, 10),
+    label,
+    date: `${end.getUTCDate()} ${MONTHS[end.getUTCMonth()]} ${end.getUTCFullYear()}`,
+  };
+}
 
-export const joinData = (server: string, code: string, expires: number | null): JoinData => ({
+export const joinData = (server: string, code: string, expires: number | null, now: number): JoinData => ({
   server,
   code,
-  expires: expires === null ? null : new Date(expires * 1000).toISOString().slice(0, 10),
+  expiry: expires === null ? null : joinExpiry(expires, now),
   commands: {
     claudeCode: `claude mcp add --transport http flatsearch ${server}`,
     codex: `codex mcp add flatsearch --url ${server}`,
@@ -295,9 +314,9 @@ export const joinData = (server: string, code: string, expires: number | null): 
 });
 
 export async function joinPage(data: JoinData): Promise<Response> {
-  return new Response(await renderJoinPage({ ...data, json: scriptJson(data), assets: JOIN_ASSETS }), {
+  return new Response(await renderJoinPage({ ...data, assets: JOIN_ASSETS }), {
     headers: {
-      ...SECURITY_HEADERS, "Content-Type": "text/html; charset=utf-8", "Content-Security-Policy": JOIN_CSP,
+      ...SECURITY_HEADERS, "Content-Security-Policy": JOIN_CSP, "Content-Type": "text/html; charset=utf-8",
     },
   });
 }
@@ -323,7 +342,7 @@ export async function join(request: Request, url: URL, ctx: OAuthContext): Promi
     if (await ctx.guard.fail(ctx.client, ctx.env.AUTH_FAILURES)) console.warn(`blocked ${ctx.client} after repeated invalid invite links`);
     return refusal(404, heading, INVALID_LINK);
   }
-  const response = await joinPage(joinData(`${ctx.origin}${INVITE_ROUTE_PREFIX}${code}`, code, invite.expires));
+  const response = await joinPage(joinData(`${ctx.origin}${INVITE_ROUTE_PREFIX}${code}`, code, invite.expires, now));
   const maxAge = invite.expires === null ? INVITE_COOKIE_SECONDS : Math.min(INVITE_COOKIE_SECONDS, invite.expires - now);
   response.headers.append("Set-Cookie", inviteCookie(code, maxAge));
   return response;

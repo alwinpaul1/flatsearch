@@ -172,7 +172,7 @@ Take every distance and travel time from these two tools. A straight line betwee
 1. You sign in on the website, with Google or Apple if you use them. This gives the inbox and replies.
 2. The window then opens ImmoScout24's own sign-in address for its Android app. If ImmoScout24 already knows you from stage 1, it answers at once and you see nothing. Otherwise its sign-in page appears and you sign in once more with your email and password. This gives the app's access and refresh tokens, which `contact_listing` needs. Press Skip, or wait 90 seconds, to keep the inbox and replies only.
 
-The app sign-in ends on an address that only the Android app can open, so the browser stops there and shows that address as the window title. The sign-in service reads the one-time code from that title, the same way it reads every other title, and the Worker exchanges it with a PKCE verifier that never leaves the Worker. Stage 2 was tested with ImmoScout24's real "not signed in" answer and with mocked codes. No real account has gone through it yet, so whether a Google sign-in on the website carries over to the app sign-in is not confirmed.
+The app sign-in ends on an address that only the Android app can open, so the browser stops there and shows that address as the window title. The sign-in service reads the one-time code from that title, the same way it reads every other title, and the Worker exchanges it with a PKCE verifier that never leaves the Worker. Stage 2 was tested with ImmoScout24's real "not signed in" answer, with the real Google and Apple sign-in pages it leads to, and with mocked codes. No real account has gone through it yet, so a finished Google or Apple app sign-in is not confirmed.
 
 Below the browser button the page offers two more ways to connect, and you can use all of them.
 
@@ -242,7 +242,7 @@ npm run migrate      # creates the tables in D1
 npm run deploy       # builds the pages and the join page, then prints the Worker URL
 ```
 
-`npm run deploy` first runs `npm run build:pages`, which compiles the Astro page components in `pages/` to `src/generated/pages.mjs`. The Worker imports that file, and `npm test`, `npm run typecheck` and `npm run dev` build it too. It then runs `npm run build:join`, which installs and bundles the join page in `web/join/` to `web/join/dist/`. The `assets` entry in `wrangler.jsonc` uploads that folder, and the Worker serves it at `/join/assets/*`. If you call `npx wrangler deploy` yourself, run `npm run build:pages` and `npm run build:join` before it.
+`npm run deploy` first runs `npm run build:pages`, which compiles the Astro page components in `pages/` to `src/generated/pages.mjs`. The Worker imports that file, and `npm test`, `npm run typecheck` and `npm run dev` build it too. It then runs `npm run build:join`, which writes the join page's script and stylesheet from `web/join/src/` to `web/join/dist/` and copies its fonts and `_headers`. The `assets` entry in `wrangler.jsonc` uploads that folder, and the Worker serves it at `/join/assets/*`. If you call `npx wrangler deploy` yourself, run `npm run build:pages` and `npm run build:join` before it.
 
 | Variable in `wrangler.jsonc` | Default | Purpose |
 | --- | --- | --- |
@@ -359,7 +359,7 @@ Kleinanzeigen, WG-Gesucht and ImmoScout24 offer no public API, and their terms r
 cd worker && npm test && npm run typecheck
 ```
 
-The join page is a React app in `worker/web/join/` with beUI components from the `@beui` shadcn registry. Run `npm run dev` there to work on it against the sample data in its `index.html`, and `npm run build:join` in `worker/` to bundle it. Add a beUI component with `npx shadcn@latest add @beui/<name>` in that folder.
+The join page is the Astro component `worker/pages/JoinPage.astro`. Its tabs and Copy buttons come from `worker/web/join/src/join.ts` and its styles from `worker/web/join/src/join.css`, with no framework. Run `npm run build:join` in `worker/` after you change one of the two, and `npm run dev` to see the page.
 
 The parser tests run offline against trimmed pages in `worker/test/fixtures`. Placeholders replace the personal names, phone numbers and email addresses in those pages.
 
@@ -369,8 +369,8 @@ Files in `worker/`:
 - `src/kleinanzeigen.ts`, `src/kaApi.ts`, `src/wggesucht.ts` and `src/immoscout.ts` build URLs, fetch and parse. `src/sites.ts` registers them.
 - `src/commute.ts` does the travel-time lookups.
 - `src/accounts.ts`, `src/accountSites.ts` and `src/accountTools.ts` handle inboxes, conversations and sending. `src/setup.ts` is the setup page logic, and the markup of every page is in the Astro components in `pages/`. Run `npm run build:pages` after you change one. `src/setup.ts` also holds the page headers and CSP, `src/is24SignIn.ts` is the ImmoScout24 email sign-in and the PKCE helpers of the browser's app sign-in, and `src/vault.ts` seals sessions.
-- `src/oauth.ts` handles invites, the sign-in page, the join page shell and OAuth tokens.
-- `web/join/` is the join page app. `src/App.tsx` is the page, `src/components/motion/` holds the beUI components and `public/_headers` sets the headers of the bundled files.
+- `src/oauth.ts` handles invites, the sign-in page, the join page and OAuth tokens.
+- `web/join/` holds the join page's static files. `src/join.ts` is its script, `src/join.css` its stylesheet, and `public/` holds the fonts and `_headers`, which sets the headers of those files. `scripts/build-join.mjs` builds them.
 - `src/auth.ts`, `src/guard.ts`, `src/throttle.ts` and `src/web.ts` check keys and requests, throttle failed sign-ins and pace the site sessions.
 - `src/diagnostic.ts` holds the checks behind the `diagnostic_*` tools, which `src/accountTools.ts` registers.
 - `src/loginTicket.ts` holds the login tickets and the signed messages of the sign-in browser.
