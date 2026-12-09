@@ -1,0 +1,8 @@
+---
+interface Props {
+  optional: boolean;
+}
+
+const { optional } = Astro.props;
+---
+{optional && <form class="skip" method="post"><button class="quiet" type="submit" name="skip" value="1">Skip for now</button></form>}

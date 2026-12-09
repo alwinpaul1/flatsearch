@@ -1,0 +1,35 @@
+---
+import JoinCommand from "./JoinCommand.astro";
+import type { JoinPageProps } from "./types";
+
+type Props = JoinPageProps;
+
+const { server, code, expires, commands, json, assets } = Astro.props;
+---
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width,initial-scale=1">
+    <meta name="robots" content="noindex">
+    <meta name="color-scheme" content="light dark">
+    <title>Join flatsearch</title>
+    <link rel="stylesheet" href={`${assets}join.css`}>
+  </head>
+  <body>
+    <div id="root"></div>
+    <noscript>
+      <div class="nojs">
+        <h1>Add flatsearch to your AI agent</h1>
+        <p>Copy the command for your client.{expires === null ? "" : ` Invite valid until ${expires}.`}</p>
+        <JoinCommand heading="Claude Code" how="Run this, then /mcp." command={commands.claudeCode} />
+        <JoinCommand heading="Claude Desktop and claude.ai" how="Settings, Connectors, Add custom connector." command={server} />
+        <JoinCommand heading="Codex" how={`Run this. If no sign-in opens: ${commands.codexLogin}`} command={commands.codex} />
+        <JoinCommand heading="Any agent" how="Paste into your agent." command={commands.agent} />
+        <JoinCommand heading="mcp-remote" how="For local-only clients." command={commands.mcpRemote} />
+        <JoinCommand heading="Invite code" how="If asked." command={code} />
+      </div>
+    </noscript>
+    <script is:inline id="join-data" type="application/json" set:html={json}></script>
+    <script is:inline type="module" src={`${assets}join.js`}></script>
+  </body>
+</html>

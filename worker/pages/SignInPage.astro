@@ -1,0 +1,32 @@
+---
+import Layout from "./Layout.astro";
+import Notice from "./Notice.astro";
+import Top from "./Top.astro";
+import type { SignInPageProps } from "./types";
+
+type Props = SignInPageProps;
+
+const { title, clientName, returnPlace, error, name, invited, action, hidden, maxName } = Astro.props;
+---
+<Layout title={title}>
+  <Top />
+  <h1>{invited ? "Choose a name to sign in" : "Sign in with an invite code"}</h1>
+  <p class="lead">{clientName ? <b>{clientName}</b> : "Your MCP client"} wants to use flatsearch. After you sign in, this page sends you back to {returnPlace}.</p>
+  <Notice error={error} />
+  <form method="post" action={action}>
+    {hidden.map(([field, value]) => <input type="hidden" name={field} value={value}>)}
+    <div class="field">
+      <label for="name">Your name<span class="hint">Letters and digits. It becomes your account label</span></label>
+      <input id="name" name="name" type="text" required maxlength={maxName} autocomplete="nickname" autocapitalize="none" spellcheck="false" value={name}>
+    </div>
+    {invited ? (
+      <div class="field invited"><span class="dot" aria-hidden="true"></span>Your invite link is accepted. You do not need a code.</div>
+    ) : (
+      <div class="field">
+        <label for="invite_code">Invite code<span class="hint">From the person who runs this server</span></label>
+        <input id="invite_code" name="invite_code" type="text" required maxlength="64" autocomplete="off" autocapitalize="none" spellcheck="false">
+      </div>
+    )}
+    <button type="submit">Continue</button>
+  </form>
+</Layout>

@@ -1,0 +1,25 @@
+---
+import Notice from "../Notice.astro";
+import { LOGIN_HOSTS, TITLES } from "../sites";
+import Top from "../Top.astro";
+import type { SiteName } from "../../src/sites";
+import FileField from "./FileField.astro";
+
+interface Props {
+  site: SiteName;
+  error: string;
+  optional: boolean;
+  step: string;
+}
+
+const { site, error, optional, step } = Astro.props;
+---
+<Top />
+<h1>{TITLES[site]}</h1>
+{optional && <p class="lead">{step}{step ? ". " : ""}Optional. To read and send messages, sign in on {LOGIN_HOSTS[site]} in this browser, export its cookies with the EditThisCookie (V3) extension and upload the file. To do it later, skip this step and ask your assistant for account_login.</p>}
+<Notice error={error} />
+<form method="post" enctype="multipart/form-data">
+  <FileField />
+  <button type="submit">Connect</button>
+  {optional && <button class="quiet" type="submit" name="skip" value="1" formnovalidate>Skip for now</button>}
+</form>

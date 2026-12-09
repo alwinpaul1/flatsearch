@@ -215,7 +215,7 @@ test("the sign-in page is strict: hash CSP, no script, no external asset, both c
   expect(response.headers.get("Cache-Control")).toBe("no-store");
   expect(response.headers.get("Referrer-Policy")).toBe("no-referrer");
   expect(html).not.toMatch(/<script|<img|<link|\ssrc=|type="password"/i);
-  expect(html).toContain("&#60;script&#62;alert(1)");
+  expect(html).toContain("&lt;script&gt;alert(1)");
   expect(html).toContain("prefers-color-scheme:dark");
   expect(html).toContain('name="invite_code"');
   expect(html).toContain('name="name"');
@@ -641,6 +641,26 @@ test("the finish step expires and ends with the label", async () => {
   expect((await s.send("/authorize/finish/short")).status).toBe(400);
 });
 
+test("hostile client, state and name values are escaped on the sign-in page", async () => {
+  const s = setup();
+  const hostile = `x"><img src=x onerror=alert(1)></b><script>alert(2)</script>'&`;
+  const { body: client } = await s.register([REDIRECT], hostile);
+  const response = await s.submit(s.query(client.client_id, s.pkce().challenge, { state: hostile }), hostile, "fsi_nope");
+  expect(response.status).toBe(403);
+  const html = await response.text();
+  const escaped = "x&quot;&gt;&lt;img src=x onerror=alert(1)&gt;&lt;/b&gt;&lt;script&gt;alert(2)&lt;/script&gt;&#39;&amp;";
+  expect(html).toContain(`<b>${escaped}</b> wants to use flatsearch`);
+  const inert = html.replace(/="[^"]*"/g, '=""');
+  expect(inert).not.toMatch(/<script|<img|<link|<[a-z][^<>]*\s(?:src|style|on[a-z]+)=/i);
+  expect(inert.match(/<input/g)).toHaveLength(8);
+  for (const field of [/name="state" value="([^"]*)"/, /id="name"[^>]* value="([^"]*)"/]) {
+    const value = field.exec(html)?.[1] as string;
+    expect(value).toContain("x&quot;>");
+    expect(value.replace(/&quot;/g, '"').replace(/&amp;/g, "&")).toBe(hostile);
+  }
+  expect(response.headers.get("Content-Security-Policy")).toMatch(/^default-src 'none'; style-src 'sha256-[A-Za-z0-9+/=]+'; font-src 'self'; form-action 'self' http:\/\/localhost:53124; base-uri 'none'; frame-ancestors 'none'$/);
+});
+
 const inviteCookieOf = (response: Response) => (response.headers.get("Set-Cookie") ?? "").split(";")[0];
 
 test("a join link shows how to add the server and stores the invite in a cookie without using it", async () => {
@@ -687,18 +707,16 @@ test("a join link shows how to add the server and stores the invite in a cookie 
   expect((await (await s.send(`/join/${s.addInvite({ maxUses: null })}`)).text())).not.toContain("valid until");
 });
 
-test("the data embedded in the join page cannot close its script tag", () => {
+test("the data embedded in the join page cannot close its script tag", async () => {
   const hostile = joinData("https://x.example/mcp/i/</script><script>alert(1)</script><!--&\u2028", "fsi_code", null);
   const text = scriptJson(hostile);
   expect(text).not.toMatch(/[<>&\u2028\u2029]/);
   expect(text).toContain("\\u003c/script\\u003e");
   expect(JSON.parse(text)).toEqual(hostile);
-  const html = joinPage(hostile);
-  return html.text().then((body) => {
-    expect(body.match(/<script/g)).toHaveLength(2);
-    expect(body.match(/<\/script>/g)).toHaveLength(2);
-    expect(body).not.toContain("<script>alert");
-  });
+  const body = await (await joinPage(hostile)).text();
+  expect(body.match(/<script/g)).toHaveLength(2);
+  expect(body.match(/<\/script>/g)).toHaveLength(2);
+  expect(body).not.toContain("<script>alert");
 });
 
 test("a join link that is malformed, unknown, used up, expired or revoked shows an error and sets no cookie", async () => {

@@ -11,5 +11,5 @@
     "skipLibCheck": true,
     "noEmit": true
   },
-  "include": ["src", "test"]
+  "include": ["src", "test", "pages", "scripts/build-pages.d.mts", "vitest.config.ts"]
 }

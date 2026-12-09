@@ -14,7 +14,18 @@ There is no local server. The Python version was deleted on 2026-11-28. Commit d
 
 The repo has no `.mcp.json`. The owner's key is in the Keychain entry `flatsearch-mcp-key`. A client config should read it with a `headersHelper`, because an `${FLATSEARCH_MCP_KEY}` header failed when Claude Code was launched outside an interactive zsh: `~/.zshrc` never ran and the firewall answered 403.
 
-Run the tests with `cd worker && npm test` (vitest, 309 passing) and `npm run typecheck`. Test fixtures are in `worker/test/fixtures`.
+Run the tests with `cd worker && npm test` (vitest, 315 passing) and `npm run typecheck`. Both build the page bundle first. Test fixtures are in `worker/test/fixtures`.
+
+## Page markup
+
+The markup of every web page is in Astro components in `worker/pages/`. The Worker still renders each page per request with its live data, and Astro is not the Worker entrypoint.
+
+- `SetupPage.astro` and `pages/setup/*.astro` are the `/account/<token>` pages. `OutcomePage.astro` is every outcome, refusal, 404 and expired page. `SignInPage.astro` is `/authorize`. `JoinPage.astro` is the join page shell with its `<noscript>` fallback. `Layout.astro` holds the document head, and `pages/style.ts` holds `STYLE`, all CSS of the pages without JavaScript.
+- `npm run build:pages` (`worker/scripts/build-pages.mjs`) compiles the components with `@astrojs/vite-plugin-astro` and bundles them with `createRenderer()` from `@astrojs/runtime` into `worker/src/generated/pages.mjs`. That file is git-ignored and has no imports. `worker/pages/index.ts` is its entry and exports one render function per page (`renderSetupPage`, `renderOutcomePage`, `renderSignInPage`, `renderJoinPage`) and `STYLE`. `npm test`, `npm run typecheck`, `npm run dev` and `npm run deploy` run the build first. A bare `npx wrangler dev` or `npx wrangler deploy` uses the file as it is, so run `npm run build:pages` after you change a component.
+- `worker/src/setup.ts` and `worker/src/oauth.ts` keep all logic, status codes, headers and the CSP. They pass plain values as props, and `worker/pages/types.ts` types those props. `tsc` does not check the `.astro` files themselves.
+- Astro escapes every `{value}`. It escapes `&` and `"` in an attribute value and leaves `<`, `>` and `'` as they are there, which is safe inside the double quotes it always writes. Never use `set:html` with a value that a user or another site controls. The only two uses are `STYLE` in `Layout.astro` and the join data, which `scriptJson` has already escaped.
+- The pages without JavaScript must stay that way in Astro. Do not add a `<style>` or `<script>` block, a `client:*` directive, a framework component, a `style=` attribute or an imported stylesheet to a component: any of them makes Astro emit a script, a scoped class or a second style block that the hash-based CSP refuses. The one `<style is:inline set:html={STYLE}>` in `Layout.astro` must emit `STYLE` byte for byte, because `page()` in `setup.ts` computes the `style-src` hash from the same string. `JoinPage.astro` holds the only two `<script is:inline>` tags. `worker/test/pages.test.ts` checks all of this on the sources and on the rendered output.
+- The join card stays a React app that mounts on `#root` from its own Vite bundle. An Astro island would need Astro's inline hydration script, which the join page's `script-src 'self'` refuses.
 
 ## Tools
 
@@ -165,7 +176,7 @@ The Worker calls three Transitous endpoints: `/api/v1/geocode`, `/api/v5/plan` a
 
 Deploy the Worker from the VPS, not from the Mac. `worker/wrangler.jsonc` is git-ignored and holds the real host, ids and vars.
 
-1. Run `npm run build:join` in `worker/` on the Mac, so `worker/web/join/dist/` holds the join page bundle. `wrangler deploy` uploads that folder as static assets and fails when it is missing. Then rsync `worker/` to `/tmp/fs-deploy/` on `openclaw-vps`, excluding `node_modules` and `.wrangler`. The `node_modules` exclude also drops `web/join/node_modules`, and `web/join/dist` must go along.
+1. Run `npm run build:pages` and `npm run build:join` in `worker/` on the Mac, so `worker/src/generated/pages.mjs` holds the compiled pages and `worker/web/join/dist/` holds the join page bundle. The Worker does not bundle without `pages.mjs`, and the rsync carries it to the VPS. `wrangler deploy` uploads that folder as static assets and fails when it is missing. Then rsync `worker/` to `/tmp/fs-deploy/` on `openclaw-vps`, excluding `node_modules` and `.wrangler`. The `node_modules` exclude also drops `web/join/node_modules`, and `web/join/dist` must go along.
 2. On the VPS, source `CLOUDFLARE_EMAIL`, `CLOUDFLARE_API_KEY` and `CLOUDFLARE_ACCOUNT_ID` from `/root/.hermes/.env`. Run `npm ci` if `node_modules` is missing, then `npx wrangler deploy`.
 3. Set secrets with `wrangler secret put`, never in the repo. `ACCOUNT_ENC_KEY` is set. Changing it makes every stored session unreadable, and the owner must reconnect each site.
 

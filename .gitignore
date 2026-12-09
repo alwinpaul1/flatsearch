@@ -7,3 +7,4 @@ worker/web/join/dist/
 worker/.wrangler/
 worker/wrangler.jsonc
 worker/.dev.vars
+worker/src/generated/pages.mjs

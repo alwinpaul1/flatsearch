@@ -1,0 +1,18 @@
+---
+import Layout from "./Layout.astro";
+import Top from "./Top.astro";
+import type { OutcomePageProps } from "./types";
+
+type Props = OutcomePageProps;
+
+const { title, good, heading, text, onward } = Astro.props;
+---
+<Layout title={title}>
+  <Top />
+  <div class="state">
+    <span class={good ? "dot" : "dot bad"} aria-hidden="true"></span>
+    <h1>{heading}</h1>
+  </div>
+  <p>{text}</p>
+  {onward !== undefined && <a class="quiet" href={onward}>Continue without connecting</a>}
+</Layout>

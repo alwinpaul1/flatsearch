@@ -1,0 +1,18 @@
+---
+import Layout from "./Layout.astro";
+import BrowserFirstForm from "./setup/BrowserFirstForm.astro";
+import Is24CodeForm from "./setup/Is24CodeForm.astro";
+import Is24Form from "./setup/Is24Form.astro";
+import UploadForm from "./setup/UploadForm.astro";
+import type { SetupPageProps } from "./types";
+
+type Props = SetupPageProps;
+
+const { title, site, error, optional, step, view } = Astro.props;
+---
+<Layout title={title}>
+  {view.kind === "is24" && <Is24Form error={error} optional={optional} step={step} way={view.way} browser={view.browser} maxEmail={view.maxEmail} maxPassword={view.maxPassword} />}
+  {view.kind === "is24Code" && <Is24CodeForm error={error} channel={view.channel} />}
+  {view.kind === "browserFirst" && <BrowserFirstForm site={site} error={error} optional={optional} step={step} opened={view.opened} chained={view.chained} />}
+  {view.kind === "upload" && <UploadForm site={site} error={error} optional={optional} step={step} />}
+</Layout>

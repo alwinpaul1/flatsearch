@@ -1,0 +1,35 @@
+---
+import Notice from "../Notice.astro";
+import { LOGIN_HOSTS, TITLES } from "../sites";
+import Top from "../Top.astro";
+import type { SiteName } from "../../src/sites";
+import BrowserOption from "./BrowserOption.astro";
+import FileField from "./FileField.astro";
+import LaterLead from "./LaterLead.astro";
+import SkipForm from "./SkipForm.astro";
+
+interface Props {
+  site: SiteName;
+  error: string;
+  optional: boolean;
+  step: string;
+  opened: boolean;
+  chained: boolean;
+}
+
+const { site, error, optional, step, opened, chained } = Astro.props;
+---
+<Top />
+<h1>{TITLES[site]}</h1>
+<LaterLead optional={optional} step={step} />
+<Notice error={error} />
+<BrowserOption site={site}>Lets flatsearch read your inbox, reply and send first messages. Works with Google sign-in.{chained ? " The same window then offers the sites that follow, so you sign in to Google only once." : ""}</BrowserOption>
+<details class="alt" open={opened}>
+  <summary>Upload cookies instead<span>If the browser window does not work for you</span></summary>
+  <p class="lead">Sign in on {LOGIN_HOSTS[site]} in this browser, export its cookies with the EditThisCookie (V3) extension and upload the file.</p>
+  <form method="post" enctype="multipart/form-data">
+    <FileField />
+    <button class="quiet" type="submit">Connect with cookies</button>
+  </form>
+</details>
+<SkipForm optional={optional} />

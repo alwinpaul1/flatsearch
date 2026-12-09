@@ -1,0 +1,12 @@
+---
+interface Props {
+  heading: string;
+  how: string;
+  command: string;
+}
+
+const { heading, how, command } = Astro.props;
+---
+<h2>{heading}</h2>
+<p>{how}</p>
+<pre>{command}</pre>

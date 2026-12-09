@@ -1,0 +1,60 @@
+---
+import Notice from "../Notice.astro";
+import { TITLES } from "../sites";
+import Top from "../Top.astro";
+import BrowserOption from "./BrowserOption.astro";
+import FileField from "./FileField.astro";
+import LaterLead from "./LaterLead.astro";
+import SkipForm from "./SkipForm.astro";
+
+interface Props {
+  error: string;
+  optional: boolean;
+  step: string;
+  way: "password" | "cookies";
+  browser: boolean;
+  maxEmail: number;
+  maxPassword: number;
+}
+
+const { error, optional, step, way, browser, maxEmail, maxPassword } = Astro.props;
+---
+<Top />
+<h1>{TITLES.immoscout}</h1>
+<LaterLead optional={optional} step={step} />
+<Notice error={error} />
+{browser ? (
+  <>
+    <BrowserOption site="immoscout">Lets flatsearch read your inbox and reply. Works with Google and Apple sign-in. The window then asks ImmoScout24 for its app sign-in, which also allows first messages to new ads. If it shows a second sign-in page, sign in there with your ImmoScout24 email and password, or press Skip to keep the inbox and replies only.</BrowserOption>
+    <p class="or">Or, without the browser window</p>
+    <h2>Sign in with your ImmoScout24 email and password</h2>
+  </>
+) : (
+  <>
+    <p class="tag">Recommended</p>
+    <h2>Sign in with your ImmoScout24 email and password</h2>
+  </>
+)}
+<ul class="gives">
+  <li>Lets flatsearch read your inbox, reply and send first messages to new ads.</li>
+  <li>flatsearch sends your password once, only to ImmoScout24's own login server, and never stores or logs it.</li>
+</ul>
+<form method="post">
+  <input type="hidden" name="method" value="password">
+  <div class="field"><label for="email">Email</label><input id="email" name="email" type="email" autocomplete="username" maxlength={maxEmail} required></div>
+  <div class="field"><label for="password">Password</label><input id="password" name="password" type="password" autocomplete="current-password" maxlength={maxPassword} required></div>
+  <button type="submit">Sign in</button>
+</form>
+<details class="alt" open={way === "cookies"}>
+  <summary>No password? Upload cookies instead<span>For accounts that sign in with Google or Apple</span></summary>
+  <ul class="gives">
+    <li>Lets flatsearch read your inbox and reply.</li>
+    <li>To send a first message to a new ad, use the {browser ? "secure browser window or the " : ""}email sign-in above. To get a password, choose "Passwort vergessen" on the ImmoScout24 sign-in page with the address of your Google or Apple account, then sign in above.</li>
+  </ul>
+  <form method="post" enctype="multipart/form-data">
+    <input type="hidden" name="method" value="cookies">
+    <FileField />
+    <button class="quiet" type="submit">Connect with cookies</button>
+  </form>
+</details>
+<SkipForm optional={optional} />

@@ -1,0 +1,21 @@
+---
+import Notice from "../Notice.astro";
+import Top from "../Top.astro";
+
+interface Props {
+  error: string;
+  channel: "sms" | "email";
+}
+
+const { error, channel } = Astro.props;
+---
+<Top />
+<h1>Enter the code from ImmoScout24</h1>
+<Notice error={error} />
+<p class="lead">ImmoScout24 sent you a code {channel === "sms" ? "by SMS" : "by email"}. Enter it here to finish the sign-in.</p>
+<form method="post">
+  <input type="hidden" name="method" value="code">
+  <div class="field"><label for="code">Code</label><input id="code" name="code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="12" required></div>
+  <button type="submit">Finish sign-in</button>
+</form>
+<form method="post"><button class="quiet" type="submit" name="restart" value="1">Start again</button></form>

@@ -126,7 +126,7 @@ Every page is one sheet of glass floating over a soft field of colour. The glass
 Three surfaces share the system:
 
 - The join page, a React app in `worker/web/join/`.
-- The setup, sign-in and finish pages, which run no JavaScript and carry all CSS in `STYLE` in `worker/src/setup.ts`.
+- The setup, sign-in and finish pages, which run no JavaScript and carry all CSS in `STYLE` in `worker/pages/style.ts`. Their markup is in the Astro components in `worker/pages/`.
 - The sign-in viewer in `vps/broker/assets/`.
 
 All three use the same tokens, with a light and a dark value each, and follow `prefers-color-scheme`.

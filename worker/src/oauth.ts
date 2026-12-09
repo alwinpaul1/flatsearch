@@ -1,8 +1,9 @@
 import { constantTimeEqual, digest, LABEL_PATTERN } from "./auth";
 import { allowed } from "./diagnostic";
 import { SECURITY_HEADERS } from "./guard";
+import { renderJoinPage, renderSignInPage } from "./generated/pages.mjs";
 import { BROKER_LABEL } from "./loginTicket";
-import { escape, hashToken, newToken, ONBOARDING_TTL_SECONDS, outcome, page, TOP } from "./setup";
+import { hashToken, newToken, ONBOARDING_TTL_SECONDS, outcomePage, page } from "./setup";
 import type { FailedAuthThrottle, Limiter } from "./throttle";
 
 export const ACCESS_PREFIX = "fso_";
@@ -202,8 +203,6 @@ async function askedFrom(params: URLSearchParams, ctx: OAuthContext): Promise<As
   return { resource, routeInvite: target ? routeInvite(target.pathname) : null, clientId: client.id, clientName: client.name, redirectUri, state, challenge };
 }
 
-const hidden = (name: string, value: string): string => `<input type="hidden" name="${name}" value="${escape(value)}">`;
-
 const inviteCookie = (value: string, maxAge: number): string =>
   `${INVITE_COOKIE}=${value}; Max-Age=${maxAge}; Path=${AUTHORIZE_PATH}; HttpOnly; Secure; SameSite=Lax`;
 
@@ -232,25 +231,19 @@ async function usableInvite(db: D1Database, code: string, now: number): Promise<
   ).bind(await hashToken(code), now).first<{ expires: number | null }>();
 }
 
-function signInForm(asked: Asked, error: string, name: string, invited: boolean): string {
-  const notice = error ? `<p class="notice" role="alert">${escape(error)}</p>` : "";
-  const who = asked.clientName ? `<b>${escape(asked.clientName)}</b>` : "Your MCP client";
-  const inviteField = invited
-    ? `<div class="field invited"><span class="dot" aria-hidden="true"></span>Your invite link is accepted. You do not need a code.</div>`
-    : `<div class="field"><label for="invite_code">Invite code<span class="hint">From the person who runs this server</span></label>`
-      + `<input id="invite_code" name="invite_code" type="text" required maxlength="64" autocomplete="off" autocapitalize="none" spellcheck="false"></div>`;
-  return `${TOP}<h1>${invited ? "Choose a name to sign in" : "Sign in with an invite code"}</h1>`
-    + `<p class="lead">${who} wants to use flatsearch. After you sign in, this page sends you back to ${escape(returnPlace(asked.redirectUri))}.</p>${notice}`
-    + `<form method="post" action="${AUTHORIZE_PATH}">`
-    + hidden("response_type", "code") + hidden("client_id", asked.clientId) + hidden("redirect_uri", asked.redirectUri)
-    + (asked.resource ? hidden("resource", asked.resource) : "") + hidden("state", asked.state) + hidden("code_challenge", asked.challenge) + hidden("code_challenge_method", "S256")
-    + `<div class="field"><label for="name">Your name<span class="hint">Letters and digits. It becomes your account label</span></label>`
-    + `<input id="name" name="name" type="text" required maxlength="${MAX_NAME_LENGTH}" autocomplete="nickname" autocapitalize="none" spellcheck="false" value="${escape(name)}"></div>`
-    + inviteField
-    + `<button type="submit">Continue</button></form>`;
+async function signInPage(status: number, asked: Asked, error: string, name: string, invited: boolean): Promise<Response> {
+  const hidden: [string, string][] = [
+    ["response_type", "code"], ["client_id", asked.clientId], ["redirect_uri", asked.redirectUri],
+    ...(asked.resource ? [["resource", asked.resource] as [string, string]] : []),
+    ["state", asked.state], ["code_challenge", asked.challenge], ["code_challenge_method", "S256"],
+  ];
+  return page(status, await renderSignInPage({
+    title: "Sign in to flatsearch", clientName: asked.clientName, returnPlace: returnPlace(asked.redirectUri), error, name, invited,
+    action: AUTHORIZE_PATH, hidden, maxName: MAX_NAME_LENGTH,
+  }), formTarget(asked.redirectUri));
 }
 
-const refusal = (status: number, heading: string, text: string): Promise<Response> => page(status, heading, outcome(false, heading, escape(text)));
+const refusal = (status: number, heading: string, text: string): Promise<Response> => outcomePage(status, heading, false, heading, text);
 
 async function newKey(ctx: OAuthContext, label: string, inviteId: number): Promise<number | null> {
   if (label === BROKER_LABEL || allowed(ctx.env.DIAGNOSTIC_KEYS, label)) return null;
@@ -301,28 +294,8 @@ export const joinData = (server: string, code: string, expires: number | null): 
   },
 });
 
-const plain = (heading: string, how: string, command: string): string => `<h2>${heading}</h2><p>${how}</p><pre>${escape(command)}</pre>`;
-
-function joinFallback(data: JoinData): string {
-  const until = data.expires === null ? "" : ` Invite valid until ${data.expires}.`;
-  return `<noscript><div class="nojs"><h1>Add flatsearch to your AI agent</h1>`
-    + `<p>Copy the command for your client.${until}</p>`
-    + plain("Claude Code", "Run this, then /mcp.", data.commands.claudeCode)
-    + plain("Claude Desktop and claude.ai", "Settings, Connectors, Add custom connector.", data.server)
-    + plain("Codex", `Run this. If no sign-in opens: ${data.commands.codexLogin}`, data.commands.codex)
-    + plain("Any agent", "Paste into your agent.", data.commands.agent)
-    + plain("mcp-remote", "For local-only clients.", data.commands.mcpRemote)
-    + plain("Invite code", "If asked.", data.code)
-    + `</div></noscript>`;
-}
-
-export function joinPage(data: JoinData): Response {
-  const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">`
-    + `<meta name="robots" content="noindex"><meta name="color-scheme" content="light dark"><title>Join flatsearch</title>`
-    + `<link rel="stylesheet" href="${JOIN_ASSETS}join.css"></head><body><div id="root"></div>${joinFallback(data)}`
-    + `<script id="join-data" type="application/json">${scriptJson(data)}</script>`
-    + `<script type="module" src="${JOIN_ASSETS}join.js"></script></body></html>`;
-  return new Response(html, {
+export async function joinPage(data: JoinData): Promise<Response> {
+  return new Response(await renderJoinPage({ ...data, json: scriptJson(data), assets: JOIN_ASSETS }), {
     headers: {
       ...SECURITY_HEADERS, "Content-Type": "text/html; charset=utf-8", "Content-Security-Policy": JOIN_CSP,
     },
@@ -350,7 +323,7 @@ export async function join(request: Request, url: URL, ctx: OAuthContext): Promi
     if (await ctx.guard.fail(ctx.client, ctx.env.AUTH_FAILURES)) console.warn(`blocked ${ctx.client} after repeated invalid invite links`);
     return refusal(404, heading, INVALID_LINK);
   }
-  const response = joinPage(joinData(`${ctx.origin}${INVITE_ROUTE_PREFIX}${code}`, code, invite.expires));
+  const response = await joinPage(joinData(`${ctx.origin}${INVITE_ROUTE_PREFIX}${code}`, code, invite.expires));
   const maxAge = invite.expires === null ? INVITE_COOKIE_SECONDS : Math.min(INVITE_COOKIE_SECONDS, invite.expires - now);
   response.headers.append("Set-Cookie", inviteCookie(code, maxAge));
   return response;
@@ -384,7 +357,7 @@ export async function authorize(request: Request, url: URL, ctx: OAuthContext): 
     const asked = await askedFrom(url.searchParams, ctx);
     if (typeof asked === "string") return refusal(400, "This sign-in request is not valid", asked);
     const invited = (await linkedInvite(request, asked, ctx)) !== null;
-    return page(200, "Sign in to flatsearch", signInForm(asked, "", "", invited), formTarget(asked.redirectUri));
+    return signInPage(200, asked, "", "", invited);
   }
   if (request.method !== "POST") {
     const response = await refusal(405, "Method not allowed", "Start the sign-in again from your MCP client.");
@@ -412,7 +385,7 @@ export async function authorize(request: Request, url: URL, ctx: OAuthContext): 
   const typed = (params.get("invite_code") ?? "").trim();
   const linked = typed ? null : await linkedInvite(request, asked, ctx);
   const again = (status: number, message: string, invited = linked !== null): Promise<Response> =>
-    page(status, "Sign in to flatsearch", signInForm(asked, message, name, invited), target);
+    signInPage(status, asked, message, name, invited);
   const refuse = async (): Promise<Response> => {
     if (await ctx.guard.fail(ctx.client, ctx.env.AUTH_FAILURES)) console.warn(`blocked ${ctx.client} after repeated failed sign-ins`);
     return again(403, INVALID_INVITE, false);

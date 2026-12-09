@@ -239,10 +239,10 @@ The example serves the Worker on a custom domain only and turns off the `workers
 
 ```sh
 npm run migrate      # creates the tables in D1
-npm run deploy       # builds the join page, then prints the Worker URL
+npm run deploy       # builds the pages and the join page, then prints the Worker URL
 ```
 
-`npm run deploy` first runs `npm run build:join`, which installs and bundles the join page in `web/join/` to `web/join/dist/`. The `assets` entry in `wrangler.jsonc` uploads that folder, and the Worker serves it at `/join/assets/*`. If you call `npx wrangler deploy` yourself, run `npm run build:join` before it.
+`npm run deploy` first runs `npm run build:pages`, which compiles the Astro page components in `pages/` to `src/generated/pages.mjs`. The Worker imports that file, and `npm test`, `npm run typecheck` and `npm run dev` build it too. It then runs `npm run build:join`, which installs and bundles the join page in `web/join/` to `web/join/dist/`. The `assets` entry in `wrangler.jsonc` uploads that folder, and the Worker serves it at `/join/assets/*`. If you call `npx wrangler deploy` yourself, run `npm run build:pages` and `npm run build:join` before it.
 
 | Variable in `wrangler.jsonc` | Default | Purpose |
 | --- | --- | --- |
@@ -368,7 +368,7 @@ Files in `worker/`:
 - `src/server.ts` registers the MCP tools, prompts and the resource.
 - `src/kleinanzeigen.ts`, `src/kaApi.ts`, `src/wggesucht.ts` and `src/immoscout.ts` build URLs, fetch and parse. `src/sites.ts` registers them.
 - `src/commute.ts` does the travel-time lookups.
-- `src/accounts.ts`, `src/accountSites.ts` and `src/accountTools.ts` handle inboxes, conversations and sending. `src/setup.ts` is the setup page, `src/is24SignIn.ts` is the ImmoScout24 email sign-in and the PKCE helpers of the browser's app sign-in, and `src/vault.ts` seals sessions.
+- `src/accounts.ts`, `src/accountSites.ts` and `src/accountTools.ts` handle inboxes, conversations and sending. `src/setup.ts` is the setup page logic, and the markup of every page is in the Astro components in `pages/`. Run `npm run build:pages` after you change one. `src/setup.ts` also holds the page headers and CSP, `src/is24SignIn.ts` is the ImmoScout24 email sign-in and the PKCE helpers of the browser's app sign-in, and `src/vault.ts` seals sessions.
 - `src/oauth.ts` handles invites, the sign-in page, the join page shell and OAuth tokens.
 - `web/join/` is the join page app. `src/App.tsx` is the page, `src/components/motion/` holds the beUI components and `public/_headers` sets the headers of the bundled files.
 - `src/auth.ts`, `src/guard.ts`, `src/throttle.ts` and `src/web.ts` check keys and requests, throttle failed sign-ins and pace the site sessions.
