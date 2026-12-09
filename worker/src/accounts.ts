@@ -1,6 +1,6 @@
 import {
   checkText, cleanUserAgent, is24Messaging, pageUserAgent, Is24Account, KaAccount, WgAccount, NotAttempted, NotLoggedIn, ServerFailure, TransportFailure,
-  type Account, type BrowserIdentity, type ConversationDetail, type ConversationList, type Fetcher, type Is24State, type KaState, type WgState,
+  type Account, type BrowserIdentity, type ConversationDetail, type ConversationImage, type ConversationList, type Fetcher, type Is24State, type KaState, type WgState,
 } from "./accountSites";
 import { runIs24SessionProbes, runKaSessionProbes } from "./diagnostic";
 import { constantTimeEqual } from "./auth";
@@ -234,6 +234,14 @@ export class AccountService {
     });
   }
 
+  kaThreadProbe(id: string): Promise<Record<string, unknown>> {
+    return this.serial("kleinanzeigen", async () => {
+      const account = await this.account("kleinanzeigen");
+      if (!(account instanceof KaAccount)) throw new AccountToolError("Kleinanzeigen is not connected.");
+      return account.threadShape(id);
+    });
+  }
+
   kaContactFieldsProbe(adInput: string): Promise<Record<string, unknown>> {
     return this.serial("kleinanzeigen", async () => {
       const adId = this.adId("kleinanzeigen", adInput);
@@ -362,6 +370,10 @@ export class AccountService {
 
   getConversation(site: SiteName, id: string): Promise<ConversationDetail> {
     return this.serial(site, async () => (await this.account(site)).conversation(id));
+  }
+
+  conversationImages(site: SiteName, detail: ConversationDetail): Promise<ConversationImage[]> {
+    return this.serial(site, async () => (await (await this.account(site)).images?.(detail)) ?? []);
   }
 
   private async guarded<T>(site: SiteName, kind: string, target: string, text: string, confirm: boolean, run: (text: string) => Promise<T>): Promise<{ result: T; text: string }> {

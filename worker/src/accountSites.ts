@@ -112,6 +112,12 @@ export const MAX_TOKEN_CHARS = 8192;
 const MAX_ITEMS = 200;
 const MAX_BODY_CHARS = 3 * 1024 * 1024;
 const MAX_CONTACT_FIELDS = 40;
+const MAX_ATTACHMENTS = 20;
+const MAX_ATTACHMENT_URL_CHARS = 2048;
+const MAX_IMAGES = 6;
+const MAX_IMAGE_BYTES = 1536 * 1024;
+const MAX_IMAGES_TOTAL_BYTES = 6 * 1024 * 1024;
+const IMAGE_TIMEOUT_MS = 15_000;
 const TIMEOUT_MS = 30_000;
 const EXPIRY_MARGIN_SECONDS = 60;
 export const KEEPALIVE_RENEW_SECONDS = 35 * 60;
@@ -299,6 +305,20 @@ export interface Message {
   text: string;
   sent_at: string | null;
   kind: string;
+  attachments?: Attachment[];
+}
+
+export interface Attachment {
+  url: string;
+  content_type: string | null;
+  name: string | null;
+}
+
+export interface ConversationImage {
+  message_id: string;
+  url: string;
+  mime_type: string;
+  data: string;
 }
 
 export interface ConversationList {
@@ -350,6 +370,7 @@ export interface Account<S> {
   readonly state: S;
   conversations(page: number, limit: number): Promise<ConversationList>;
   conversation(id: string): Promise<ConversationDetail>;
+  images?(detail: ConversationDetail): Promise<ConversationImage[]>;
   reply(id: string, text: string): Promise<void>;
   contact(adId: string, text: string, fields: Record<string, string>): Promise<string | null>;
   keepAlive(): Promise<void>;
@@ -676,6 +697,101 @@ export function kaStateFromImport(fields: Record<string, string>): KaState {
   return state;
 }
 
+const KA_ATTACHMENT_HOST = /^(?:[a-z0-9-]+\.)*(?:kleinanzeigen\.de|ebayimg\.com)$/;
+const KA_GATEWAY_HOST = new URL(KA_GATEWAY).hostname;
+const ATTACHMENT_TYPES: Record<string, string> = {
+  jpg: "image/jpeg", jpeg: "image/jpeg", png: "image/png", gif: "image/gif", webp: "image/webp", pdf: "application/pdf",
+};
+
+export function attachmentUrl(value: unknown, hosts: RegExp): string | null {
+  if (typeof value !== "string" || value.length > MAX_ATTACHMENT_URL_CHARS || /[\s\x00-\x1f\x7f]/.test(value)) return null;
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    return null;
+  }
+  if (url.protocol !== "https:" || url.username || url.password || url.port || !hosts.test(url.hostname)) return null;
+  return url.href.length > MAX_ATTACHMENT_URL_CHARS ? null : url.href;
+}
+
+function attachmentType(value: unknown): string | null {
+  const format = clean(value, 100).toLowerCase();
+  if (/^[a-z]+\/[a-z0-9.+-]+$/.test(format)) return format;
+  return ATTACHMENT_TYPES[format.replace(/^\./, "")] ?? null;
+}
+
+export function linkShapes(value: unknown, path = "", found: Record<string, unknown>[] = []): Record<string, unknown>[] {
+  if (found.length >= 20) return found;
+  if (Array.isArray(value)) value.slice(0, 10).forEach((item) => linkShapes(item, `${path}[]`, found));
+  else if (isObject(value)) Object.entries(value).slice(0, 80).forEach(([key, item]) => linkShapes(item, `${path}.${key.slice(0, 40)}`, found));
+  else if (typeof value === "string" && /^[a-z][a-z0-9+.-]{1,15}:\/\//i.test(value)) {
+    try {
+      const url = new URL(value);
+      found.push({
+        at: path, scheme: url.protocol, host: /^[a-z0-9.-]{1,120}$/.test(url.hostname) ? url.hostname : "other",
+        path_segments: url.pathname.split("/").filter(Boolean).map((part) => (/^[a-z][a-z0-9-]{0,20}$/.test(part) ? part : `x${part.length}`)).slice(0, 12),
+        query_names: [...url.searchParams.keys()].map((name) => name.slice(0, 30)).slice(0, 10), length: value.length,
+      });
+    } catch {
+      found.push({ at: path, scheme: "unparsed", length: value.length });
+    }
+  }
+  return found;
+}
+
+export function parseKaAttachments(value: unknown): Attachment[] {
+  const found: Attachment[] = [];
+  for (const item of (Array.isArray(value) ? value : []).slice(0, MAX_ATTACHMENTS)) {
+    if (!isObject(item)) continue;
+    const url = attachmentUrl(item.gatewayUrl, KA_ATTACHMENT_HOST) ?? attachmentUrl(item.url, KA_ATTACHMENT_HOST);
+    if (url) found.push({ url, content_type: attachmentType(item.format), name: clean(item.title, 200) || null });
+  }
+  return found;
+}
+
+export function imageType(bytes: Uint8Array): string | null {
+  const starts = (...head: number[]): boolean => head.every((byte, at) => bytes[at] === byte);
+  if (starts(0xff, 0xd8, 0xff)) return "image/jpeg";
+  if (starts(0x89, 0x50, 0x4e, 0x47)) return "image/png";
+  if (starts(0x47, 0x49, 0x46, 0x38)) return "image/gif";
+  if (starts(0x52, 0x49, 0x46, 0x46) && bytes[8] === 0x57 && bytes[9] === 0x45 && bytes[10] === 0x42 && bytes[11] === 0x50) return "image/webp";
+  return null;
+}
+
+function base64(bytes: Uint8Array): string {
+  let text = "";
+  for (let at = 0; at < bytes.length; at += 0x8000) text += String.fromCharCode(...bytes.subarray(at, at + 0x8000));
+  return btoa(text);
+}
+
+export async function fetchImage(fetcher: Fetcher, url: string, headers: Record<string, string>, limit: number): Promise<{ mime_type: string; data: string } | null> {
+  try {
+    const response = await fetcher(url, { method: "GET", headers, redirect: "manual", signal: AbortSignal.timeout(IMAGE_TIMEOUT_MS) });
+    if (response.status !== 200 || !response.body || Number(response.headers.get("content-length") ?? 0) > limit) {
+      await response.body?.cancel();
+      return null;
+    }
+    const reader = response.body.getReader();
+    const bytes = new Uint8Array(limit);
+    let size = 0;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (size + value.length > limit) {
+        await reader.cancel();
+        return null;
+      }
+      bytes.set(value, size);
+      size += value.length;
+    }
+    const mime = imageType(bytes.subarray(0, size));
+    return mime ? { mime_type: mime, data: base64(bytes.subarray(0, size)) } : null;
+  } catch {
+    return null;
+  }
+}
+
 const KA_CONVERSATION_KEYS = new Set([
   "id", "role", "buyerName", "sellerName", "adId", "adTitle", "unread", "unreadMessagesCount", "textShortTrimmed", "receivedDate",
 ]);
@@ -704,10 +820,12 @@ export function parseKaConversation(body: unknown, id: string): ConversationDeta
   const head: Json = isObject(body) ? body : {};
   const messages: Message[] = list(head.messages).map((item) => {
     const direction = clean(item.boundness, 20).toUpperCase();
+    const attachments = parseKaAttachments(item.attachments);
     return {
       id: clean(item.messageId, 80), from_me: direction === "OUTBOUND" ? true : direction === "INBOUND" ? false : null, sender: "",
       text: clean(item.text ?? item.textShort ?? item.title), sent_at: clean(item.receivedDate, 40) || null,
       kind: clean(item.type, 40).toLowerCase() || "message",
+      ...(attachments.length ? { attachments } : {}),
     };
   });
   const { site, ad_id, ad_url, title, counterpart } = kaHead(head);
@@ -945,13 +1063,83 @@ export class KaAccount implements Account<KaState> {
   }
 
   async conversation(id: string): Promise<ConversationDetail> {
+    return parseKaConversation(await this.rawThread(id), id);
+  }
+
+  private async rawThread(id: string): Promise<unknown> {
     const path = `${this.thread(id)}?contentWarnings=true`;
     try {
-      return parseKaConversation(await this.call("PATCH", path), id);
+      return await this.call("PATCH", path);
     } catch (error) {
       if (!(error instanceof MethodRejected)) throw error;
-      return parseKaConversation(await this.call("GET", path), id);
+      return this.call("GET", path);
     }
+  }
+
+  async threadShape(id: string): Promise<Record<string, unknown>> {
+    const body = await this.rawThread(id);
+    const head: Json = isObject(body) ? body : {};
+    const messages = list(head.messages);
+    const carrying = messages.filter((item) => (Array.isArray(item.attachments) && item.attachments.length > 0) || !clean(item.text ?? item.textShort ?? item.title));
+    return {
+      conversation_keys: Object.keys(head).map((key) => key.slice(0, 40)).sort().slice(0, 80),
+      messages: messages.length,
+      messages_with_attachments_or_no_text: carrying.slice(-5).map((item) => ({ shape: valueShape(item, 0), links: linkShapes(item) })),
+      attachment_fetch: await this.attachmentProbe(carrying.flatMap((item) => (Array.isArray(item.attachments) ? item.attachments.filter(isObject) : [])).pop()),
+    };
+  }
+
+  private async attachmentProbe(attachment: Json | undefined): Promise<Record<string, unknown>[]> {
+    const rows: Record<string, unknown>[] = [];
+    if (!attachment) return rows;
+    await this.current();
+    const belen = { ...kaHeaders(this.version), Authorization: KA_APP_BASIC, "X-ECG-Authorization-User": `email=${await this.email().catch(() => "")},access=${this.state.access_token}` };
+    const tries: [string, unknown, Record<string, string>][] = [
+      ["gatewayUrl bearer", attachment.gatewayUrl, this.headers("bearer")],
+      ["url belen", attachment.url, belen],
+      ["url bearer", attachment.url, this.headers("bearer")],
+    ];
+    for (const [name, value, headers] of tries) {
+      const url = attachmentUrl(value, KA_ATTACHMENT_HOST);
+      if (!url || !/^(?:api|gateway)\.kleinanzeigen\.de$/.test(new URL(url).hostname)) {
+        rows.push({ try: name, refused: true });
+        continue;
+      }
+      try {
+        const response = await this.io.fetcher(url, { method: "GET", headers, redirect: "manual", signal: AbortSignal.timeout(IMAGE_TIMEOUT_MS) });
+        const reader = response.body?.getReader();
+        const first = reader ? (await reader.read()).value : undefined;
+        await reader?.cancel();
+        const location = response.headers.get("location");
+        rows.push({
+          try: name, status: response.status, content_type: clean(response.headers.get("content-type"), 80), content_length: clean(response.headers.get("content-length"), 20),
+          location: location ? linkShapes(location) : null, image: first ? imageType(first) : null,
+        });
+      } catch {
+        rows.push({ try: name, failed: true });
+      }
+    }
+    return rows;
+  }
+
+  async images(detail: ConversationDetail): Promise<ConversationImage[]> {
+    const wanted = detail.messages
+      .flatMap((message) => (message.attachments ?? []).map((attachment) => ({ message_id: message.id, ...attachment })))
+      .filter((attachment) => attachment.content_type === null || attachment.content_type.startsWith("image/"))
+      .slice(-MAX_IMAGES);
+    const found: ConversationImage[] = [];
+    let budget = MAX_IMAGES_TOTAL_BYTES;
+    if (wanted.length) await this.current();
+    for (const { message_id, url } of wanted) {
+      if (!attachmentUrl(url, KA_ATTACHMENT_HOST)) continue;
+      const signed = new URL(url).hostname === KA_GATEWAY_HOST;
+      const headers: Record<string, string> = signed ? this.headers("bearer") : { "User-Agent": kaHeaders(this.version)["User-Agent"], Accept: "image/*" };
+      const image = await fetchImage(this.io.fetcher, url, headers, Math.min(MAX_IMAGE_BYTES, budget));
+      if (!image) continue;
+      budget -= Math.ceil(image.data.length * 0.75);
+      found.push({ message_id, url, ...image });
+    }
+    return found;
   }
 
   async reply(id: string, text: string): Promise<void> {

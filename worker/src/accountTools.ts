@@ -3,7 +3,7 @@ import { z } from "zod";
 
 import { failureText, UNTRUSTED_NOTICE, type AccountService } from "./accounts";
 import { runProbes } from "./diagnostic";
-import type { Fetcher } from "./accountSites";
+import type { ConversationImage, Fetcher } from "./accountSites";
 
 const Site = z.enum(["kleinanzeigen", "wggesucht", "immoscout"]);
 const LoginSite = Site;
@@ -33,6 +33,7 @@ export const accountInputs = {
       .describe("Extra fields the ad asks for, only values the user gave. Kleinanzeigen lists the required ones when they are missing."),
   }),
   probe: z.object({}),
+  threadProbe: z.object({ id: z.string().min(1).max(120).describe("Kleinanzeigen conversation id from list_conversations.") }),
   adProbe: z.object({ ad: z.string().min(1).max(2048).describe("Kleinanzeigen ad URL or numeric ad id.") }),
   is24ContactProbe: z.object({
     ad: z.string().min(1).max(2048).describe("ImmoScout24 ad URL or numeric ad id."),
@@ -45,9 +46,16 @@ export const accountInputs = {
 const SEND_HINT = " Sends a real message: requires confirm=true after the user approved the exact text and recipient. "
   + "An identical text to the same recipient is refused for 24 hours. A network failure reports 'outcome unknown'.";
 
-async function respond(work: () => Promise<Record<string, unknown>>) {
+type Block = { type: "text"; text: string } | { type: "image"; data: string; mimeType: string };
+
+const respond = (work: () => Promise<Record<string, unknown>>) => respondWith(async () => ({ data: await work(), images: [] }));
+
+async function respondWith(work: () => Promise<{ data: Record<string, unknown>; images: ConversationImage[] }>) {
   try {
-    return { content: [{ type: "text" as const, text: JSON.stringify(await work()) }] };
+    const { data, images } = await work();
+    const content: Block[] = [{ type: "text", text: JSON.stringify(data) }];
+    for (const image of images) content.push({ type: "image", data: image.data, mimeType: image.mime_type });
+    return { content };
   } catch (error) {
     const known = failureText(error);
     if (known === null) console.error("account tool failed:", error instanceof Error ? error.name : "unknown");
@@ -101,10 +109,17 @@ export function registerAccountTools(server: McpServer, service: AccountService,
 
   server.registerTool("get_conversation", {
     title: "Read a conversation",
-    description: "All messages of one conversation. Opening it may mark it as read on the site. " + UNTRUSTED_NOTICE,
+    description: "All messages of one conversation. Opening it may mark it as read on the site. A Kleinanzeigen message can carry attachments "
+      + "(url, content_type, name); the newest 6 images also come back as image blocks after the text, in the order of images_attached. "
+      + "Look at them before judging a flat. " + UNTRUSTED_NOTICE,
     inputSchema: accountInputs.get,
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
-  }, ({ site, id }) => respond(async () => markUntrusted({ ...(await service.getConversation(site, id)) })));
+  }, ({ site, id }) => respondWith(async () => {
+    const detail = await service.getConversation(site, id);
+    const images = await service.conversationImages(site, detail).catch(() => []);
+    const listed = images.map(({ message_id, url }) => ({ message_id, url }));
+    return { data: markUntrusted({ ...detail, ...(images.length ? { images_attached: listed } : {}) }), images };
+  }));
 
   server.registerTool("reply_to_conversation", {
     title: "Reply in a conversation",
@@ -158,6 +173,14 @@ export function registerAccountTools(server: McpServer, service: AccountService,
       inputSchema: accountInputs.adProbe,
       annotations: { readOnlyHint: true, openWorldHint: true },
     }, ({ ad }) => respond(() => service.kaContactFieldsProbe(ad)));
+
+    server.registerTool("diagnostic_ka_thread", {
+      title: "Owner diagnostic: Kleinanzeigen thread shape",
+      description: "Owner only. Reads one Kleinanzeigen conversation with the stored session and reports the key names and value shapes of its "
+        + "messages that carry attachments or no text, plus the scheme, host, path shape and query names of each link in them. Returns no text and no values.",
+      inputSchema: accountInputs.threadProbe,
+      annotations: { readOnlyHint: true, openWorldHint: true },
+    }, ({ id }) => respond(() => service.kaThreadProbe(id)));
 
     server.registerTool("diagnostic_wg_structure", {
       title: "Owner diagnostic: WG message page structure",

@@ -32,6 +32,7 @@ export interface Answer {
   status?: number;
   json?: unknown;
   text?: string;
+  bytes?: Uint8Array;
   headers?: Record<string, string>;
   setCookies?: string[];
 }
@@ -52,7 +53,7 @@ export function scriptedFetch(answers: (call: Call) => Answer | Error): { fetche
     const text = answer.text ?? (answer.json === undefined ? "" : JSON.stringify(answer.json));
     const headers = new Headers({ "content-type": answer.json === undefined ? "text/html" : "application/json", ...(answer.headers ?? {}) });
     for (const line of answer.setCookies ?? []) headers.append("set-cookie", line);
-    return new Response(text, { status: answer.status ?? 200, headers });
+    return new Response(answer.bytes ?? text, { status: answer.status ?? 200, headers });
   }) as typeof fetch;
   return { fetcher, calls };
 }

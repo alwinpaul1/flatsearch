@@ -1,0 +1,26 @@
+{
+  "id": "abc:1",
+  "role": "buyer",
+  "sellerName": "Vermieter",
+  "adId": "3123456789",
+  "adTitle": "Wohnung",
+  "attachmentsEnabled": true,
+  "messages": [
+    { "messageId": "m1", "type": "MESSAGE", "boundness": "OUTBOUND", "textShort": "Hallo", "text": "Hallo", "receivedDate": "2026-01-01T10:00:00.000+0100", "attachments": [] },
+    {
+      "messageId": "m2", "type": "MESSAGE", "boundness": "INBOUND", "textShort": "", "text": "", "receivedDate": "2026-01-01T11:00:00.000+0100",
+      "attachments": [
+        { "title": "bild1.jpg", "url": "https://img.kleinanzeigen.de/api/v1/prod-ads/images/aa/aa000000-0000-0000-0000-000000000001?rule=$_59.JPG", "format": "image/jpeg" },
+        { "title": "bild2.jpg", "url": "https://api.kleinanzeigen.de/api/users/777/abc1?messageId=m2&filename=bild2.jpg", "gatewayUrl": "https://gateway.kleinanzeigen.de/messagebox/api/users/777/abc1?messageId=m2&filename=bild2.jpg", "format": "image/jpeg" },
+        { "title": "bild3.jpg", "url": "https://api.kleinanzeigen.de/api/users/777/abc1?messageId=m2&filename=bild3.jpg", "gatewayUrl": "https://evil.example/x", "format": "image/jpeg" },
+        { "title": "plan.pdf", "url": "https://img.kleinanzeigen.de/files/plan.pdf", "format": "pdf" },
+        { "title": "evil", "url": "https://img.kleinanzeigen.de.evil.example/x.jpg", "format": "image/jpeg" },
+        { "title": "plain", "url": "http://img.kleinanzeigen.de/x.jpg", "format": "image/jpeg" },
+        { "title": "creds", "url": "https://user:pw@img.kleinanzeigen.de/x.jpg" },
+        { "title": "script", "url": "javascript:alert(1)" },
+        "https://img.kleinanzeigen.de/string.jpg",
+        { "title": "nourl" }
+      ]
+    }
+  ]
+}

@@ -1,8 +1,13 @@
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
 import { expect, test } from "vitest";
 import { z } from "zod";
 
 import { accountInputs, markUntrusted } from "../src/accountTools";
 import { AccountService, DUPLICATE_WINDOW_MS } from "../src/accounts";
+import { attachmentUrl, fetchImage, imageType, parseKaConversation } from "../src/accountSites";
 import { allowed, runProbes } from "../src/diagnostic";
 import { fakeJwt, memoryIndex, memoryStorage, scriptedFetch, type Call } from "./helpers/memory";
 import { seal, unseal } from "../src/vault";
@@ -553,4 +558,67 @@ test("KA renews from the website first when cookies are stored, even if a refres
   const service = new AccountService({ storage, index: memoryIndex(), label: "me", secret: SECRET, fetcher, now: () => 5_000_000_000 });
   expect(await service.renewKleinanzeigenNow()).toMatchObject({ renewed: true, source: "website" });
   expect(calls.map((c) => c.url)).toEqual(["https://www.kleinanzeigen.de/m-access-token.json"]);
+});
+
+const KA_THREAD = JSON.parse(readFileSync(join(dirname(fileURLToPath(import.meta.url)), "fixtures", "kleinanzeigen_thread_attachments.json"), "utf8"));
+const JPEG = Uint8Array.from([0xff, 0xd8, 0xff, 0xe0, 0x4a, 0x46, 0x49, 0x46]);
+const padded = (size: number): Uint8Array => Uint8Array.from({ length: size }, (_, at) => JPEG[at] ?? 0);
+
+test("KA attachments: only https URLs on Kleinanzeigen hosts survive, with type and name", () => {
+  const thread = parseKaConversation(KA_THREAD, "abc:1");
+  expect(thread.messages[0].attachments).toBeUndefined();
+  expect(thread.messages[1].text).toBe("");
+  expect(thread.messages[1].attachments).toEqual([
+    { url: "https://img.kleinanzeigen.de/api/v1/prod-ads/images/aa/aa000000-0000-0000-0000-000000000001?rule=$_59.JPG", content_type: "image/jpeg", name: "bild1.jpg" },
+    { url: "https://gateway.kleinanzeigen.de/messagebox/api/users/777/abc1?messageId=m2&filename=bild2.jpg", content_type: "image/jpeg", name: "bild2.jpg" },
+    { url: "https://api.kleinanzeigen.de/api/users/777/abc1?messageId=m2&filename=bild3.jpg", content_type: "image/jpeg", name: "bild3.jpg" },
+    { url: "https://img.kleinanzeigen.de/files/plan.pdf", content_type: "application/pdf", name: "plan.pdf" },
+  ]);
+  expect(attachmentUrl("https://i.ebayimg.com/00/s/x/$_57.JPG", /^(?:[a-z0-9-]+\.)*ebayimg\.com$/)).toBe("https://i.ebayimg.com/00/s/x/$_57.JPG");
+  expect(attachmentUrl("https://img.kleinanzeigen.de:8443/x", /kleinanzeigen\.de$/)).toBeNull();
+  expect(attachmentUrl(`https://img.kleinanzeigen.de/${"a".repeat(3000)}`, /kleinanzeigen\.de$/)).toBeNull();
+});
+
+test("KA images: fetched from allowed hosts only, the token goes to the gateway alone, and non-images are dropped", async () => {
+  const { service, calls } = await connected((call) => {
+    if (call.method === "PATCH") return { json: KA_THREAD };
+    if (call.url.includes("api.kleinanzeigen.de")) return { text: "<html>blocked</html>" };
+    return { bytes: JPEG, headers: { "content-type": "image/jpeg" } };
+  });
+  const detail = await service.getConversation("kleinanzeigen", "abc:1");
+  const images = await service.conversationImages("kleinanzeigen", detail);
+  expect(images).toHaveLength(2);
+  expect(images[0]).toMatchObject({ message_id: "m2", mime_type: "image/jpeg", url: expect.stringContaining("img.kleinanzeigen.de/api/v1/prod-ads") });
+  expect(images[1].url).toContain("gateway.kleinanzeigen.de/messagebox/api/users/777/");
+  expect(imageType(Uint8Array.from(atob(images[0].data), (c) => c.charCodeAt(0)))).toBe("image/jpeg");
+  const fetched = calls.slice(1);
+  expect(fetched.map((c) => new URL(c.url).hostname)).toEqual(["img.kleinanzeigen.de", "gateway.kleinanzeigen.de", "api.kleinanzeigen.de"]);
+  expect(fetched[0].headers.Authorization).toBeUndefined();
+  expect(fetched[0].headers.Cookie).toBeUndefined();
+  expect(fetched[1].headers.Authorization).toBe(`Bearer ${KA.access_token}`);
+  expect(fetched[1].headers.Accept).toBe("application/json");
+  expect(fetched[2].headers.Authorization).toBeUndefined();
+});
+
+test("KA images: a body over the size limit and a failed fetch give no image", async () => {
+  const big = (async () => new Response(padded(208), { status: 200 })) as typeof fetch;
+  expect(await fetchImage(big, "https://img.kleinanzeigen.de/a", {}, 100)).toBeNull();
+  expect(await fetchImage(big, "https://img.kleinanzeigen.de/a", {}, 1000)).toMatchObject({ mime_type: "image/jpeg" });
+  const moved = (async () => new Response(null, { status: 302, headers: { location: "https://evil.example/" } })) as typeof fetch;
+  expect(await fetchImage(moved, "https://img.kleinanzeigen.de/a", {}, 1000)).toBeNull();
+  const broken = (async () => { throw new Error("down"); }) as typeof fetch;
+  expect(await fetchImage(broken, "https://img.kleinanzeigen.de/a", {}, 1000)).toBeNull();
+});
+
+test("images are not offered for a site without attachment support", async () => {
+  const { service } = await connected(() => ({ json: {} }));
+  expect(await service.conversationImages("wggesucht", { site: "wggesucht", id: "55", ad_id: null, ad_url: null, title: "", counterpart: "", messages: [] })).toEqual([]);
+});
+
+test("KA thread diagnostic reports key shapes and link hosts and never a text or a full URL", async () => {
+  const { service } = await connected(() => ({ json: KA_THREAD }));
+  const shape = JSON.stringify(await service.kaThreadProbe("abc:1"));
+  expect(shape).toContain("\"host\":\"img.kleinanzeigen.de\"");
+  expect(shape).toContain("\"query_names\":[\"rule\"]");
+  expect(shape).not.toMatch(/Hallo|bild1|aa000000|https:\/\//);
 });
