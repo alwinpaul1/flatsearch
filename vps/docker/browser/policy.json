@@ -1,9 +1,10 @@
 {
-  "URLBlocklist": ["*"],
+  "URLBlocklist": ["*", "www.google.com/search", "www.google.com/webhp"],
   "URLAllowlist": [
-    "kleinanzeigen.de", "wg-gesucht.de", "immobilienscout24.de", "static-immobilienscout24.de",
+    "kleinanzeigen.de", "wg-gesucht.de", "immobilienscout24.de", "static-immobilienscout24.de", "is24-static.com",
     "accounts.google.com", "accounts.youtube.com", "myaccount.google.com", "google.com/recaptcha", "recaptcha.net", "gstatic.com",
-    "appleid.apple.com", "idmsa.apple.com", "facebook.com", "hcaptcha.com", "challenges.cloudflare.com", "awswaf.com", "oktacdn.com", "cdn.auth0.com", "cdn.consentmanager.net",
+    "www.google.com", "apis.google.com", "ogs.google.com", "play.google.com", "fonts.googleapis.com", "lh3.googleusercontent.com",
+    "appleid.apple.com", "idmsa.apple.com", "appleid.cdn-apple.com", "www.apple.com", "facebook.com", "hcaptcha.com", "challenges.cloudflare.com", "awswaf.com", "oktacdn.com", "cdn.auth0.com", "cdn.consentmanager.net",
     "about:blank", "about:srcdoc"
   ],
   "SyncDisabled": true,

@@ -76,7 +76,14 @@ impl Site {
         match self {
             Site::Kleinanzeigen => lower.contains("nachrichten") && lower.contains("kleinanzeigen"),
             Site::Wggesucht => lower.contains("nachrichten") || lower.contains("konversation"),
-            Site::Immoscout => lower.contains("nachrichten") || lower.contains("postfach"),
+            Site::Immoscout => lower.contains("nachrichten") || lower.contains("postfach") || lower.contains("persönlicher bereich"),
+        }
+    }
+
+    pub fn title_stable_polls(self) -> u8 {
+        match self {
+            Site::Kleinanzeigen | Site::Wggesucht => 2,
+            Site::Immoscout => 8,
         }
     }
 }
@@ -320,6 +327,10 @@ mod tests {
         assert!(!Site::Wggesucht.signed_in_title("WG Zimmer und Wohnungen : WG-Gesucht.de"));
         assert!(Site::Immoscout.signed_in_title("Nachrichten | ImmoScout24"));
         assert!(!Site::Immoscout.signed_in_title("Anmelden | ImmoScout24"));
+        assert!(Site::Immoscout.signed_in_title("Ihr persönlicher Bereich bei ImmobilienScout24"));
+        assert!(!Site::Immoscout.signed_in_title("Welcome - ImmobilienScout24"));
+        assert!(!Site::Wggesucht.signed_in_title("Ihr persönlicher Bereich bei ImmobilienScout24"));
+        assert!(Site::Immoscout.title_stable_polls() > Site::Wggesucht.title_stable_polls());
         assert!(!Site::Immoscout.signed_in_title("Ich bin kein Roboter - ImmobilienScout24"));
     }
 

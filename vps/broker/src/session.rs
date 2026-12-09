@@ -26,7 +26,6 @@ const BUSY_RETRY: Duration = Duration::from_secs(3);
 const AGENT_BOOT: Duration = Duration::from_secs(25);
 const AGENT_CALL: Duration = Duration::from_secs(45);
 const HARVEST_CALL: Duration = Duration::from_secs(50);
-const TITLE_STABLE_POLLS: u8 = 2;
 const DEAD_BROWSER_POLLS: u8 = 3;
 const START_WIDTH: u32 = 1280;
 const START_HEIGHT: u32 = 800;
@@ -1011,7 +1010,7 @@ impl App {
                                     }
                                     let signed = state.titles.get(site.key()).is_some_and(|title| site.signed_in_title(title));
                                     stable = if signed { stable + 1 } else { 0 };
-                                    if stable >= TITLE_STABLE_POLLS {
+                                    if stable >= site.title_stable_polls() {
                                         stable = 0;
                                         self.signed(id, at).await;
                                     }

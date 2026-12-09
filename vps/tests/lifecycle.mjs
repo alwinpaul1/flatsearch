@@ -339,9 +339,10 @@ class Viewer {
     return shades.size;
   }
 
-  pointer(x, y) {
+  pointer(x, y, buttons = 0) {
     const event = Buffer.alloc(6);
     event[0] = 5;
+    event[1] = buttons;
     event.writeUInt16BE(x, 2);
     event.writeUInt16BE(y, 4);
     this.socket.send(event);
@@ -714,6 +715,37 @@ const scenarios = {
       await viewer.ended();
       viewer.disconnect();
       await settled(site);
+    }
+  },
+
+  async probe() {
+    const [site, ...actions] = (process.env.FLATSEARCH_PROBE ?? "").split(";").map((part) => part.trim()).filter(Boolean);
+    if (!SITES.includes(site)) throw new Error("set FLATSEARCH_PROBE to '<site>; wait 8; shot name; click x y; select <site>; signed; ...'");
+    const viewer = await warm(site);
+    await viewer.ready();
+    await viewer.connect();
+    try {
+      for (const action of actions) {
+        const [verb, first = "", second = ""] = action.split(/\s+/);
+        if (verb === "wait") await sleep(Number(first) * 1000);
+        else if (verb === "click") {
+          viewer.pointer(Number(first), Number(second));
+          await sleep(120);
+          viewer.pointer(Number(first), Number(second), 1);
+          await sleep(80);
+          viewer.pointer(Number(first), Number(second));
+        } else if (verb === "shot") {
+          const file = join(process.env.FLATSEARCH_SHOTS ?? ".", `${first}.png`);
+          const view = await viewer.state();
+          console.log(`  shot ${file}: ${await viewer.screenshot(file)} sampled colours; ${view.steps.map((step) => `${step.site}=${step.state}`).join(" ")}; notice="${view.steps.find((step) => step.message)?.message ?? ""}"`);
+        } else if (verb === "select") console.log(`  select ${first}: ${await viewer.command("select", first)}`);
+        else if (verb === "signed" || verb === "skip") console.log(`  ${verb}: ${await viewer.command(verb, first || undefined)}`);
+        else throw new Error(`unknown probe action ${verb}`);
+      }
+    } finally {
+      await viewer.command("cancel");
+      await viewer.ended().catch(() => null);
+      viewer.disconnect();
     }
   },
 

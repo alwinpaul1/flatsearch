@@ -626,7 +626,8 @@ mod tests {
     #[test]
     fn chrome_stops_at_the_app_callback_because_the_policy_blocks_every_address_that_is_not_listed() {
         let policy: Value = serde_json::from_str(include_str!("../../docker/browser/policy.json")).unwrap();
-        assert_eq!(policy["URLBlocklist"], json!(["*"]));
+        assert_eq!(policy["URLBlocklist"][0], json!("*"));
+        assert!(policy["URLBlocklist"].as_array().unwrap().iter().all(|entry| entry == "*" || entry.as_str().unwrap().starts_with("www.google.com/")));
         let allowed: Vec<&str> = policy["URLAllowlist"].as_array().unwrap().iter().filter_map(Value::as_str).collect();
         assert!(allowed.contains(&"immobilienscout24.de"));
         assert!(!allowed.iter().any(|entry| entry.contains("loginCallback") || entry.starts_with("immobilienscout24.de:")));

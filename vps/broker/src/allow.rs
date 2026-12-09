@@ -69,6 +69,28 @@ mod tests {
     }
 
     #[test]
+    fn every_proxy_host_is_also_allowed_by_the_browser_policy() {
+        let policy: serde_json::Value = serde_json::from_str(include_str!("../../docker/browser/policy.json")).unwrap();
+        let entries = |name: &str| -> Vec<String> { policy[name].as_array().unwrap().iter().map(|entry| entry.as_str().unwrap().to_ascii_lowercase()).collect() };
+        let allowed = entries("URLAllowlist");
+        let blocked = entries("URLBlocklist");
+        assert_eq!(blocked[0], "*");
+        let hosts: Vec<&str> = include_str!("../allowlist.txt").lines().map(str::trim).filter(|line| !line.is_empty()).collect();
+        assert!(hosts.len() > 20);
+        for host in hosts {
+            let covered = allowed.iter().any(|entry| !entry.contains('/') && !entry.contains(':') && (host == entry || host.ends_with(&format!(".{entry}"))));
+            assert!(covered, "{host} passes the proxy but URLAllowlist does not cover it, so Chrome blocks it");
+        }
+        for entry in &blocked[1..] {
+            let (host, path) = entry.split_once('/').unwrap();
+            assert!(allowed.iter().any(|open| open == host) && !path.is_empty(), "{entry}");
+        }
+        for wide in ["google.com", "apple.com", "googleusercontent.com", "googleapis.com"] {
+            assert!(!allowed.iter().any(|entry| entry == wide), "{wide}");
+        }
+    }
+
+    #[test]
     fn only_public_ipv4_addresses_are_dialled() {
         for ip in ["10.0.0.5", "172.18.0.2", "172.17.0.1", "192.168.1.1", "127.0.0.1", "169.254.169.254", "100.111.104.6", "0.0.0.0", "224.0.0.1", "255.255.255.255", "198.18.0.1", "::1", "2a00:1450::1"] {
             assert!(public_address(ip.parse().unwrap()).is_none(), "{ip}");
