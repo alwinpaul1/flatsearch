@@ -3,7 +3,6 @@ import RFB from "./novnc/core/rfb.js";
 const POLL_MS = 1500;
 const SOON_MS = 250;
 const LEAVE_MS = 1200;
-const KEY_CONTROL = 0xffe3;
 const KEY_BACKSPACE = 0xff08;
 const KEY_RETURN = 0xff0d;
 const GLIDE_MS = 250;
@@ -150,7 +149,7 @@ function ended(view) {
   const good = view.outcome === "finished";
   show(good ? "" : "bad", heading, good && view.next ? "Taking you to the next step." : text);
   summary(view);
-  for (const id of ["signed", "skip", "paste", "keys", "leave", "notice", "hint"]) el(id).hidden = true;
+  for (const id of ["signed", "skip", "keys", "leave", "notice", "hint"]) el(id).hidden = true;
   const onward = el("onward");
   if (view.next) {
     onward.href = view.next;
@@ -176,7 +175,6 @@ function render(view) {
   const ready = view.phase === "ready" && Boolean(active) && !saving;
   el("signed").hidden = !ready;
   el("skip").hidden = !ready;
-  el("paste").hidden = !ready || !navigator.clipboard?.readText;
   el("keys").hidden = !ready || !touch;
   el("leave").textContent = stored ? "Done" : "Cancel";
   el("hint").hidden = !ready || Boolean(active.message);
@@ -208,7 +206,7 @@ async function poll() {
     disconnect();
     show("bad", "This sign-in has ended", "Go back to the setup page to start again.");
     el("back").hidden = history.length < 2;
-    for (const id of ["signed", "skip", "paste", "keys", "leave", "notice", "hint"]) el(id).hidden = true;
+    for (const id of ["signed", "skip", "keys", "leave", "notice", "hint"]) el(id).hidden = true;
     return;
   }
   if (!response.ok) return;
@@ -231,24 +229,6 @@ el("app-apple").addEventListener("click", () => post("app_apple", "immoscout"));
 el("app-password").addEventListener("click", () => post("app_password", "immoscout"));
 el("leave").addEventListener("click", () => post(el("leave").textContent === "Done" ? "done" : "cancel"));
 el("back").addEventListener("click", () => history.back());
-el("paste").addEventListener("click", async () => {
-  if (!rfb) return;
-  let text = "";
-  try {
-    text = await navigator.clipboard.readText();
-  } catch {
-    return;
-  }
-  if (!text) return;
-  rfb.clipboardPasteFrom(text);
-  setTimeout(() => {
-    if (!rfb) return;
-    rfb.sendKey(KEY_CONTROL, "ControlLeft", true);
-    rfb.sendKey(0x76, "KeyV");
-    rfb.sendKey(KEY_CONTROL, "ControlLeft", false);
-    rfb.focus();
-  }, 200);
-});
 
 const typing = el("typing");
 el("keys").addEventListener("click", () => typing.focus());
