@@ -1,6 +1,8 @@
 import "./join.css";
 
 const RESET_MS = 1800;
+const GLIDE_MS = 400;
+const GLIDE_EASE = "cubic-bezier(0.32, 0.72, 0, 1)";
 const STEP: Record<string, number> = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 };
 
 function enhanceTabs(root: HTMLElement): void {
@@ -9,7 +11,26 @@ function enhanceTabs(root: HTMLElement): void {
   const panels = tabs.map((tab) => document.getElementById(tab.getAttribute("aria-controls") ?? ""));
   if (!list || tabs.length === 0 || panels.some((panel) => panel === null)) return;
 
+  const glide = document.createElement("span");
+  glide.className = "glide";
+  glide.setAttribute("aria-hidden", "true");
+  list.prepend(glide);
+  list.dataset.glide = "";
+  let active = 0;
+
+  let moved = false;
+  const place = (): void => {
+    const tab = tabs[active];
+    if (!tab) return;
+    const motion = moved && !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    glide.animate(
+      [{ width: `${tab.offsetWidth}px`, height: `${tab.offsetHeight}px`, transform: `translate(${tab.offsetLeft}px, ${tab.offsetTop}px)` }],
+      { duration: motion ? GLIDE_MS : 0, easing: GLIDE_EASE, fill: "forwards" },
+    );
+  };
+
   const select = (chosen: number, focus: boolean): void => {
+    active = chosen;
     tabs.forEach((tab, index) => {
       const on = index === chosen;
       tab.setAttribute("aria-selected", String(on));
@@ -18,6 +39,7 @@ function enhanceTabs(root: HTMLElement): void {
       if (panel) panel.hidden = !on;
     });
     if (focus) tabs[chosen]?.focus();
+    place();
   };
 
   tabs.forEach((tab, index) => {
@@ -46,6 +68,11 @@ function enhanceTabs(root: HTMLElement): void {
 
   select(Math.max(0, tabs.findIndex((tab) => tab.getAttribute("aria-selected") === "true")), false);
   list.hidden = false;
+  place();
+  new ResizeObserver(place).observe(list);
+  requestAnimationFrame(() => {
+    moved = true;
+  });
 }
 
 function selectAndCopy(source: HTMLElement): boolean {
