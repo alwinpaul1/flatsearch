@@ -319,3 +319,11 @@ test("an expired ImmoScout24 session reports ended in keepalive and asks to conn
 test("bot-protection cookies are stripped and the rest kept in order", () => {
   expect(withoutBotTokens("a=1; aws-waf-token=x; reese84=y; b=2; datadome=z; _abck=q")).toBe("a=1; b=2");
 });
+
+test("a rooms range with a half room is written as 1.0-2.5, never 2.5.0", () => {
+  const q = searchQuery({ price_max: 1000, rooms_min: 1, rooms_max: 2.5 });
+  const params = immoscout.searchParams("/de/berlin/berlin", q, 1);
+  expect(params.get("numberofrooms")).toBe("1.0-2.5");
+  expect(params.get("price")).toBe("-1000.0");
+  expect(immoscout.searchParams("/de/berlin/berlin", searchQuery({ rooms_min: 1.5, size_min_m2: 35.5 }), 1).get("numberofrooms")).toBe("1.5-");
+});

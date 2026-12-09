@@ -442,7 +442,7 @@ export function parseWgConversationPage(html: string, id: string, ownUserId: str
     messages.push({
       id: /(\d{1,20})$/.exec(attribute(shell[0], "id"))?.[1] ?? "",
       from_me: mine, sender: mine ? "" : counterpart, text: htmlText(inner(segment, "message_content"), 20000),
-      sent_at: stamp, kind: "text",
+      sent_at: stamp, kind: "text", ...withAttachments(parseWgAttachments(segment.slice(content.index))),
     });
   }
   return {
@@ -521,6 +521,41 @@ export class WgAccount implements Account<WgState> {
   async conversation(id: string): Promise<ConversationDetail> {
     const html = await this.page(`nachricht.html?${new URLSearchParams({ "nachrichten-id": this.thread(id) })}`);
     return parseWgConversationPage(html, id, this.state.user_id);
+  }
+
+  async images(detail: ConversationDetail): Promise<ConversationImage[]> {
+    return attachedImages(this.io.fetcher, detail, WG_ATTACHMENT_HOST, (host) => ({
+      Accept: "image/*,*/*", "User-Agent": pageUserAgent(this.state), ...(host === WG_HOST && this.state.cookies ? { Cookie: this.state.cookies } : {}),
+    }));
+  }
+
+  async threadShape(id: string): Promise<Record<string, unknown>> {
+    const html = await this.page(`nachricht.html?${new URLSearchParams({ "nachrichten-id": this.thread(id) })}`);
+    const starts = [...html.matchAll(WG_SEGMENT)].map((m) => m.index);
+    const from = starts[0] ?? 0;
+    const last = starts[starts.length - 1] ?? 0;
+    const stop = html.slice(last + 1).search(WG_THREAD_END);
+    const region = html.slice(from, stop >= 0 ? last + 1 + stop : from + 200000);
+    const tags: Record<string, unknown>[] = [];
+    for (const m of region.matchAll(/<(img|a|source|video|iframe|object|embed)\b[^>]{0,2000}>/gi)) {
+      if (tags.length >= 40) break;
+      const links: Record<string, unknown>[] = [];
+      for (const pair of m[0].matchAll(/\s([a-zA-Z0-9_:-]{1,40})=["']([^"']{1,2100})["']/g)) {
+        if (!/^(?:https?:)?\/\/|^\//.test(pair[2])) continue;
+        try {
+          links.push({ attribute: pair[1], ...linkShapes(new URL(unescape(pair[2]), WG_BASE).href)[0] });
+        } catch {
+          links.push({ attribute: pair[1], scheme: "unparsed" });
+        }
+      }
+      tags.push({
+        tag: m[1].toLowerCase(), classes: attribute(m[0], "class").slice(0, 120),
+        attributes: [...m[0].matchAll(/\s([a-zA-Z0-9_:-]{1,40})=/g)].map((found) => found[1]).slice(0, 20), links,
+      });
+    }
+    const classes = new Set<string>();
+    for (const m of region.matchAll(/class=["']([^"']{1,300})["']/g)) for (const name of m[1].split(/\s+/)) if (name && classes.size < 150) classes.add(name.slice(0, 40));
+    return { messages: starts.length, region_length: region.length, classes: [...classes].sort(), tags };
   }
 
   async reply(id: string, text: string): Promise<void> {
@@ -698,6 +733,12 @@ export function kaStateFromImport(fields: Record<string, string>): KaState {
 }
 
 const KA_ATTACHMENT_HOST = /^(?:[a-z0-9-]+\.)*(?:kleinanzeigen\.de|ebayimg\.com)$/;
+const WG_ATTACHMENT_HOST = /^(?:[a-z0-9-]+\.)*wg-gesucht\.de$/;
+const WG_IMAGE_HOST = "img.wg-gesucht.de";
+const WG_PROFILE_IMAGE = /\b(?:conversation_profile_image|mini_profile|profile_image)\b/;
+const WG_FILE_HINT = /attachment|anhang|download|upload|datei/i;
+const IS24_ATTACHMENT_HOST = /^(?:[a-z0-9-]+\.)*(?:immobilienscout24\.de|static-immobilienscout24\.de)$/;
+const IS24_APP_HOSTS = [new URL(IS24_MOBILE_API).hostname];
 const KA_GATEWAY_HOST = new URL(KA_GATEWAY).hostname;
 const ATTACHMENT_TYPES: Record<string, string> = {
   jpg: "image/jpeg", jpeg: "image/jpeg", png: "image/png", gif: "image/gif", webp: "image/webp", pdf: "application/pdf",
@@ -739,6 +780,74 @@ export function linkShapes(value: unknown, path = "", found: Record<string, unkn
   }
   return found;
 }
+
+function fileName(url: string): string | null {
+  const last = new URL(url).pathname.split("/").filter(Boolean).pop() ?? "";
+  try {
+    return clean(decodeURIComponent(last), 200) || null;
+  } catch {
+    return clean(last, 200) || null;
+  }
+}
+
+export function parseWgAttachments(segment: string): Attachment[] {
+  const found = new Map<string, Attachment>();
+  for (const m of segment.matchAll(/<(img|a)\b[^>]{0,2000}>/gi)) {
+    if (found.size >= MAX_ATTACHMENTS) break;
+    const tag = m[0];
+    const image = m[1].toLowerCase() === "img";
+    if (WG_PROFILE_IMAGE.test(attribute(tag, "class"))) continue;
+    const raw = unescape(attribute(tag, image ? "src" : "href"));
+    if (!raw) continue;
+    let absolute: string;
+    try {
+      absolute = new URL(raw, WG_BASE).href;
+    } catch {
+      continue;
+    }
+    const url = attachmentUrl(absolute, WG_ATTACHMENT_HOST);
+    if (!url || found.has(url)) continue;
+    const media = new URL(url).hostname === WG_IMAGE_HOST;
+    if (!image && !media && !WG_FILE_HINT.test(tag)) continue;
+    const extension = /\.([a-z0-9]{2,5})$/i.exec(new URL(url).pathname)?.[1] ?? "";
+    found.set(url, { url, content_type: attachmentType(extension) ?? (image ? "image/jpeg" : null), name: clean(unescape(attribute(tag, "download") || attribute(tag, "title") || attribute(tag, "alt")), 200) || fileName(url) });
+  }
+  return [...found.values()];
+}
+
+export function parseIs24Attachments(value: unknown): Attachment[] {
+  const found: Attachment[] = [];
+  for (const item of (Array.isArray(value) ? value : []).slice(0, MAX_ATTACHMENTS)) {
+    if (!isObject(item)) continue;
+    const url = ["url", "downloadUrl", "fileUrl", "href", "link", "previewUrl", "thumbnailUrl"]
+      .map((key) => attachmentUrl(item[key], IS24_ATTACHMENT_HOST)).find((candidate) => candidate !== null);
+    if (!url) continue;
+    found.push({
+      url, content_type: attachmentType(pick(item, ["mimeType", "contentType", "mediaType", "format", "fileType", "type"])),
+      name: clean(pick(item, ["fileName", "filename", "name", "title"]), 200) || null,
+    });
+  }
+  return found;
+}
+
+export async function attachedImages(fetcher: Fetcher, detail: ConversationDetail, hosts: RegExp, headersFor: (host: string) => Record<string, string>): Promise<ConversationImage[]> {
+  const wanted = detail.messages
+    .flatMap((message) => (message.attachments ?? []).map((attachment) => ({ message_id: message.id, ...attachment })))
+    .filter((attachment) => attachment.content_type === null || attachment.content_type.startsWith("image/"))
+    .slice(-MAX_IMAGES);
+  const found: ConversationImage[] = [];
+  let budget = MAX_IMAGES_TOTAL_BYTES;
+  for (const { message_id, url } of wanted) {
+    if (!attachmentUrl(url, hosts)) continue;
+    const image = await fetchImage(fetcher, url, headersFor(new URL(url).hostname), Math.min(MAX_IMAGE_BYTES, budget));
+    if (!image) continue;
+    budget -= Math.ceil(image.data.length * 0.75);
+    found.push({ message_id, url, ...image });
+  }
+  return found;
+}
+
+const withAttachments = (attachments: Attachment[]): { attachments?: Attachment[] } => (attachments.length ? { attachments } : {});
 
 export function parseKaAttachments(value: unknown): Attachment[] {
   const found: Attachment[] = [];
@@ -825,7 +934,7 @@ export function parseKaConversation(body: unknown, id: string): ConversationDeta
       id: clean(item.messageId, 80), from_me: direction === "OUTBOUND" ? true : direction === "INBOUND" ? false : null, sender: "",
       text: clean(item.text ?? item.textShort ?? item.title), sent_at: clean(item.receivedDate, 40) || null,
       kind: clean(item.type, 40).toLowerCase() || "message",
-      ...(attachments.length ? { attachments } : {}),
+      ...withAttachments(attachments),
     };
   });
   const { site, ad_id, ad_url, title, counterpart } = kaHead(head);
@@ -1123,23 +1232,10 @@ export class KaAccount implements Account<KaState> {
   }
 
   async images(detail: ConversationDetail): Promise<ConversationImage[]> {
-    const wanted = detail.messages
-      .flatMap((message) => (message.attachments ?? []).map((attachment) => ({ message_id: message.id, ...attachment })))
-      .filter((attachment) => attachment.content_type === null || attachment.content_type.startsWith("image/"))
-      .slice(-MAX_IMAGES);
-    const found: ConversationImage[] = [];
-    let budget = MAX_IMAGES_TOTAL_BYTES;
-    if (wanted.length) await this.current();
-    for (const { message_id, url } of wanted) {
-      if (!attachmentUrl(url, KA_ATTACHMENT_HOST)) continue;
-      const signed = new URL(url).hostname === KA_GATEWAY_HOST;
-      const headers: Record<string, string> = signed ? this.headers("bearer") : { "User-Agent": kaHeaders(this.version)["User-Agent"], Accept: "image/*" };
-      const image = await fetchImage(this.io.fetcher, url, headers, Math.min(MAX_IMAGE_BYTES, budget));
-      if (!image) continue;
-      budget -= Math.ceil(image.data.length * 0.75);
-      found.push({ message_id, url, ...image });
-    }
-    return found;
+    if (!detail.messages.some((message) => message.attachments?.length)) return [];
+    await this.current();
+    return attachedImages(this.io.fetcher, detail, KA_ATTACHMENT_HOST, (host) =>
+      (host === KA_GATEWAY_HOST ? this.headers("bearer") : { "User-Agent": kaHeaders(this.version)["User-Agent"], Accept: "image/*" }));
   }
 
   async reply(id: string, text: string): Promise<void> {
@@ -1216,6 +1312,7 @@ export function parseIs24Conversation(body: unknown, id: string): ConversationDe
       id: clean(item.id, 80), from_me: mine, sender: mine === true ? "me" : counterpart,
       text: clean(item.message, 20000), sent_at: clean(item.creationDateTime, 40) || null,
       kind: [clean(item.messageType, 40), item.autoReply === true ? "auto_reply" : ""].filter(Boolean).join(" ") || "text",
+      ...withAttachments(parseIs24Attachments(item.attachments)),
     });
   }
   return {
@@ -1267,6 +1364,7 @@ export function parseIs24AppConversation(body: unknown, id: string): Conversatio
       id: clean(item.id, 80), from_me: mine, sender: mine === true ? "me" : head.counterpart,
       text: clean(item.text, 20000), sent_at: clean(item.creationDateTime, 40) || null,
       kind: [clean(item.type, 40), item.autoReply === true ? "auto_reply" : ""].filter(Boolean).join(" ") || "text",
+      ...withAttachments(parseIs24Attachments(item.attachments)),
     });
   }
   return { site: "immoscout", id, ad_id: head.ad_id, ad_url: head.ad_url, title: head.title, counterpart: head.counterpart, messages };
@@ -1475,6 +1573,42 @@ export class Is24Account implements Account<Is24State> {
       async () => parseIs24Conversation(await this.read(`${IS24_INBOX}/${encodeURIComponent(id)}`), id),
       async () => parseIs24AppConversation(await this.appRead(`seeker/conversations/${encodeURIComponent(id)}`), id),
     );
+  }
+
+  async images(detail: ConversationDetail): Promise<ConversationImage[]> {
+    if (!detail.messages.some((message) => message.attachments?.length)) return [];
+    const cookies = withoutBotTokens(this.state.cookies);
+    const token = this.hasToken ? await this.bearer().catch(() => "") : "";
+    return attachedImages(this.io.fetcher, detail, IS24_ATTACHMENT_HOST, (host): Record<string, string> => {
+      if (host === IS24_HOST && cookies) return { Accept: "image/*,*/*", "User-Agent": pageUserAgent(this.state), Cookie: cookies };
+      if ((host === IS24_HOST || IS24_APP_HOSTS.includes(host)) && token) return { Accept: "image/*,*/*", "User-Agent": IS24_APP_USER_AGENT, Authorization: `Bearer ${token}` };
+      return { Accept: "image/*,*/*", "User-Agent": pageUserAgent(this.state) };
+    });
+  }
+
+  async threadShape(id: string): Promise<Record<string, unknown>> {
+    if (!IS24_THREAD_ID.test(id)) throw new SiteError("That is not an ImmoScout24 conversation id. Take it from list_conversations.");
+    const shapeOf = (body: unknown): Record<string, unknown> => {
+      const root = isObject(body) ? body : {};
+      const seen = new Map<string, unknown>();
+      for (const item of list(root.messages)) {
+        const shape = valueShape(item, 0);
+        const key = JSON.stringify(shape);
+        if (seen.size < 8 && !seen.has(key)) seen.set(key, shape);
+      }
+      return { keys: Object.keys(root).map((key) => key.slice(0, 40)).sort().slice(0, 60), messages: list(root.messages).length, message_shapes: [...seen.values()], links: linkShapes(root.messages) };
+    };
+    const attempt = async (work: () => Promise<unknown>): Promise<Record<string, unknown>> => {
+      try {
+        return shapeOf(await work());
+      } catch (error) {
+        return { failed: error instanceof SiteError ? error.constructor.name : "error" };
+      }
+    };
+    return {
+      website: this.state.cookies ? await attempt(() => this.read(`${IS24_INBOX}/${encodeURIComponent(id)}`)) : null,
+      app: this.state.access_token || this.state.refresh_token ? await attempt(() => this.appRead(`seeker/conversations/${encodeURIComponent(id)}`)) : null,
+    };
   }
 
   async reply(id: string, text: string): Promise<void> {

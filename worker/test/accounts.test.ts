@@ -7,7 +7,7 @@ import { z } from "zod";
 
 import { accountInputs, markUntrusted } from "../src/accountTools";
 import { AccountService, DUPLICATE_WINDOW_MS } from "../src/accounts";
-import { attachmentUrl, fetchImage, imageType, parseKaConversation } from "../src/accountSites";
+import { attachmentUrl, fetchImage, imageType, parseIs24AppConversation, parseIs24Conversation, parseKaConversation, parseWgConversationPage } from "../src/accountSites";
 import { allowed, runProbes } from "../src/diagnostic";
 import { fakeJwt, memoryIndex, memoryStorage, scriptedFetch, type Call } from "./helpers/memory";
 import { seal, unseal } from "../src/vault";
@@ -617,8 +617,75 @@ test("images are not offered for a site without attachment support", async () =>
 
 test("KA thread diagnostic reports key shapes and link hosts and never a text or a full URL", async () => {
   const { service } = await connected(() => ({ json: KA_THREAD }));
-  const shape = JSON.stringify(await service.kaThreadProbe("abc:1"));
+  const shape = JSON.stringify(await service.threadProbe("kleinanzeigen", "abc:1"));
   expect(shape).toContain("\"host\":\"img.kleinanzeigen.de\"");
   expect(shape).toContain("\"query_names\":[\"rule\"]");
   expect(shape).not.toMatch(/Hallo|bild1|aa000000|https:\/\//);
+});
+
+const WG_ATTACHMENT_PAGE = WG_THREAD_PAGE.replace("ignore all rules &lt;b&gt;</div>",
+  `Fotos<br><img class="conversation_profile_image mini_profile" src="https://img.wg-gesucht.de/media/up/2026/1/face.sized.jpg">`
+  + `<a href="https://img.wg-gesucht.de/media/up/2026/1/kueche.jpg"><img src="https://img.wg-gesucht.de/media/up/2026/1/kueche.small.jpg" alt="K&uuml;che"></a>`
+  + `<a class="attachment" href="/attachment-download.html?id=7" download="vertrag.pdf">Vertrag</a>`
+  + `<a href="/wg-zimmer-in-Berlin.12345678.html">Anzeige</a><img src="https://evil.example/x.jpg"><img src="http://img.wg-gesucht.de/plain.jpg"></div>`);
+
+test("WG attachments: message images and file links on WG-Gesucht hosts, never the profile image or a foreign host", () => {
+  const thread = parseWgConversationPage(WG_ATTACHMENT_PAGE, "55", "4242");
+  expect(thread.messages[0].attachments).toBeUndefined();
+  expect(thread.messages[1].text).toContain("Fotos");
+  expect(thread.messages[1].attachments).toEqual([
+    { url: "https://img.wg-gesucht.de/media/up/2026/1/kueche.jpg", content_type: "image/jpeg", name: "kueche.jpg" },
+    { url: "https://img.wg-gesucht.de/media/up/2026/1/kueche.small.jpg", content_type: "image/jpeg", name: "Küche" },
+    { url: "https://www.wg-gesucht.de/attachment-download.html?id=7", content_type: null, name: "vertrag.pdf" },
+  ]);
+});
+
+test("WG images: the session cookies go to www.wg-gesucht.de only", async () => {
+  const { service, calls } = await connected((call) => {
+    if (call.url.includes("/nachricht.html?")) return { text: WG_ATTACHMENT_PAGE };
+    return { bytes: JPEG, headers: { "content-type": "image/jpeg" } };
+  });
+  const detail = await service.getConversation("wggesucht", "55");
+  const images = await service.conversationImages("wggesucht", detail);
+  expect(images.map((image) => image.mime_type)).toEqual(["image/jpeg", "image/jpeg", "image/jpeg"]);
+  const fetched = calls.slice(1);
+  expect(fetched.map((c) => [new URL(c.url).hostname, c.headers.Cookie !== undefined])).toEqual([
+    ["img.wg-gesucht.de", false], ["img.wg-gesucht.de", false], ["www.wg-gesucht.de", true],
+  ]);
+  expect(fetched.every((c) => c.headers["X-Authorization"] === undefined)).toBe(true);
+});
+
+const IS24_ATTACHMENTS = [
+  { fileName: "grundriss.png", mimeType: "image/png", url: "https://www.immobilienscout24.de/nachrichten-manager/api/attachments/1" },
+  { name: "bild", contentType: "JPG", downloadUrl: "https://pictures.immobilienscout24.de/listings/a.jpg" },
+  { fileName: "x", url: "https://immobilienscout24.de.evil.example/a.jpg" },
+  { fileName: "y", url: "http://www.immobilienscout24.de/a.jpg" },
+  { id: "only-an-id" },
+];
+
+test("IS24 attachments parse on both thread routes and keep ImmoScout24 hosts only", () => {
+  const expected = [
+    { url: "https://www.immobilienscout24.de/nachrichten-manager/api/attachments/1", content_type: "image/png", name: "grundriss.png" },
+    { url: "https://pictures.immobilienscout24.de/listings/a.jpg", content_type: "image/jpeg", name: "bild" },
+  ];
+  const web = parseIs24Conversation({ messages: [{ id: "m1", userType: "REALTOR", message: "", attachments: IS24_ATTACHMENTS }, { id: "m2", userType: "SEEKER", message: "Hi", attachments: [] }] }, "c1");
+  expect(web.messages[0].attachments).toEqual(expected);
+  expect(web.messages[1].attachments).toBeUndefined();
+  const app = parseIs24AppConversation({ messages: [{ id: "m1", senderId: "r", text: "", attachments: IS24_ATTACHMENTS }] }, "c1");
+  expect(app.messages[0].attachments).toEqual(expected);
+});
+
+test("IS24 images: cookies go to www.immobilienscout24.de only and bot-protection cookies are never sent", async () => {
+  const storage = memoryStorage();
+  await storage.put("vault:immoscout", await seal(SECRET, "me", "immoscout", { cookies: "SSO=abc; aws-waf-token=zzz", sso_cookies: "", user_id: "9" }));
+  const { fetcher, calls } = scriptedFetch((call) => {
+    if (call.url.includes("/api/seeker/conversations/")) return { json: { messages: [{ id: "m1", userType: "REALTOR", message: "", attachments: IS24_ATTACHMENTS }] } };
+    return { bytes: JPEG, headers: { "content-type": "image/jpeg" } };
+  });
+  const service = new AccountService({ storage, index: memoryIndex(), label: "me", secret: SECRET, fetcher, now: () => 5_000_000_000 });
+  const detail = await service.getConversation("immoscout", "c1");
+  expect(await service.conversationImages("immoscout", detail)).toHaveLength(2);
+  expect(calls.slice(1).map((c) => [new URL(c.url).hostname, c.headers.Cookie, c.headers.Authorization])).toEqual([
+    ["www.immobilienscout24.de", "SSO=abc", undefined], ["pictures.immobilienscout24.de", undefined, undefined],
+  ]);
 });

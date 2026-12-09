@@ -234,11 +234,11 @@ export class AccountService {
     });
   }
 
-  kaThreadProbe(id: string): Promise<Record<string, unknown>> {
-    return this.serial("kleinanzeigen", async () => {
-      const account = await this.account("kleinanzeigen");
-      if (!(account instanceof KaAccount)) throw new AccountToolError("Kleinanzeigen is not connected.");
-      return account.threadShape(id);
+  threadProbe(site: SiteName, id: string): Promise<Record<string, unknown>> {
+    return this.serial(site, async () => {
+      const account = await this.account(site);
+      if (account instanceof KaAccount || account instanceof WgAccount || account instanceof Is24Account) return account.threadShape(id);
+      throw new AccountToolError("That site is not connected.");
     });
   }
 

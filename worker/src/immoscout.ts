@@ -49,8 +49,10 @@ export function germanDate(value: string): string | null {
   return `${m[3]}-${m[2].padStart(2, "0")}-${m[1].padStart(2, "0")}`;
 }
 
+const decimal = (value: number | null): string => (value === null ? "" : Number.isInteger(value) ? `${value}.0` : String(value));
+
 const range = (low: number | null, high: number | null): string | null =>
-  low === null && high === null ? null : `${low === null ? "" : `${low}.0`}-${high === null ? "" : `${high}.0`}`;
+  low === null && high === null ? null : `${decimal(low)}-${decimal(high)}`;
 
 export function searchParams(geocode: string, q: SearchQuery, page: number): URLSearchParams {
   const params = new URLSearchParams({

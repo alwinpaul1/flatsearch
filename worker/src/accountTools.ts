@@ -33,7 +33,7 @@ export const accountInputs = {
       .describe("Extra fields the ad asks for, only values the user gave. Kleinanzeigen lists the required ones when they are missing."),
   }),
   probe: z.object({}),
-  threadProbe: z.object({ id: z.string().min(1).max(120).describe("Kleinanzeigen conversation id from list_conversations.") }),
+  threadProbe: z.object({ site: Site, id: z.string().min(1).max(120).describe("Conversation id from list_conversations.") }),
   adProbe: z.object({ ad: z.string().min(1).max(2048).describe("Kleinanzeigen ad URL or numeric ad id.") }),
   is24ContactProbe: z.object({
     ad: z.string().min(1).max(2048).describe("ImmoScout24 ad URL or numeric ad id."),
@@ -109,7 +109,7 @@ export function registerAccountTools(server: McpServer, service: AccountService,
 
   server.registerTool("get_conversation", {
     title: "Read a conversation",
-    description: "All messages of one conversation. Opening it may mark it as read on the site. A Kleinanzeigen message can carry attachments "
+    description: "All messages of one conversation. Opening it may mark it as read on the site. A message can carry attachments "
       + "(url, content_type, name); the newest 6 images also come back as image blocks after the text, in the order of images_attached. "
       + "Look at them before judging a flat. " + UNTRUSTED_NOTICE,
     inputSchema: accountInputs.get,
@@ -174,13 +174,14 @@ export function registerAccountTools(server: McpServer, service: AccountService,
       annotations: { readOnlyHint: true, openWorldHint: true },
     }, ({ ad }) => respond(() => service.kaContactFieldsProbe(ad)));
 
-    server.registerTool("diagnostic_ka_thread", {
-      title: "Owner diagnostic: Kleinanzeigen thread shape",
-      description: "Owner only. Reads one Kleinanzeigen conversation with the stored session and reports the key names and value shapes of its "
-        + "messages that carry attachments or no text, plus the scheme, host, path shape and query names of each link in them. Returns no text and no values.",
+    server.registerTool("diagnostic_thread_shape", {
+      title: "Owner diagnostic: thread shape",
+      description: "Owner only. Reads one conversation with the stored session and reports the key names and value shapes of its messages "
+        + "(on WG-Gesucht the class names and the image and link tags of the thread markup), plus the scheme, host, path shape and query names "
+        + "of each link in them. On Kleinanzeigen it also reports how one attachment answers a fetch. Returns no text and no values.",
       inputSchema: accountInputs.threadProbe,
       annotations: { readOnlyHint: true, openWorldHint: true },
-    }, ({ id }) => respond(() => service.kaThreadProbe(id)));
+    }, ({ site, id }) => respond(() => service.threadProbe(site, id)));
 
     server.registerTool("diagnostic_wg_structure", {
       title: "Owner diagnostic: WG message page structure",
