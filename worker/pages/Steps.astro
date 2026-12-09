@@ -1,0 +1,11 @@
+---
+interface Props {
+  current: number;
+}
+
+const { current } = Astro.props;
+const steps = ["Name", "Connect accounts", "Back to your agent"];
+---
+<ol class="steps" aria-label="Sign-in steps">
+  {steps.map((step, at) => <li class={at + 1 < current ? "past" : undefined} aria-current={at + 1 === current ? "step" : undefined}>{step}</li>)}
+</ol>

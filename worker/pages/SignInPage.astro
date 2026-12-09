@@ -1,30 +1,33 @@
 ---
 import Layout from "./Layout.astro";
 import Notice from "./Notice.astro";
+import Steps from "./Steps.astro";
 import Top from "./Top.astro";
 import type { SignInPageProps } from "./types";
 
 type Props = SignInPageProps;
 
-const { title, clientName, returnPlace, error, name, invited, action, hidden, maxName } = Astro.props;
+const { title, clientName, error, name, invited, action, hidden, maxName } = Astro.props;
 ---
 <Layout title={title}>
   <Top />
-  <h1>{invited ? "Choose a name to sign in" : "Sign in with an invite code"}</h1>
-  <p class="lead">{clientName ? <b>{clientName}</b> : "Your MCP client"} wants to use flatsearch. After you sign in, this page sends you back to {returnPlace}.</p>
+  <Steps current={1} />
+  <div class="head">
+    <h1>{invited ? "Choose a name" : "Sign in with an invite code"}</h1>
+    <p>for {clientName ? <b>{clientName}</b> : "your MCP client"}</p>
+  </div>
   <Notice error={error} />
-  <form method="post" action={action}>
+  <form method="post" action={action} autocomplete="off">
     {hidden.map(([field, value]) => <input type="hidden" name={field} value={value}>)}
+    {invited && <p class="tag">Invite accepted</p>}
     <div class="field">
-      <label for="name">Your name<span class="hint">Letters and digits. It becomes your account label</span></label>
-      <input id="name" name="name" type="text" required maxlength={maxName} autocomplete="nickname" autocapitalize="none" spellcheck="false" value={name}>
+      <label for="name">Name<span class="hint">Letters and digits</span></label>
+      <input id="name" name="name" type="text" required maxlength={maxName} autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" value={name}>
     </div>
-    {invited ? (
-      <div class="field invited"><span class="dot" aria-hidden="true"></span>Your invite link is accepted. You do not need a code.</div>
-    ) : (
+    {!invited && (
       <div class="field">
-        <label for="invite_code">Invite code<span class="hint">From the person who runs this server</span></label>
-        <input id="invite_code" name="invite_code" type="text" required maxlength="64" autocomplete="off" autocapitalize="none" spellcheck="false">
+        <label for="invite_code">Invite code<span class="hint">From the person who invited you</span></label>
+        <input id="invite_code" name="invite_code" type="text" required maxlength="64" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false">
       </div>
     )}
     <button type="submit">Continue</button>

@@ -1,7 +1,7 @@
 import { constantTimeEqual, digest, LABEL_PATTERN } from "./auth";
 import { allowed } from "./diagnostic";
 import { SECURITY_HEADERS } from "./guard";
-import { renderJoinPage, renderSignInPage } from "./generated/pages.mjs";
+import { renderJoinPage, renderSignedInPage, renderSignInPage } from "./generated/pages.mjs";
 import { BROKER_LABEL } from "./loginTicket";
 import { hashToken, newToken, ONBOARDING_TTL_SECONDS, outcomePage, page } from "./setup";
 import type { FailedAuthThrottle, Limiter } from "./throttle";
@@ -31,6 +31,7 @@ const MAX_NAME_LENGTH = 64;
 export const AUTHORIZE_PATH = "/authorize";
 export const FINISH_PREFIX = "/authorize/finish/";
 export const FINISH_SECONDS = ONBOARDING_TTL_SECONDS + 300;
+export const RETURN_SECONDS = 10;
 export const JOIN_PREFIX = "/join/";
 export const INVITE_COOKIE = "__Secure-fs_invite";
 export const INVITE_COOKIE_SECONDS = 3600;
@@ -58,7 +59,7 @@ export interface OAuthContext {
   guard: FailedAuthThrottle;
   now: () => number;
   readBody: (request: Request) => Promise<string | null>;
-  onboard: (label: string, onward: string, formTarget: string) => Promise<string>;
+  onboard: (label: string) => Promise<string | null>;
 }
 
 interface ClientRow {
@@ -156,13 +157,6 @@ function formTarget(redirectUri: string): string {
   return url.protocol === "https:" || url.protocol === "http:" ? url.origin : url.protocol;
 }
 
-function returnPlace(redirectUri: string): string {
-  const url = new URL(redirectUri);
-  if (url.protocol === "https:") return url.host;
-  if (url.protocol === "http:") return "an app on this computer";
-  return `the ${url.protocol.slice(0, -1)} app`;
-}
-
 function resourceUrl(origin: string, value: string): URL | null {
   let url: URL;
   try {
@@ -238,7 +232,7 @@ async function signInPage(status: number, asked: Asked, error: string, name: str
     ["state", asked.state], ["code_challenge", asked.challenge], ["code_challenge_method", "S256"],
   ];
   return page(status, await renderSignInPage({
-    title: "Sign in to flatsearch", clientName: asked.clientName, returnPlace: returnPlace(asked.redirectUri), error, name, invited,
+    title: "Sign in to flatsearch", clientName: asked.clientName, error, name, invited,
     action: AUTHORIZE_PATH, hidden, maxName: MAX_NAME_LENGTH,
   }), formTarget(asked.redirectUri));
 }
@@ -399,7 +393,6 @@ export async function authorize(request: Request, url: URL, ctx: OAuthContext): 
   const params = new URLSearchParams(text);
   const asked = await askedFrom(params, ctx);
   if (typeof asked === "string") return refusal(400, "This sign-in request is not valid", asked);
-  const target = formTarget(asked.redirectUri);
   const name = (params.get("name") ?? "").trim().slice(0, MAX_NAME_LENGTH);
   const typed = (params.get("invite_code") ?? "").trim();
   const linked = typed ? null : await linkedInvite(request, asked, ctx);
@@ -448,7 +441,11 @@ export async function authorize(request: Request, url: URL, ctx: OAuthContext): 
       .bind(await hashToken(finishToken), keyId, asked.clientId, asked.redirectUri, asked.challenge, asked.state, now + FINISH_SECONDS),
   ]);
   console.log(`signin key=${label} invite=${invite.id}`);
-  const onward = leave(await ctx.onboard(label, `${FINISH_PREFIX}${finishToken}`, target));
+  const finishPath = `${FINISH_PREFIX}${finishToken}`;
+  const connect = await ctx.onboard(label);
+  const onward = connect === null ? leave(finishPath) : await page(200, await renderSignedInPage({
+    title: "Connect your accounts", label, clientName: asked.clientName, connect, finish: finishPath, seconds: RETURN_SECONDS,
+  }));
   if (linked?.fromCookie) onward.headers.append("Set-Cookie", inviteCookie("", 0));
   return onward;
 }

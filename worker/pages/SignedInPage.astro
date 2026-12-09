@@ -1,0 +1,23 @@
+---
+import Layout from "./Layout.astro";
+import Steps from "./Steps.astro";
+import Top from "./Top.astro";
+import type { SignedInPageProps } from "./types";
+
+type Props = SignedInPageProps;
+
+const { title, label, clientName, connect, finish, seconds } = Astro.props;
+const client = clientName || "your MCP client";
+---
+<Layout title={title} refresh={`${seconds};url=${finish}`}>
+  <Top />
+  <Steps current={2} />
+  <div class="head">
+    <h1>Connect your accounts</h1>
+    <p>signed in as <b>{label}</b></p>
+  </div>
+  <p class="lead">Sign in to Kleinanzeigen, WG-Gesucht and ImmoScout24 so your agent can read and send your messages. Each one is optional.</p>
+  <a class="solid" href={connect} target="_blank" rel="noopener">Connect accounts in a new tab</a>
+  <p class="after">This tab goes back to {client} in a few seconds to finish the sign-in. You can also connect accounts later: ask your agent for account_login.</p>
+  <a class="quiet" href={finish}>Go back now</a>
+</Layout>

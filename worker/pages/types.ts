@@ -26,13 +26,21 @@ export interface OutcomePageProps {
 export interface SignInPageProps {
   title: string;
   clientName: string;
-  returnPlace: string;
   error: string;
   name: string;
   invited: boolean;
   action: string;
   hidden: [name: string, value: string][];
   maxName: number;
+}
+
+export interface SignedInPageProps {
+  title: string;
+  label: string;
+  clientName: string;
+  connect: string;
+  finish: string;
+  seconds: number;
 }
 
 export interface JoinPageProps {

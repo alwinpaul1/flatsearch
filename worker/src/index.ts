@@ -11,7 +11,7 @@ import * as kaApi from "./kaApi";
 import * as kleinanzeigen from "./kleinanzeigen";
 import { BROKER_LABEL, BROKER_PREFIX, MAX_BROKER_BODY_BYTES, REDEEM_PATH, RESULT_PATH, ticketLabel, verifiedBrokerMessage, type AppCallback } from "./loginTicket";
 import { buildServer, type Env, type Sessions } from "./server";
-import { AUTH_FAILED_HEADER, hashToken, lookupLabel, TOKEN_PATTERN, type LoginSite } from "./setup";
+import { AUTH_FAILED_HEADER, DONE_PATH, donePage, hashToken, lookupLabel, TOKEN_PATTERN, type LoginSite } from "./setup";
 import { clientKey, FailedAuthThrottle } from "./throttle";
 import { d1LinkIndex } from "./linkIndex";
 import * as wggesucht from "./wggesucht";
@@ -67,9 +67,9 @@ export class FlatsearchSession extends DurableObject<Env> {
     if (Object.values(results).some((result) => result !== "ended")) await this.ctx.storage.setAlarm(Date.now() + KEEPALIVE_MS);
   }
 
-  async onboarding(owner: string, onward: string, formTarget: string): Promise<string> {
-    if (!LABEL_PATTERN.test(owner)) return onward;
-    return this.accounts(owner).onboarding(onward, formTarget);
+  async onboarding(owner: string): Promise<string | null> {
+    if (!LABEL_PATTERN.test(owner)) return null;
+    return this.accounts(owner).onboarding();
   }
 
   async loginRedeem(owner: string, ticketHash: string): Promise<LoginRedeemed | null> {
@@ -112,6 +112,7 @@ async function setupRoute(request: Request, env: Env, url: URL, guard: FailedAut
   const client = clientKey(request.headers.get("CF-Connecting-IP"));
   const wait = request.method === "POST" ? guard.retryAfter(client) : 0;
   if (wait) return reply(429, "too many failed attempts", { "Retry-After": String(wait) });
+  if (url.pathname === DONE_PATH) return request.method === "GET" ? donePage() : reply(405, "method not allowed", { Allow: "GET" });
   const token = url.pathname.slice(ACCOUNT_PREFIX.length);
   const label = TOKEN_PATTERN.test(token) ? await lookupLabel(d1LinkIndex(env.DB), token) : null;
   if (label === null || !LABEL_PATTERN.test(label)) return reply(404, "not found");
@@ -182,14 +183,14 @@ export async function handle(request: Request, env: Env, guard: FailedAuthThrott
       const bytes = await boundedBody(incoming, MAX_OAUTH_BODY_BYTES);
       return bytes === null ? null : new TextDecoder().decode(bytes);
     },
-    onboard: async (label, onward, formTarget) => {
+    onboard: async (label) => {
       try {
         const session = env.SESSIONS.get(env.SESSIONS.idFromName(label)) as unknown as Pick<FlatsearchSession, "onboarding">;
-        const next = await session.onboarding(label, onward, formTarget);
-        return next.startsWith(ACCOUNT_PREFIX) ? next : onward;
+        const first = await session.onboarding(label);
+        return first !== null && first.startsWith(ACCOUNT_PREFIX) ? first : null;
       } catch (error) {
         console.error(`onboarding failed: ${failure(error)}`);
-        return onward;
+        return null;
       }
     },
   };

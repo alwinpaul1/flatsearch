@@ -16,6 +16,7 @@ export const ONBOARDING_TTL_SECONDS = 1800;
 export const MAX_ATTEMPTS = 5;
 export const TOKEN_PATTERN = /^[A-Za-z0-9_-]{43}$/;
 const ACCOUNT_PATH = "/account/";
+export const DONE_PATH = `${ACCOUNT_PATH}done`;
 const MAX_FORM_BYTES = 32 * 1024;
 const MAX_UPLOAD_BYTES = 256 * 1024;
 const FIELD_LIMIT = 9000;
@@ -44,7 +45,6 @@ export interface Pending {
   expiresAt: number;
   attempts: number;
   onward?: string;
-  formTarget?: string;
   step?: string;
   signIn?: Is24SignInPending;
   browserStarts?: number;
@@ -52,7 +52,6 @@ export interface Pending {
 
 export interface Onboarding {
   onward: string;
-  formTarget: string;
   step: string;
 }
 
@@ -144,6 +143,14 @@ export async function outcomePage(status: number, title: string, good: boolean, 
   return page(status, await renderOutcomePage({ title, good, heading, text, ...(onward === undefined ? {} : { onward }) }));
 }
 
+export const donePage = (): Promise<Response> => outcomePage(200, "All set", true, "All set",
+  "Close this tab and go back to your agent. To connect a site later, ask it for account_login.");
+
+function nextLink(onward: string | undefined): string {
+  const token = onward?.startsWith(ACCOUNT_PATH) ? onward.slice(ACCOUNT_PATH.length) : "";
+  return TOKEN_PATTERN.test(token) ? token : "";
+}
+
 const gone = (): Promise<Response> => outcomePage(404, "Link not valid", false, "This link is not valid",
   "It has expired or was already used. Ask your assistant for a new one with account_login.");
 
@@ -153,7 +160,7 @@ function viewOf(pending: Pending, way: "password" | "cookies", browser: boolean,
       ? { kind: "is24Code", channel: pending.signIn.channel === "sms" ? "sms" : "email" }
       : { kind: "is24", way, browser, maxEmail: MAX_EMAIL_CHARS, maxPassword: MAX_PASSWORD_CHARS };
   }
-  if (browser) return { kind: "browserFirst", opened: failed, chained: pending.onward?.startsWith(ACCOUNT_PATH) ?? false };
+  if (browser) return { kind: "browserFirst", opened: failed, chained: nextLink(pending.onward) !== "" };
   return { kind: "upload" };
 }
 
@@ -262,8 +269,6 @@ export async function connectWithCookies(deps: ConnectDeps, site: LoginSite, coo
   }
 }
 
-const cspTarget = (pending: Pending, deps: SetupDeps): string => [pending.formTarget ?? "", deps.browser?.origin ?? ""].filter(Boolean).join(" ");
-
 export async function handleSetup(request: Request, token: string, deps: SetupDeps): Promise<Response> {
   if (!TOKEN_PATTERN.test(token)) return gone();
   const hash = await hashToken(token);
@@ -272,7 +277,7 @@ export async function handleSetup(request: Request, token: string, deps: SetupDe
     if (pending) await discard(deps, hash);
     return gone();
   }
-  const target = cspTarget(pending, deps);
+  const target = deps.browser?.origin ?? "";
   const browser = deps.browser !== undefined;
   const shown = { browser, target };
   if (request.method === "GET") return formPage(200, TITLES[pending.site], pending, shown);
@@ -304,8 +309,8 @@ export async function handleSetup(request: Request, token: string, deps: SetupDe
       }
       await deps.storage.put(`pending:${link}`, current);
       onward = current.onward;
-      const following = onward?.startsWith(ACCOUNT_PATH) ? onward.slice(ACCOUNT_PATH.length) : "";
-      if (!TOKEN_PATTERN.test(following)) break;
+      const following = nextLink(onward);
+      if (!following) break;
       link = await hashToken(following);
       current = await deps.storage.get<Pending>(`pending:${link}`);
       if (current && (current.expiresAt <= deps.now() || steps.some((step) => step.site === current!.site))) current = undefined;

@@ -6,7 +6,7 @@ import { decodeHTML } from "entities";
 import { expect, test } from "vitest";
 
 import type { SetupView } from "../pages/types";
-import { renderJoinPage, renderOutcomePage, renderSetupPage, renderSignInPage, STYLE } from "../src/generated/pages.mjs";
+import { renderJoinPage, renderOutcomePage, renderSetupPage, renderSignedInPage, renderSignInPage, STYLE } from "../src/generated/pages.mjs";
 import { TOKENS } from "../pages/tokens";
 import { page } from "../src/setup";
 
@@ -29,7 +29,7 @@ const VIEWS: SetupView[] = [
 ];
 
 const signIn = (invited: boolean): Promise<string> => renderSignInPage({
-  title: HOSTILE, clientName: HOSTILE, returnPlace: HOSTILE, error: HOSTILE, name: HOSTILE, invited, action: "/authorize",
+  title: HOSTILE, clientName: HOSTILE, error: HOSTILE, name: HOSTILE, invited, action: "/authorize",
   hidden: [["state", HOSTILE], ["client_id", HOSTILE]], maxName: 64,
 });
 
@@ -43,6 +43,7 @@ async function strictPages(): Promise<string[]> {
   pages.push(await renderOutcomePage({ title: HOSTILE, good: false, heading: HOSTILE, text: HOSTILE, onward: HOSTILE }));
   pages.push(await renderOutcomePage({ title: "Connected", good: true, heading: "Connected", text: "Done." }));
   pages.push(await signIn(true), await signIn(false));
+  pages.push(await renderSignedInPage({ title: HOSTILE, label: HOSTILE, clientName: HOSTILE, connect: HOSTILE, finish: HOSTILE, seconds: 10 }));
   return pages;
 }
 
@@ -51,7 +52,7 @@ test("every setup, outcome and sign-in page from Astro carries one style block, 
   const hash = createHash("sha256").update(STYLE).digest("base64");
   expect(csp).toBe(`default-src 'none'; style-src 'sha256-${hash}'; font-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'`);
   const pages = await strictPages();
-  expect(pages).toHaveLength(VIEWS.length * 2 + 4);
+  expect(pages).toHaveLength(VIEWS.length * 2 + 5);
   for (const html of pages) {
     expect(html.startsWith("<!DOCTYPE html><html lang=\"en\"><head>")).toBe(true);
     const styles = [...html.matchAll(/<style>([\s\S]*?)<\/style>/g)];
@@ -86,6 +87,20 @@ test("a hostile value is escaped in the text and in the attributes of the setup,
   expect(form).toContain(`<b>&quot;&gt;&lt;img src=x onerror=alert(1)&gt;`);
   const outcome = await renderOutcomePage({ title: "t", good: false, heading: "h", text: "x", onward: HOSTILE });
   expect(decodeHTML(/<a class="quiet" href="([^"]*)"/.exec(outcome)?.[1] ?? "")).toBe(HOSTILE);
+});
+
+test("the signed-in page returns to the client by a meta refresh and opens the site steps in a new tab, with no script", async () => {
+  const html = await renderSignedInPage({ title: "t", label: "anna", clientName: "", connect: "/account/abc", finish: "/authorize/finish/xyz", seconds: 10 });
+  expect(html).toContain(`<meta http-equiv="refresh" content="10;url=/authorize/finish/xyz">`);
+  expect(html.match(/http-equiv/g)).toHaveLength(1);
+  expect(html).toContain(`<a class="solid" href="/account/abc" target="_blank" rel="noopener">`);
+  expect(html).toContain(`<a class="quiet" href="/authorize/finish/xyz">`);
+  expect(html).toContain("goes back to your MCP client");
+  expect(html).toContain(`<li aria-current="step">Connect accounts</li>`);
+  expect(html).not.toMatch(/<form|<script/);
+  const hostile = await renderSignedInPage({ title: "t", label: "anna", clientName: "x", connect: "/account/abc", finish: HOSTILE, seconds: 10 });
+  expect(decodeHTML(/http-equiv="refresh" content="([^"]*)"/.exec(hostile)?.[1] ?? "")).toBe(`10;url=${HOSTILE}`);
+  for (const other of [await signIn(true), await renderOutcomePage({ title: "t", good: true, heading: "h", text: "x" })]) expect(other).not.toContain("http-equiv");
 });
 
 test("the join page from Astro renders every command without script, loads only its own stylesheet and script, and escapes hostile values", async () => {

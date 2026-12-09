@@ -51,7 +51,7 @@ function setup(path?: string, secret: string | undefined = undefined) {
     SESSIONS: {
       idFromName: (name: string) => name,
       get: (label: string) => ({
-        onboarding: (owner: string, onward: string, formTarget: string) => service(owner).onboarding(onward, formTarget),
+        onboarding: (owner: string) => service(owner).onboarding(),
         fetch: async (request: Request) => {
           const path = new URL(request.url).pathname;
           if (path.startsWith("/account/")) return service(label).setupPage(request, path.slice("/account/".length));
@@ -133,9 +133,17 @@ function setup(path?: string, secret: string | undefined = undefined) {
     method: "POST", body: '{"jsonrpc":"2.0","id":1,"method":"ping"}',
     headers: { "Content-Type": "application/json", ...(bearer ? { Authorization: `Bearer ${bearer}` } : {}) },
   }, ip);
+  const signedIn = async (answer: Response) => {
+    const html = await answer.text();
+    return {
+      html,
+      finish: /<meta http-equiv="refresh" content="10;url=(\/authorize\/finish\/[A-Za-z0-9_-]{43})">/.exec(html)?.[1] as string,
+      connect: /<a class="solid" href="(\/account\/[A-Za-z0-9_-]{43})" target="_blank" rel="noopener">/.exec(html)?.[1] as string,
+    };
+  };
   const labels = () => store.raw.prepare("SELECT label FROM api_keys ORDER BY id").all().map((row: any) => row.label);
   const uses = (code: string) => (store.raw.prepare("SELECT uses FROM invites WHERE sha256 = ?").get(sha(code)) as any).uses;
-  return { store, env, throttle, forwarded, names, storageOf, addKey, addInvite, send, register, pkce, query, submit, upload, skip, follow, tokenCall, signIn, mcp, labels, uses };
+  return { store, env, throttle, forwarded, names, storageOf, addKey, addInvite, send, register, pkce, query, submit, upload, skip, follow, tokenCall, signIn, signedIn, mcp, labels, uses };
 }
 
 let logged: string[] = [];
@@ -533,19 +541,37 @@ test("the admin script creates, lists and revokes invites the Worker accepts, an
   expect((await s.mcp(key)).status).toBe(200);
 }, 60_000);
 
-test("with account storage configured, the sign-in walks through the site steps and binds them to the new label", async () => {
+test("with account storage configured, the client gets its code at once and the site steps run beside it for the new label", async () => {
   const s = setup(undefined, SECRET);
   const { body: client } = await s.register();
   const { verifier, challenge } = s.pkce();
   const accepted = await s.submit(s.query(client.client_id, challenge), "Anna", s.addInvite());
-  expect(accepted.status).toBe(303);
-  const first = accepted.headers.get("Location") as string;
+  expect(accepted.status).toBe(200);
+  expect(accepted.headers.get("Location")).toBeNull();
+  expect(accepted.headers.get("Content-Security-Policy")).toMatch(/^default-src 'none'; style-src 'sha256-[A-Za-z0-9+/=]+'; font-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'$/);
+  expect(accepted.headers.get("Cache-Control")).toBe("no-store");
+  const { html, finish: finishPath, connect: first } = await s.signedIn(accepted);
+  expect(finishPath).toMatch(/^\/authorize\/finish\/[A-Za-z0-9_-]{43}$/);
   expect(first).toMatch(/^\/account\/[A-Za-z0-9_-]{43}$/);
+  expect(html).toContain("signed in as <b>anna</b>");
+  expect(html).toContain("goes back to Claude Code");
+  expect(html).not.toMatch(/<script|<img|<link|<form|\ssrc=/i);
+
+  const done = await s.send(finishPath);
+  expect(done.status).toBe(303);
+  const back = new URL(done.headers.get("Location") as string);
+  expect(`${back.origin}${back.pathname}`).toBe(REDIRECT);
+  expect(back.searchParams.get("state")).toBe("st-1");
+  expect((await s.send(finishPath)).status).toBe(400);
+  const tokens = await (await s.tokenCall({ grant_type: "authorization_code", code: back.searchParams.get("code") as string, code_verifier: verifier, client_id: client.client_id })).json() as any;
+  expect((await s.mcp(tokens.access_token)).status).toBe(200);
+  expect(s.names).toEqual(["anna"]);
+  expect([...s.storageOf("anna").data.keys()].filter((key) => key.startsWith("pending:"))).toHaveLength(3);
 
   const kaPage = await s.send(first);
   const kaHtml = await kaPage.text();
   expect(kaPage.status).toBe(200);
-  expect(kaPage.headers.get("Content-Security-Policy")).toMatch(/^default-src 'none'; style-src 'sha256-[A-Za-z0-9+/=]+'; font-src 'self'; form-action 'self' http:\/\/localhost:53124; base-uri 'none'; frame-ancestors 'none'$/);
+  expect(kaPage.headers.get("Content-Security-Policy")).toMatch(/^default-src 'none'; style-src 'sha256-[A-Za-z0-9+/=]+'; font-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'$/);
   expect(kaHtml).toContain("Connect Kleinanzeigen");
   expect(kaHtml).toContain("Step 1 of 3");
   expect(kaHtml).toContain("https://chromewebstore.google.com/detail/editthiscookie-v3/ojfebgpkimhlhcblbalbfjblapadhbol");
@@ -567,6 +593,7 @@ test("with account storage configured, the sign-in walks through the site steps 
 
   const uploaded = await s.upload(second, WG_COOKIES);
   expect(uploaded.status).toBe(303);
+  expect((await s.mcp(tokens.access_token)).status).toBe(200);
   const third = uploaded.headers.get("Location") as string;
   const is24Html = await (await s.send(third)).text();
   expect(is24Html).toContain("Connect ImmoScout24");
@@ -574,18 +601,18 @@ test("with account storage configured, the sign-in walks through the site steps 
   expect(is24Html).toContain('type="password"');
   expect(is24Html).toContain("Skip for now");
   expect(is24Html).not.toMatch(/<script|<img|<link|\ssrc=/i);
-  const finishPath = (await s.skip(third)).headers.get("Location") as string;
-  expect(finishPath).toMatch(/^\/authorize\/finish\/[A-Za-z0-9_-]{43}$/);
-  const done = await s.send(finishPath);
-  expect(done.status).toBe(303);
-  const back = new URL(done.headers.get("Location") as string);
-  expect(`${back.origin}${back.pathname}`).toBe(REDIRECT);
-  expect(back.searchParams.get("state")).toBe("st-1");
-  expect((await s.send(finishPath)).status).toBe(400);
+  const last = await s.skip(third);
+  expect(last.status).toBe(303);
+  expect(last.headers.get("Location")).toBe("/account/done");
+  const allSet = await s.send("/account/done");
+  expect(allSet.status).toBe(200);
+  expect(allSet.headers.get("Location")).toBeNull();
+  const allSetHtml = await allSet.text();
+  expect(allSetHtml).toContain("All set");
+  expect(allSetHtml).toContain("go back to your agent");
+  expect(allSetHtml).not.toMatch(/<script|<a |<form|http-equiv/i);
+  expect((await s.send("/account/done", { method: "POST", headers: { Origin: "null" }, body: new FormData() })).status).toBe(405);
 
-  const tokens = await (await s.tokenCall({ grant_type: "authorization_code", code: back.searchParams.get("code") as string, code_verifier: verifier, client_id: client.client_id })).json() as any;
-  expect((await s.mcp(tokens.access_token)).status).toBe(200);
-  expect(s.names).toEqual(["anna"]);
   const vault = s.storageOf("anna").data;
   expect(vault.has("vault:kleinanzeigen")).toBe(false);
   const state = await unseal<{ user_id: string }>(SECRET, "anna", "wggesucht", vault.get("vault:wggesucht") as string);
@@ -594,36 +621,41 @@ test("with account storage configured, the sign-in walks through the site steps 
   expect([...vault.keys()].filter((key) => key.startsWith("pending"))).toEqual([]);
 });
 
-test("skipping every site still finishes the sign-in, and account_login works afterwards", async () => {
+test("the sign-in finishes without any site step, and account_login works afterwards", async () => {
   const s = setup(undefined, SECRET);
-  const seen: string[] = [];
   const { body: client } = await s.register();
   const { verifier, challenge } = s.pkce();
-  const accepted = await s.submit(s.query(client.client_id, challenge), "Ben", s.addInvite());
-  const done = await s.follow(accepted, (path) => (seen.push(path), s.skip(path)));
-  expect(seen).toHaveLength(3);
-  const back = new URL(done.headers.get("Location") as string);
+  const { finish, connect } = await s.signedIn(await s.submit(s.query(client.client_id, challenge), "Ben", s.addInvite()));
+  const back = new URL((await s.send(finish)).headers.get("Location") as string);
   expect(`${back.origin}${back.pathname}`).toBe(REDIRECT);
   const exchanged = await s.tokenCall({ grant_type: "authorization_code", code: back.searchParams.get("code") as string, code_verifier: verifier, client_id: client.client_id });
   expect(exchanged.status).toBe(200);
+  const seen: string[] = [];
+  const end = await s.follow(new Response(null, { status: 303, headers: { Location: connect } }), (path) => (seen.push(path), path === "/account/done" ? s.send(path) : s.skip(path)));
+  expect(seen).toHaveLength(4);
+  expect(seen[3]).toBe("/account/done");
+  expect(end.status).toBe(200);
   expect([...s.storageOf("ben").data.keys()]).toEqual([]);
   const later = await new AccountService({ storage: s.storageOf("ben"), index: memoryIndex(), label: "ben", secret: SECRET, baseUrl: BASE }).login("wggesucht");
   expect(later.url).toMatch(/\/account\/[A-Za-z0-9_-]{43}$/);
   expect(later.expires_in_seconds).toBe(600);
 });
 
-test("a label-bound sign-in only offers the sites that are not connected yet", async () => {
+test("a label-bound sign-in only offers the sites that are not connected yet, and none when all are connected", async () => {
   const s = setup(undefined, SECRET);
   s.addKey("anna");
   s.storageOf("anna").data.set("vault:kleinanzeigen", "sealed");
   s.storageOf("anna").data.set("vault:immoscout", "sealed");
   const { body: client } = await s.register();
-  const accepted = await s.submit(s.query(client.client_id, s.pkce().challenge), "x", s.addInvite({ label: "anna" }));
-  const only = accepted.headers.get("Location") as string;
+  const { connect: only } = await s.signedIn(await s.submit(s.query(client.client_id, s.pkce().challenge), "x", s.addInvite({ label: "anna" })));
   const html = await (await s.send(only)).text();
   expect(html).toContain("Connect WG-Gesucht");
   expect(html).toContain("Step 1 of 1");
-  expect((await s.skip(only)).headers.get("Location")).toMatch(/^\/authorize\/finish\//);
+  expect((await s.skip(only)).headers.get("Location")).toBe("/account/done");
+  s.storageOf("anna").data.set("vault:wggesucht", "sealed");
+  const direct = await s.submit(s.query(client.client_id, s.pkce().challenge), "x", s.addInvite({ label: "anna" }));
+  expect(direct.status).toBe(303);
+  expect(direct.headers.get("Location")).toMatch(/^\/authorize\/finish\/[A-Za-z0-9_-]{43}$/);
 });
 
 test("the finish step expires and ends with the label", async () => {
@@ -649,7 +681,7 @@ test("hostile client, state and name values are escaped on the sign-in page", as
   expect(response.status).toBe(403);
   const html = await response.text();
   const escaped = "x&quot;&gt;&lt;img src=x onerror=alert(1)&gt;&lt;/b&gt;&lt;script&gt;alert(2)&lt;/script&gt;&#39;&amp;";
-  expect(html).toContain(`<b>${escaped}</b> wants to use flatsearch`);
+  expect(html).toContain(`<p>for <b>${escaped}</b></p>`);
   const inert = html.replace(/="[^"]*"/g, '=""');
   expect(inert).not.toMatch(/<script|<img|<link|<[a-z][^<>]*\s(?:src|style|on[a-z]+)=/i);
   expect(inert.match(/<input/g)).toHaveLength(8);
@@ -757,7 +789,7 @@ test("the sign-in page drops the code field for a browser that opened a join lin
   expect(plain).toContain('name="invite_code"');
   const cookie = inviteCookieOf(await s.send(`/join/${invite}`));
   const linked = await (await s.send(path, { headers: { Cookie: `other=1; ${cookie}` } })).text();
-  expect(linked).toContain("Your invite link is accepted");
+  expect(linked).toContain("Invite accepted");
   expect(linked).not.toContain('name="invite_code"');
   expect(linked).not.toContain(invite);
   expect(linked).toContain('name="name"');
@@ -846,7 +878,7 @@ test("an invite address signs in with only a name in a browser that never opened
   const shown = await s.send(`/authorize?${fields}`);
   expect(shown.status).toBe(200);
   const html = await shown.text();
-  expect(html).toContain("Your invite link is accepted");
+  expect(html).toContain("Invite accepted");
   expect(html).not.toContain('name="invite_code"');
   expect(html).toContain('name="name"');
   expect(html).toContain(`<input type="hidden" name="resource" value="${BASE}${route}">`);

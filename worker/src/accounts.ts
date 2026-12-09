@@ -7,7 +7,7 @@ import { constantTimeEqual } from "./auth";
 import { appChallenge, is24AppCodeTokens, is24SignInProbe, type Is24AppChallenge } from "./is24SignIn";
 import { adRef, type SiteName } from "./sites";
 import { finishStep, MAX_TRIES_PER_SITE, mintTicket, redeemTicket, takeStep, type AppCallback, type Ticket, type TicketDeps } from "./loginTicket";
-import { connectWithCookies, discard, handleSetup, LOGIN_HOSTS, mintLink, type ConnectDeps, type DurableStore, type LinkIndex, type LoginSite, type Minted } from "./setup";
+import { connectWithCookies, discard, DONE_PATH, handleSetup, LOGIN_HOSTS, mintLink, type ConnectDeps, type DurableStore, type LinkIndex, type LoginSite, type Minted } from "./setup";
 import { seal, unseal, VaultError } from "./vault";
 import { SiteError } from "./web";
 
@@ -326,15 +326,15 @@ export class AccountService {
     return { site, ...minted, instructions: `${instructions} Never paste a password, token or code into this chat.` };
   }
 
-  async onboarding(onward: string, formTarget: string): Promise<string> {
-    if (!this.deps.secret || this.deps.secret.length < 32) return onward;
+  async onboarding(): Promise<string | null> {
+    if (!this.deps.secret || this.deps.secret.length < 32) return null;
     const open: SiteName[] = [];
     for (const site of ONBOARDING_SITES) if ((await this.deps.storage.get(`vault:${site}`)) === undefined) open.push(site);
-    let next = onward;
+    let next: string | null = null;
     for (let at = open.length - 1; at >= 0; at--) {
       const minted = await mintLink(
         { storage: this.deps.storage, index: this.deps.index, label: this.deps.label, baseUrl: this.baseUrl, now: this.now },
-        open[at], { onward: next, formTarget, step: `Step ${at + 1} of ${open.length}` },
+        open[at], { onward: next ?? DONE_PATH, step: `Step ${at + 1} of ${open.length}` },
       );
       next = new URL(minted.url).pathname;
     }

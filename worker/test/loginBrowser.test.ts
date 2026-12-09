@@ -230,15 +230,15 @@ test("kleinanzeigen and immoscout results are checked against the site before th
 
 test("in the onboarding chain one ticket covers every open site, takes one result per site and names the way onward", async () => {
   const { service, storage } = setup((call) => (call.url.endsWith("/m-mein-profil.json") ? { json: { userId: 777 } } : { status: 500 }));
-  const first = await service.onboarding("/authorize/finish/abc", "https://client.example");
+  const first = await service.onboarding();
   const url = `https://flatsearch.alwinpaul.me${first}`;
   const page = await service.setupPage(new Request(url), tokenOf(url));
-  expect(page.headers.get("Content-Security-Policy")).toContain(`form-action 'self' https://client.example ${ORIGIN};`);
+  expect(page.headers.get("Content-Security-Policy")).toContain(`form-action 'self' ${ORIGIN};`);
   expect(await page.text()).toContain("The next sites open in the same window");
   const answer = await service.setupPage(press(url), tokenOf(url));
   const hash = await hashToken(answer.headers.get("Location")!.slice(`${ORIGIN}/t/`.length));
   expect(await service.redeemLogin(hash)).toMatchObject({
-    sites: ["kleinanzeigen", "wggesucht", "immoscout"], next: "https://flatsearch.alwinpaul.me/authorize/finish/abc",
+    sites: ["kleinanzeigen", "wggesucht", "immoscout"], next: "https://flatsearch.alwinpaul.me/account/done",
   });
   const pendingBefore = (await storage.list({ prefix: "pending:" })).size;
   expect(await service.completeLogin(hash, "wggesucht", WG_COOKIES, CHROME)).toEqual({ ok: true });

@@ -3,15 +3,17 @@ import { STYLE } from "./style";
 
 interface Props {
   title: string;
+  refresh?: string;
 }
 
-const { title } = Astro.props;
+const { title, refresh } = Astro.props;
 ---
 <html lang="en">
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width,initial-scale=1">
     <meta name="robots" content="noindex">
+    {refresh && <meta http-equiv="refresh" content={refresh}>}
     <title>{title}</title>
     <style is:inline set:html={STYLE}></style>
   </head>
