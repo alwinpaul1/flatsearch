@@ -6,6 +6,11 @@ const LEAVE_MS = 1200;
 const KEY_CONTROL = 0xffe3;
 const KEY_BACKSPACE = 0xff08;
 const KEY_RETURN = 0xff0d;
+const GLIDE_MS = 250;
+const GLIDE_EASE = "cubic-bezier(0.23, 1, 0.32, 1)";
+const SVG_SPACE = "http://www.w3.org/2000/svg";
+const MARKS = { connected: "M3 8.5l3.2 3.2L13 4.8", failed: "M4.5 4.5l7 7M11.5 4.5l-7 7", skipped: "M4 8h8" };
+const SETTLED = ["connected", "skipped", "failed", "saving"];
 const STATE_WORDS = { not_started: "", signing_in: "signing in", saving: "saving", connected: "connected", skipped: "skipped", failed: "failed" };
 const ENDINGS = {
   finished: ["Connected", "Your sessions are stored. You can close this tab."],
@@ -25,6 +30,11 @@ let seen = "";
 let over = false;
 let leaving = false;
 let soon = 0;
+let glided = false;
+const made = new Map();
+const glide = document.createElement("span");
+glide.className = "glide";
+glide.setAttribute("aria-hidden", "true");
 
 function post(action, site) {
   return fetch("/api/command", {
@@ -59,22 +69,67 @@ function show(kind, heading, text) {
   el("text").textContent = text;
 }
 
+function mark(state) {
+  const holder = document.createElement("span");
+  holder.className = `mark ${state}`;
+  holder.setAttribute("aria-hidden", "true");
+  if (MARKS[state]) {
+    const icon = document.createElementNS(SVG_SPACE, "svg");
+    icon.setAttribute("viewBox", "0 0 16 16");
+    icon.setAttribute("fill", "none");
+    icon.setAttribute("stroke", "currentColor");
+    icon.setAttribute("stroke-width", "2");
+    icon.setAttribute("stroke-linecap", "round");
+    icon.setAttribute("stroke-linejoin", "round");
+    const path = document.createElementNS(SVG_SPACE, "path");
+    path.setAttribute("d", MARKS[state]);
+    icon.append(path);
+    holder.append(icon);
+  }
+  return holder;
+}
+
+function place() {
+  const tab = el("tabs").querySelector('[aria-current="true"]');
+  glide.hidden = !tab;
+  if (!tab) {
+    glided = false;
+    return;
+  }
+  const motion = glided && !matchMedia("(prefers-reduced-motion: reduce)").matches;
+  glide.animate(
+    [{ width: `${tab.offsetWidth}px`, height: `${tab.offsetHeight}px`, transform: `translate(${tab.offsetLeft}px, ${tab.offsetTop}px)` }],
+    { duration: motion ? GLIDE_MS : 0, easing: GLIDE_EASE, fill: "forwards" },
+  );
+  glided = true;
+}
+
 function tabs(view) {
   const nav = el("tabs");
-  nav.replaceChildren(...view.steps.map((step) => {
-    const tab = document.createElement("button");
-    tab.type = "button";
-    tab.className = "tab";
+  const sites = view.steps.map((step) => step.site).join(" ");
+  nav.hidden = view.steps.length === 0;
+  if (nav.dataset.sites !== sites) {
+    nav.dataset.sites = sites;
+    made.clear();
+    nav.replaceChildren(glide, ...view.steps.map((step) => {
+      const tab = document.createElement("button");
+      tab.type = "button";
+      tab.className = "tab";
+      tab.addEventListener("click", () => post("select", step.site));
+      made.set(step.site, tab);
+      return tab;
+    }));
+  }
+  for (const step of view.steps) {
+    const tab = made.get(step.site);
+    const word = STATE_WORDS[step.state] ?? "";
     tab.setAttribute("aria-current", String(view.active === step.site));
-    tab.disabled = view.phase !== "ready" || ["connected", "skipped", "failed", "saving"].includes(step.state);
-    const mark = document.createElement("span");
-    mark.className = `mark ${step.state}`;
-    const word = document.createElement("small");
-    word.textContent = STATE_WORDS[step.state] ?? "";
-    tab.append(mark, step.name, word);
-    tab.addEventListener("click", () => post("select", step.site));
-    return tab;
-  }));
+    tab.setAttribute("aria-label", word ? `${step.name}, ${word}` : step.name);
+    tab.title = word ? `${step.name}: ${word}` : step.name;
+    tab.disabled = view.phase !== "ready" || SETTLED.includes(step.state);
+    tab.replaceChildren(...(step.state === "not_started" ? [] : [mark(step.state)]), step.name);
+  }
+  place();
 }
 
 function summary(view) {
@@ -82,10 +137,8 @@ function summary(view) {
   list.hidden = view.steps.length === 0;
   list.replaceChildren(...view.steps.map((step) => {
     const row = document.createElement("li");
-    const mark = document.createElement("span");
-    mark.className = `mark ${step.state}`;
     const word = step.state === "not_started" || step.state === "signing_in" ? "not connected" : STATE_WORDS[step.state];
-    row.append(mark, `${step.name}: ${word}${step.state === "connected" && step.message ? ` (${step.message})` : ""}`);
+    row.append(mark(step.state === "signing_in" ? "not_started" : step.state), `${step.name}: ${word}${step.state === "connected" && step.message ? ` (${step.message})` : ""}`);
     return row;
   }));
 }
@@ -97,7 +150,7 @@ function ended(view) {
   const good = view.outcome === "finished";
   show(good ? "" : "bad", heading, good && view.next ? "Taking you to the next step." : text);
   summary(view);
-  for (const id of ["signed", "skip", "paste", "keys", "leave", "notice"]) el(id).hidden = true;
+  for (const id of ["signed", "skip", "paste", "keys", "leave", "notice", "hint"]) el(id).hidden = true;
   const onward = el("onward");
   if (view.next) {
     onward.href = view.next;
@@ -126,6 +179,8 @@ function render(view) {
   el("paste").hidden = !ready || !navigator.clipboard?.readText;
   el("keys").hidden = !ready || !touch;
   el("leave").textContent = stored ? "Done" : "Cancel";
+  el("hint").hidden = !ready || Boolean(active.message);
+  el("hint").textContent = ready ? `Sign in to ${active.name} below. It is saved by itself once you are in.` : "";
   const choosing = ready && view.app_choice === true && active.site === "immoscout";
   const notice = el("notice");
   notice.hidden = !(ready && active.message);
@@ -153,7 +208,7 @@ async function poll() {
     disconnect();
     show("bad", "This sign-in has ended", "Go back to the setup page to start again.");
     el("back").hidden = history.length < 2;
-    for (const id of ["signed", "skip", "paste", "keys", "leave", "notice"]) el(id).hidden = true;
+    for (const id of ["signed", "skip", "paste", "keys", "leave", "notice", "hint"]) el(id).hidden = true;
     return;
   }
   if (!response.ok) return;
@@ -210,5 +265,7 @@ typing.addEventListener("keydown", (event) => {
   }
 });
 
+addEventListener("resize", place);
+document.fonts?.ready.then(place);
 poll();
 setInterval(poll, POLL_MS);

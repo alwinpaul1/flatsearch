@@ -11,26 +11,32 @@ body.plain{min-height:100vh;min-height:100dvh;display:flex;align-items:flex-star
 .strip::-webkit-scrollbar{display:none}
 .brand{flex:none;display:flex;align-items:center;gap:8px;color:var(--ink)}
 .brand b{font-weight:600;letter-spacing:-.01em}
-.what{color:var(--body)}
 .logo{flex:none;width:20px;height:20px}
-.tabs{flex:none;display:flex;align-items:center;gap:2px;padding:3px;border:1px solid var(--line);border-radius:10px;background:var(--canvas)}
-.tabs:empty{display:none}
-.tab{flex:none;display:flex;align-items:center;gap:8px;min-height:30px;padding:3px 12px;border:1px solid transparent;border-radius:7px;background:transparent;color:var(--body);font:inherit;font-size:13px;cursor:pointer;white-space:nowrap}
-.tab:hover:not(:disabled){background:var(--chip);color:var(--ink)}
-.tab[aria-current=true],.tab[aria-current=true]:hover{border-color:var(--line-strong);background:var(--chip);color:var(--ink);font-weight:600}
+.tabs{position:relative;flex:none;display:flex;align-items:center;gap:2px;padding:3px;border:1px solid var(--line);border-radius:999px;background:var(--chip)}
+.glide{position:absolute;top:0;left:0;border-radius:999px;background:var(--solid);pointer-events:none}
+.tab{position:relative;flex:none;display:flex;align-items:center;gap:6px;min-height:30px;padding:3px 14px;border:0;border-radius:999px;background:transparent;color:var(--body);font:inherit;font-size:13px;font-weight:500;cursor:pointer;white-space:nowrap;transition:transform .15s cubic-bezier(.23,1,.32,1),background-color .15s ease,color .25s ease}
+.tab:hover:not(:disabled):not([aria-current=true]){background:var(--chip-hover);color:var(--ink)}
+.tab[aria-current=true]{color:var(--solid-fg);font-weight:600}
 .tab:disabled{cursor:default}
-.tab small{font-size:12px;color:var(--body);font-weight:400}
-.mark{flex:none;width:8px;height:8px;border-radius:50%;border:1.5px solid var(--faint)}
-.mark.signing_in,.mark.saving{border-color:var(--accent);background:var(--accent)}
-.mark.connected{border-color:var(--good);background:var(--good)}
-.mark.failed{border-color:var(--bad);background:var(--bad)}
-.mark.skipped{border-style:dashed}
+.mark{flex:none;display:inline-flex;align-items:center;justify-content:center;width:14px;height:14px;color:var(--body)}
+.mark svg{width:14px;height:14px}
+.mark.connected{color:var(--good)}
+.mark.failed{color:var(--bad)}
+.mark.not_started::before{content:"";width:7px;height:7px;border:1.5px solid var(--dot);border-radius:50%}
+.mark.signing_in::before{content:"";width:7px;height:7px;border-radius:50%;background:var(--accent)}
+.mark.saving::before{content:"";width:11px;height:11px;border:2px solid var(--line-strong);border-top-color:var(--accent);border-radius:50%;animation:spin .8s linear infinite}
+.tab[aria-current=true] .mark{color:inherit}
+.tab[aria-current=true] .mark.signing_in::before{background:currentColor}
+@keyframes spin{to{transform:rotate(360deg)}}
+.hint{flex:1 1 0;min-width:0;overflow:hidden;color:var(--body);font-size:13px;text-overflow:ellipsis;white-space:nowrap}
 .actions{flex:none;display:flex;align-items:center;gap:6px;margin-left:auto}
 button,.button{display:inline-flex;align-items:center;justify-content:center;min-height:32px;padding:4px 14px;border:1px solid var(--line);border-radius:999px;background:var(--raised);color:var(--ink);font:600 13px/1.4 "Instrument Sans",ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;text-decoration:none;cursor:pointer;white-space:nowrap;transition:transform .15s cubic-bezier(.23,1,.32,1),background-color .15s ease,border-color .15s ease,color .15s ease}
 button:active:not(:disabled),.button:active{transform:scale(.97)}
 .actions button:hover,.button:hover{border-color:var(--line-strong);background:var(--chip)}
 .solid{border-color:transparent;background:var(--solid);color:var(--solid-fg)}
 .solid:hover,.actions .solid:hover,.solid.button:hover{border-color:transparent;background:var(--solid-hover);color:var(--solid-fg)}
+.ghost{border-color:transparent;background:transparent;color:var(--body)}
+.actions .ghost:hover{border-color:transparent;background:var(--chip);color:var(--ink)}
 [hidden]{display:none!important}
 :focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .notice{grid-row:2;margin:0 8px 8px;padding:8px 16px;border:1px solid var(--bad-line);border-radius:10px;background:var(--bad-bg);color:var(--bad);font-size:13px;font-weight:500;display:flex;flex-wrap:wrap;align-items:center;gap:8px 16px}
@@ -58,7 +64,8 @@ h1{margin:0;font-size:17px;line-height:1.35;font-weight:600;letter-spacing:-.01e
 .typing{position:fixed;left:0;bottom:0;width:1px;height:1px;opacity:0;border:0;padding:0;font-size:16px}
 noscript{grid-row:3;grid-column:1}
 .noscript{margin:0 8px;padding:16px;border:1px solid var(--line);border-radius:12px;background:var(--surface);color:var(--ink)}
-@media (prefers-reduced-motion:reduce){button,.button{transition:none}button:active:not(:disabled),.button:active{transform:none}.card{animation:appear .2s ease both}}
+@media (prefers-reduced-motion:reduce){button,.button,.tab{transition:none}.mark.saving::before{animation:none}button:active:not(:disabled),.button:active{transform:none}.card{animation:appear .2s ease both}}
 @media (pointer:coarse){.strip{height:56px}.tab{min-height:40px}.actions button{min-height:40px}}
-@media (max-width:640px){.what{display:none}.strip{flex-wrap:wrap;height:auto;gap:6px 8px;padding:6px 6px 6px 12px;overflow:visible}.tabs{flex:1 1 0;min-width:0;overflow-x:auto;scrollbar-width:none}.actions{flex:1 0 100%;margin-left:-6px;overflow-x:auto;scrollbar-width:none}.actions button{flex:1 1 auto;padding:4px 10px}.panel{padding:16px 12px}.card{padding:24px 20px}}
-@media (max-width:480px){.brand b{display:none}.tab{padding:3px 10px}.tab small{display:none}}
+@media (max-width:1180px){.hint{display:none}}
+@media (max-width:640px){.strip{flex-wrap:wrap;height:auto;gap:6px 8px;padding:6px 6px 6px 12px;overflow:visible}.tabs{flex:1 1 0;min-width:0;overflow-x:auto;scrollbar-width:none}.actions{flex:1 0 100%;margin-left:-6px;overflow-x:auto;scrollbar-width:none}.actions button{flex:1 1 auto;padding:4px 10px}.panel{padding:16px 12px}.card{padding:24px 20px}}
+@media (max-width:480px){.brand b{display:none}.tab{padding:3px 10px}}

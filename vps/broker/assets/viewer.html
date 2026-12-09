@@ -6,18 +6,19 @@
 <meta name="robots" content="noindex">
 <meta name="color-scheme" content="light dark">
 <title>flatsearch sign-in</title>
-<link rel="stylesheet" href="/assets/viewer.css?v=4">
+<link rel="stylesheet" href="/assets/viewer.css?v=5">
 </head>
 <body class="viewer">
 <header class="strip">
-  <span class="brand"><svg class="logo" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 15 16 5l12 10"/><path d="M7.5 13v13h17V13"/><circle cx="15.25" cy="18.75" r="3.25"/><path d="m17.75 21.25 2.75 2.75"/></svg><b>flatsearch</b><span class="what">sign-in</span></span>
-  <nav id="tabs" class="tabs" aria-label="Sites"></nav>
+  <span class="brand"><svg class="logo" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 15 16 5l12 10"/><path d="M7.5 13v13h17V13"/><circle cx="15.25" cy="18.75" r="3.25"/><path d="m17.75 21.25 2.75 2.75"/></svg><b>flatsearch</b></span>
+  <nav id="tabs" class="tabs" aria-label="Sites" hidden></nav>
+  <span id="hint" class="hint" hidden></span>
   <span class="actions">
     <button id="signed" class="solid" type="button" hidden>I'm signed in</button>
     <button id="skip" type="button" hidden>Skip</button>
-    <button id="paste" type="button" hidden>Paste</button>
-    <button id="keys" type="button" hidden>Keyboard</button>
-    <button id="leave" type="button">Cancel</button>
+    <button id="paste" class="ghost" type="button" hidden>Paste</button>
+    <button id="keys" class="ghost" type="button" hidden>Keyboard</button>
+    <button id="leave" class="ghost" type="button">Cancel</button>
   </span>
 </header>
 <div id="notice" class="notice" role="status" hidden>
@@ -40,6 +41,6 @@
 </section>
 <textarea id="typing" class="typing" autocapitalize="off" autocomplete="off" autocorrect="off" spellcheck="false" aria-label="Type into the sign-in window"></textarea>
 <noscript><p class="noscript">This page needs JavaScript to show the sign-in window. Go back and use the cookie upload instead.</p></noscript>
-<script type="module" src="/assets/viewer.js?v=4"></script>
+<script type="module" src="/assets/viewer.js?v=5"></script>
 </body>
 </html>
