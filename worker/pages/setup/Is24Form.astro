@@ -25,19 +25,20 @@ const { error, optional, step, way, browser, maxEmail, maxPassword } = Astro.pro
 <Notice error={error} />
 {browser ? (
   <>
-    <BrowserOption site="immoscout">Lets flatsearch read your inbox and reply. Works with Google and Apple sign-in. The window then asks ImmoScout24 for its app sign-in, which also allows first messages to new ads. If it shows a second sign-in page, sign in there with your ImmoScout24 email and password, or press Skip to keep the inbox and replies only.</BrowserOption>
-    <p class="or">Or, without the browser window</p>
-    <h2>Sign in with your ImmoScout24 email and password</h2>
+    <BrowserOption site="immoscout">Read, reply and send first messages. Google and Apple sign-in work. If a second sign-in appears, sign in again or skip it for inbox and replies only.</BrowserOption>
+    <p class="or">Or</p>
+    <h2>Email and password</h2>
   </>
 ) : (
   <>
     <p class="tag">Recommended</p>
-    <h2>Sign in with your ImmoScout24 email and password</h2>
+    <h2>Email and password</h2>
   </>
 )}
 <ul class="gives">
-  <li>Lets flatsearch read your inbox, reply and send first messages to new ads.</li>
-  <li>flatsearch sends your password once, only to ImmoScout24's own login server, and never stores or logs it.</li>
+  <li>Read, reply and send first messages.</li>
+  <li>Sent once to ImmoScout24, never stored.</li>
+  <li>No password? Use "Passwort vergessen" on ImmoScout24.</li>
 </ul>
 <form method="post">
   <input type="hidden" name="method" value="password">
@@ -46,11 +47,7 @@ const { error, optional, step, way, browser, maxEmail, maxPassword } = Astro.pro
   <button type="submit">Sign in</button>
 </form>
 <details class="alt" open={way === "cookies"}>
-  <summary>No password? Upload cookies instead<span>For accounts that sign in with Google or Apple</span></summary>
-  <ul class="gives">
-    <li>Lets flatsearch read your inbox and reply.</li>
-    <li>To send a first message to a new ad, use the {browser ? "secure browser window or the " : ""}email sign-in above. To get a password, choose "Passwort vergessen" on the ImmoScout24 sign-in page with the address of your Google or Apple account, then sign in above.</li>
-  </ul>
+  <summary>Upload cookies instead<span>Inbox and replies only</span></summary>
   <form method="post" enctype="multipart/form-data">
     <input type="hidden" name="method" value="cookies">
     <FileField />

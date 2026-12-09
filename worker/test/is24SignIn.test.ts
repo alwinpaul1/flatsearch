@@ -81,10 +81,9 @@ test("the ImmoScout24 page offers the email sign-in first and the cookie upload 
   expect(html.indexOf('type="password"')).toBeLessThan(html.indexOf('name="cookies_file"'));
   expect(html).toContain('autocomplete="current-password"');
   expect(html).toContain("Recommended");
-  expect(html).toContain("sends your password once");
-  expect(html).toContain("never stores or logs it");
+  expect(html).toContain("Sent once to ImmoScout24, never stored");
+  expect(html).toContain("Inbox and replies only");
   expect(html).toContain("Passwort vergessen");
-  expect(html).toContain("use the email sign-in above");
   expect(html).not.toContain("Skip for now");
   expect(instructions).toMatch(/email and password/);
   expect(instructions).toMatch(/Never paste a password/);

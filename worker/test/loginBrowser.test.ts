@@ -234,7 +234,7 @@ test("in the onboarding chain one ticket covers every open site, takes one resul
   const url = `https://flatsearch.alwinpaul.me${first}`;
   const page = await service.setupPage(new Request(url), tokenOf(url));
   expect(page.headers.get("Content-Security-Policy")).toContain(`form-action 'self' https://client.example ${ORIGIN};`);
-  expect(await page.text()).toContain("sign in to Google only once");
+  expect(await page.text()).toContain("The next sites open in the same window");
   const answer = await service.setupPage(press(url), tokenOf(url));
   const hash = await hashToken(answer.headers.get("Location")!.slice(`${ORIGIN}/t/`.length));
   expect(await service.redeemLogin(hash)).toMatchObject({

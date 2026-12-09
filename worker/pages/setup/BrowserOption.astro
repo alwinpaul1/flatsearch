@@ -1,5 +1,5 @@
 ---
-import { LOGIN_HOSTS, SITE_NAMES } from "../sites";
+import { LOGIN_HOSTS } from "../sites";
 import type { SiteName } from "../../src/sites";
 
 interface Props {
@@ -9,9 +9,9 @@ interface Props {
 const { site } = Astro.props;
 ---
 <p class="tag">Recommended</p>
-<h2>Sign in in a secure browser window</h2>
+<h2>Secure browser window</h2>
 <ul class="gives">
   <li><slot /></li>
-  <li>The {SITE_NAMES[site]} sign-in page opens in a browser that runs on the flatsearch server only for this sign-in. You type your password there, on {LOGIN_HOSTS[site]} itself. flatsearch keeps only the resulting session.</li>
+  <li>You sign in on {LOGIN_HOSTS[site]} itself. flatsearch keeps only the session.</li>
 </ul>
 <form method="post"><input type="hidden" name="method" value="browser"><button type="submit">Sign in in a secure browser window</button></form>

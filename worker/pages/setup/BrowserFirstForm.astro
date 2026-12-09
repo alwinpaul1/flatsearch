@@ -23,10 +23,9 @@ const { site, error, optional, step, opened, chained } = Astro.props;
 <h1>{TITLES[site]}</h1>
 <LaterLead optional={optional} step={step} />
 <Notice error={error} />
-<BrowserOption site={site}>Lets flatsearch read your inbox, reply and send first messages. Works with Google sign-in.{chained ? " The same window then offers the sites that follow, so you sign in to Google only once." : ""}</BrowserOption>
+<BrowserOption site={site}>Read, reply and send first messages. Google sign-in works.{chained ? " The next sites open in the same window." : ""}</BrowserOption>
 <details class="alt" open={opened}>
-  <summary>Upload cookies instead<span>If the browser window does not work for you</span></summary>
-  <p class="lead">Sign in on {LOGIN_HOSTS[site]} in this browser, export its cookies with the EditThisCookie (V3) extension and upload the file.</p>
+  <summary>Upload cookies instead<span>If the window does not work</span></summary>
   <form method="post" enctype="multipart/form-data">
     <FileField />
     <button class="quiet" type="submit">Connect with cookies</button>
