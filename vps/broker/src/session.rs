@@ -44,6 +44,7 @@ const CLAIM_POLL: Duration = Duration::from_millis(25);
 const QUEUE_POLL: Duration = Duration::from_millis(250);
 const APP_PROBE_LIMIT: Duration = Duration::from_secs(12);
 const APP_SIGN_IN_WAIT: Duration = Duration::from_secs(90);
+const MAX_NOTED_ADDRESSES: usize = 32;
 const APP_PROBE_NOTE: &str = "Your inbox is connected. Checking whether ImmoScout24 also allows first messages.";
 const APP_CHOOSE_NOTE: &str = "Your inbox is connected. To also send first messages, continue with the sign-in you use for ImmoScout24. Skip keeps inbox and replies only.";
 const APP_GOOGLE_NOTE: &str = "Your inbox is connected. Confirm your Google account in this window to also send first messages. Skip keeps inbox and replies only.";
@@ -947,6 +948,7 @@ impl App {
         let mut ticker = interval(Duration::from_secs(1));
         ticker.set_missed_tick_behavior(MissedTickBehavior::Delay);
         let (mut ticks, mut stable, mut dead) = (0u64, 0u8, 0u8);
+        let mut noted: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
         loop {
             tokio::select! {
                 command = inbox.recv() => {
@@ -1002,6 +1004,14 @@ impl App {
                         match (active, state) {
                             (Some((at, site)), Some(state)) => {
                                 dead = if state.chrome { 0 } else { dead + 1 };
+                                if self.config.log_refused_hosts {
+                                    for host in &state.addresses {
+                                        let Some(by) = crate::allow::blocked_by(&self.allow, host) else { continue };
+                                        if noted.len() < MAX_NOTED_ADDRESSES && noted.insert(host.clone()) {
+                                            println!("session={} site={} page_blocked host={host} by={by}", &id[..8.min(id.len())], site.key());
+                                        }
+                                    }
+                                }
                                 if stage == AppStage::Idle {
                                     if site == Site::Immoscout {
                                         if let Some(idp) = state.titles.get(site.key()).and_then(|title| AppIdp::in_title(title)) {

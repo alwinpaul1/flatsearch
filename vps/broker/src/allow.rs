@@ -1,4 +1,5 @@
 use std::net::{IpAddr, Ipv4Addr};
+use std::sync::OnceLock;
 
 pub const ALLOWED_PORT: u16 = 443;
 const MAX_HOST_LENGTH: usize = 253;
@@ -22,6 +23,25 @@ impl Allowlist {
             return false;
         }
         self.suffixes.iter().any(|suffix| host == *suffix || host.ends_with(&format!(".{suffix}")))
+    }
+}
+
+fn browser_policy() -> &'static Allowlist {
+    static POLICY: OnceLock<Allowlist> = OnceLock::new();
+    POLICY.get_or_init(|| {
+        let policy: serde_json::Value = serde_json::from_str(include_str!("../../docker/browser/policy.json")).unwrap_or_default();
+        let hosts: Vec<&str> = policy["URLAllowlist"].as_array().into_iter().flatten().filter_map(|entry| entry.as_str()).filter(|entry| !entry.contains('/') && !entry.contains(':')).collect();
+        Allowlist::parse(&hosts.join("\n"))
+    })
+}
+
+pub fn blocked_by(proxy: &Allowlist, host: &str) -> Option<&'static str> {
+    if !browser_policy().allows(host) {
+        Some("chrome")
+    } else if !proxy.allows(host) {
+        Some("proxy")
+    } else {
+        None
     }
 }
 
@@ -66,6 +86,16 @@ mod tests {
         ] {
             assert!(!allow.allows(host), "{host}");
         }
+    }
+
+    #[test]
+    fn a_page_address_names_the_filter_that_blocks_it() {
+        let proxy = Allowlist::parse(include_str!("../allowlist.txt"));
+        assert_eq!(blocked_by(&proxy, "www.wg-gesucht.de"), None);
+        assert_eq!(blocked_by(&proxy, "accounts.google.com"), None);
+        assert_eq!(blocked_by(&proxy, "accounts.google.de"), Some("chrome"));
+        assert_eq!(blocked_by(&proxy, "mail.google.com"), Some("chrome"));
+        assert_eq!(blocked_by(&proxy, "www.facebook.com"), Some("proxy"));
     }
 
     #[test]

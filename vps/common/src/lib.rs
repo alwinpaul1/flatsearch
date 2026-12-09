@@ -254,6 +254,26 @@ pub struct AgentState {
     pub titles: std::collections::BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub app: Option<AppCallback>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub addresses: Vec<String>,
+}
+
+pub fn address_host(title: &str) -> Option<String> {
+    let title = title.trim();
+    if title.is_empty() || title.chars().any(char::is_whitespace) {
+        return None;
+    }
+    let lower = title.to_lowercase();
+    let rest = lower.strip_prefix("https://").or_else(|| lower.strip_prefix("http://")).unwrap_or(&lower);
+    let host = rest.split(['/', '?', '#', ':']).next()?;
+    let shaped = host.len() <= 253
+        && host.contains('.')
+        && !host.starts_with('.')
+        && !host.ends_with('.')
+        && !host.contains("..")
+        && host.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'.')
+        && host.rsplit('.').next().is_some_and(|tld| tld.len() >= 2 && tld.bytes().all(|b| b.is_ascii_alphabetic()));
+    shaped.then(|| host.to_string())
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -416,10 +436,23 @@ mod tests {
         ] {
             assert_eq!(AppCallback::parse(&title), None, "{title}");
         }
-        let state_json = serde_json::to_string(&AgentState { chrome: true, titles: Default::default(), app: None }).unwrap();
+        let state_json = serde_json::to_string(&AgentState { chrome: true, titles: Default::default(), app: None, addresses: Vec::new() }).unwrap();
         assert!(!state_json.contains("app"));
         let old: AgentState = serde_json::from_str("{\"chrome\":true,\"titles\":{}}").unwrap();
         assert!(old.app.is_none());
+        assert!(old.addresses.is_empty());
+        assert!(!state_json.contains("addresses"));
+    }
+
+    #[test]
+    fn only_a_title_that_is_an_address_gives_a_host() {
+        assert_eq!(address_host("gds.google.com/web/chip?continue=x").as_deref(), Some("gds.google.com"));
+        assert_eq!(address_host("https://Accounts.Google.DE/signin").as_deref(), Some("accounts.google.de"));
+        assert_eq!(address_host("www.wg-gesucht.de").as_deref(), Some("www.wg-gesucht.de"));
+        assert_eq!(address_host("immobilienscout24.de:/loginCallback?code=abc&state=def").as_deref(), Some("immobilienscout24.de"));
+        for title in ["Nachrichten | kleinanzeigen.de", "Ihr persönlicher Bereich bei ImmobilienScout24", "Sign in - Google Accounts", "about:blank", "localhost", "1.2.3.4", "a..b.com", ".x.com", "", "x.c0m"] {
+            assert_eq!(address_host(title), None, "{title}");
+        }
     }
 
     #[test]

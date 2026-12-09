@@ -12,7 +12,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use command_fds::{CommandFdExt, FdMapping};
-use fsb_common::{valid_secret, valid_size, AgentState, AppCallback, AppIdp, AppPrompt, AppSignIn, ExportCookie, Handoff, Harvest, Site, AGENT_PORT, SPARE_POLL_PATH, TOKEN_HEADER, TOKEN_LENGTH};
+use fsb_common::{address_host, valid_secret, valid_size, AgentState, AppCallback, AppIdp, AppPrompt, AppSignIn, ExportCookie, Handoff, Harvest, Site, AGENT_PORT, SPARE_POLL_PATH, TOKEN_HEADER, TOKEN_LENGTH};
 use nix::sys::signal::{kill, killpg, Signal};
 use nix::unistd::Pid;
 use serde::Deserialize;
@@ -217,6 +217,19 @@ impl Browser {
             .filter(|window| window.main)
             .filter_map(|window| listed.iter().find(|found| found.id == window.id).map(|found| (window.site.key().to_string(), found.title.chars().take(MAX_SHOWN_TITLE).collect())))
             .collect()
+    }
+
+    fn addresses(&mut self) -> Vec<String> {
+        let listed = self.refresh();
+        let mut hosts: Vec<String> = self
+            .windows
+            .iter()
+            .filter_map(|window| listed.iter().find(|found| found.id == window.id))
+            .filter_map(|found| address_host(&found.title))
+            .collect();
+        hosts.sort();
+        hosts.dedup();
+        hosts
     }
 
     fn app_callback(&mut self) -> Option<AppCallback> {
@@ -549,7 +562,7 @@ fn main() {
         let path = request.url().to_string();
         let method = request.method().clone();
         if method == Method::Get && path == "/state" {
-            let state = AgentState { chrome: browser.alive(), titles: browser.titles(), app: browser.app_callback() };
+            let state = AgentState { chrome: browser.alive(), titles: browser.titles(), app: browser.app_callback(), addresses: browser.addresses() };
             answer(request, 200, &serde_json::to_value(state).expect("state"));
             continue;
         }
