@@ -4,7 +4,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
-use fsb_common::{AgentState, AppCallback, AppSignIn, Handoff, Harvest, Site, AGENT_PORT, TOKEN_HEADER, TOKEN_LENGTH, VNC_PASSWORD_LENGTH};
+use fsb_common::{AgentState, AppCallback, AppIdp, AppPrompt, AppSignIn, Handoff, Harvest, Site, AGENT_PORT, TOKEN_HEADER, TOKEN_LENGTH, VNC_PASSWORD_LENGTH};
 use rand::distributions::Alphanumeric;
 use rand::Rng;
 use serde::{Deserialize, Serialize};
@@ -46,12 +46,34 @@ const QUEUE_POLL: Duration = Duration::from_millis(250);
 const APP_PROBE_LIMIT: Duration = Duration::from_secs(12);
 const APP_SIGN_IN_WAIT: Duration = Duration::from_secs(90);
 const APP_PROBE_NOTE: &str = "Your inbox is connected. Checking whether ImmoScout24 also allows first messages.";
-const APP_SIGN_IN_NOTE: &str = "Your inbox is connected. To also send first messages to new ads, sign in once more in this window with your ImmoScout24 email and password. Or press Skip to keep the inbox and replies only.";
+const APP_CHOOSE_NOTE: &str = "Your inbox is connected. To also send first messages, continue with the sign-in you use for ImmoScout24. Skip keeps inbox and replies only.";
+const APP_GOOGLE_NOTE: &str = "Your inbox is connected. Confirm your Google account in this window to also send first messages. Skip keeps inbox and replies only.";
+const APP_APPLE_NOTE: &str = "Your inbox is connected. Confirm your Apple account in this window to also send first messages. Skip keeps inbox and replies only.";
+const APP_PAGE_NOTE: &str = "Your inbox is connected. Enter your ImmoScout24 email and password in this window, or continue with Google or Apple. Skip keeps inbox and replies only.";
+
+fn app_note(prompt: AppPrompt) -> &'static str {
+    match prompt {
+        AppPrompt::Silent => APP_PROBE_NOTE,
+        AppPrompt::Page => APP_PAGE_NOTE,
+        AppPrompt::Provider(AppIdp::Google) => APP_GOOGLE_NOTE,
+        AppPrompt::Provider(AppIdp::Apple) => APP_APPLE_NOTE,
+    }
+}
+
+fn prompt_key(prompt: AppPrompt) -> &'static str {
+    match prompt {
+        AppPrompt::Silent => "silent",
+        AppPrompt::Page => "password",
+        AppPrompt::Provider(idp) => idp.key(),
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum AppStage {
     Idle,
     Probe(usize, Instant),
+    Auto(usize, Instant),
+    Choose(usize, Instant),
     SignIn(usize, Instant),
 }
 
@@ -59,7 +81,14 @@ impl AppStage {
     fn step(self) -> Option<usize> {
         match self {
             AppStage::Idle => None,
-            AppStage::Probe(at, _) | AppStage::SignIn(at, _) => Some(at),
+            AppStage::Probe(at, _) | AppStage::Auto(at, _) | AppStage::Choose(at, _) | AppStage::SignIn(at, _) => Some(at),
+        }
+    }
+
+    fn offers_choice(self) -> bool {
+        match self {
+            AppStage::Idle | AppStage::Probe(..) => false,
+            AppStage::Auto(..) | AppStage::Choose(..) | AppStage::SignIn(..) => true,
         }
     }
 }
@@ -72,18 +101,20 @@ enum AppMove {
 }
 
 fn app_move(stage: AppStage, expected: &str, seen: Option<AppCallback>, now: Instant, last_input: Instant) -> AppMove {
-    let (since, probing) = match stage {
-        AppStage::Idle => return AppMove::Wait,
-        AppStage::Probe(_, since) => (since, true),
-        AppStage::SignIn(_, since) => (since, false),
-    };
-    match seen.filter(|callback| callback.state == expected) {
-        Some(AppCallback { code: Some(code), .. }) => AppMove::Save(Some(code), "code".to_string()),
-        Some(_) if probing => AppMove::Ask("sign_in_needed"),
-        Some(callback) => AppMove::Save(None, callback.error.unwrap_or_else(|| "refused".to_string())),
-        None if probing && now.duration_since(since) > APP_PROBE_LIMIT => AppMove::Ask("no_answer"),
-        None if !probing && now.duration_since(since.max(last_input)) > APP_SIGN_IN_WAIT => AppMove::Save(None, "not_finished".to_string()),
-        None => AppMove::Wait,
+    let seen = seen.filter(|callback| callback.state == expected);
+    if let Some(AppCallback { code: Some(code), .. }) = seen {
+        return if stage == AppStage::Idle { AppMove::Wait } else { AppMove::Save(Some(code), "code".to_string()) };
+    }
+    let waited = |since: Instant| now.duration_since(since.max(last_input)) > APP_SIGN_IN_WAIT;
+    match (stage, seen) {
+        (AppStage::Idle, _) => AppMove::Wait,
+        (AppStage::Probe(..), Some(_)) => AppMove::Ask("sign_in_needed"),
+        (AppStage::Probe(_, since), None) if now.duration_since(since) > APP_PROBE_LIMIT => AppMove::Ask("no_answer"),
+        (AppStage::Auto(..), Some(_)) => AppMove::Ask("provider_refused"),
+        (AppStage::SignIn(..), Some(callback)) => AppMove::Save(None, callback.error.unwrap_or_else(|| "refused".to_string())),
+        (AppStage::Choose(_, since), _) if waited(since) => AppMove::Save(None, "no_choice".to_string()),
+        (AppStage::Auto(_, since) | AppStage::SignIn(_, since), None) if waited(since) => AppMove::Save(None, "not_finished".to_string()),
+        (AppStage::Probe(..) | AppStage::Auto(..) | AppStage::Choose(..) | AppStage::SignIn(..), _) => AppMove::Wait,
     }
 }
 
@@ -155,8 +186,22 @@ pub enum Action {
     Select,
     Signed,
     Skip,
+    AppGoogle,
+    AppApple,
+    AppPassword,
     Done,
     Cancel,
+}
+
+impl Action {
+    fn app_prompt(self) -> Option<AppPrompt> {
+        match self {
+            Action::AppGoogle => Some(AppPrompt::Provider(AppIdp::Google)),
+            Action::AppApple => Some(AppPrompt::Provider(AppIdp::Apple)),
+            Action::AppPassword => Some(AppPrompt::Page),
+            Action::Select | Action::Signed | Action::Skip | Action::Done | Action::Cancel => None,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -177,6 +222,7 @@ pub struct Session {
     handoff: bool,
     app: Option<AppSignIn>,
     app_stage: AppStage,
+    app_hint: Option<AppIdp>,
     app_code: Option<AppCode>,
     agent_token: String,
     pub vnc_password: String,
@@ -207,6 +253,7 @@ impl Session {
             "outcome": outcome,
             "steps": self.steps,
             "active": self.active.map(|at| self.steps[at].site),
+            "app_choice": ready && self.app_stage.offers_choice(),
             "password": ready.then_some(&self.vnc_password),
             "next": if leave { self.next.clone() } else { None },
             "seconds_left": self.deadline.saturating_duration_since(Instant::now()).as_secs(),
@@ -478,6 +525,7 @@ impl App {
             handoff: false,
             app: redeemed.is24_app.filter(AppSignIn::valid),
             app_stage: AppStage::Idle,
+            app_hint: None,
             app_code: None,
             agent_token: random_text(TOKEN_LENGTH),
             vnc_password: random_text(VNC_PASSWORD_LENGTH),
@@ -591,6 +639,7 @@ impl App {
             session.slot_ip = None;
             session.active = None;
             session.app_stage = AppStage::Idle;
+            session.app_hint = None;
             session.app_code = None;
             session.app = None;
             session.ticket.clear();
@@ -678,7 +727,7 @@ impl App {
             (open && session.app_stage == AppStage::Idle).then(|| session.app.clone()).flatten()
         });
         let opened = match offer.flatten() {
-            Some(sign_in) => self.app_open(id, at, &sign_in, true).await,
+            Some(sign_in) => self.app_open(id, at, &sign_in, AppPrompt::Silent, false).await,
             None => false,
         };
         if !opened {
@@ -686,29 +735,63 @@ impl App {
         }
     }
 
-    async fn app_open(&self, id: &str, at: usize, sign_in: &AppSignIn, silent: bool) -> bool {
-        let body = json!({ "site": Site::Immoscout, "app": sign_in, "silent": silent });
+    async fn app_open(&self, id: &str, at: usize, sign_in: &AppSignIn, prompt: AppPrompt, auto: bool) -> bool {
+        let idp = match prompt {
+            AppPrompt::Provider(idp) => Some(idp),
+            AppPrompt::Silent | AppPrompt::Page => None,
+        };
+        let body = json!({ "site": Site::Immoscout, "app": sign_in, "silent": prompt == AppPrompt::Silent, "idp": idp });
         let opened = self.agent::<serde_json::Value>(id, "/app", Some(body), AGENT_CALL).await.is_some();
         let now = Instant::now();
         self.edit(id, |session| {
             if opened && session.steps.get(at).is_some_and(|step| step.state == StepState::SigningIn) {
-                session.app_stage = if silent { AppStage::Probe(at, now) } else { AppStage::SignIn(at, now) };
-                session.steps[at].message = Some(if silent { APP_PROBE_NOTE } else { APP_SIGN_IN_NOTE }.to_string());
+                session.app_stage = match prompt {
+                    AppPrompt::Silent => AppStage::Probe(at, now),
+                    AppPrompt::Provider(_) if auto => AppStage::Auto(at, now),
+                    AppPrompt::Provider(_) | AppPrompt::Page => AppStage::SignIn(at, now),
+                };
+                session.steps[at].message = Some(app_note(prompt).to_string());
                 session.last_input = now;
             }
         });
         opened
     }
 
+    fn app_ask(&self, id: &str, at: usize) {
+        let now = Instant::now();
+        self.edit(id, |session| {
+            if session.steps.get(at).is_some_and(|step| step.state == StepState::SigningIn) {
+                session.app_stage = AppStage::Choose(at, now);
+                session.steps[at].message = Some(APP_CHOOSE_NOTE.to_string());
+                session.last_input = now;
+            }
+        });
+    }
+
+    async fn app_chosen(&self, id: &str, at: usize, prompt: AppPrompt) {
+        let offer = self.edit(id, |session| (session.app_stage.step() == Some(at) && session.app_stage.offers_choice()).then(|| session.app.clone()).flatten());
+        let Some(sign_in) = offer.flatten() else { return };
+        println!("session={} immoscout app_provider={} auto=no", &id[..8.min(id.len())], prompt_key(prompt));
+        if !self.app_open(id, at, &sign_in, prompt, false).await {
+            self.harvest(id, at).await;
+        }
+    }
+
     async fn app_tick(&self, id: &str, stage: AppStage, seen: Option<AppCallback>) {
         let Some(at) = stage.step() else { return };
-        let Some((sign_in, last_input)) = self.edit(id, |session| session.app.clone().map(|sign_in| (sign_in, session.last_input))).flatten() else { return };
+        let Some((sign_in, last_input, hint)) = self.edit(id, |session| session.app.clone().map(|sign_in| (sign_in, session.last_input, session.app_hint))).flatten() else { return };
         match app_move(stage, &sign_in.state, seen, Instant::now(), last_input) {
             AppMove::Wait => {}
             AppMove::Ask(reason) => {
                 println!("session={} immoscout app_sign_in={reason}", &id[..8.min(id.len())]);
-                if !self.app_open(id, at, &sign_in, false).await {
-                    self.harvest(id, at).await;
+                match hint.filter(|_| matches!(stage, AppStage::Probe(..))) {
+                    Some(idp) => {
+                        println!("session={} immoscout app_provider={} auto=yes", &id[..8.min(id.len())], idp.key());
+                        if !self.app_open(id, at, &sign_in, AppPrompt::Provider(idp), true).await {
+                            self.app_ask(id, at);
+                        }
+                    }
+                    None => self.app_ask(id, at),
                 }
             }
             AppMove::Save(code, reason) => {
@@ -776,7 +859,7 @@ impl App {
         tokio::select! {
             command = inbox.recv() => match command.map(|command| command.action) {
                 Some(Action::Cancel | Action::Done) | None => return Some(Outcome::Cancelled),
-                Some(Action::Select | Action::Signed | Action::Skip) => {}
+                Some(Action::Select | Action::Signed | Action::Skip | Action::AppGoogle | Action::AppApple | Action::AppPassword) => {}
             },
             () = sleep(pause) => {}
         }
@@ -885,7 +968,12 @@ impl App {
                             Some(open) if open == at => self.harvest(id, at).await,
                             _ => self.skip(id, at).await,
                         },
-                        (Action::Select | Action::Signed | Action::Skip, None) => {}
+                        (Action::AppGoogle | Action::AppApple | Action::AppPassword, Some(at)) => {
+                            if let Some(prompt) = command.action.app_prompt() {
+                                self.app_chosen(id, at, prompt).await;
+                            }
+                        }
+                        (Action::Select | Action::Signed | Action::Skip | Action::AppGoogle | Action::AppApple | Action::AppPassword, None) => {}
                     }
                     stable = 0;
                 }
@@ -916,6 +1004,11 @@ impl App {
                             (Some((at, site)), Some(state)) => {
                                 dead = if state.chrome { 0 } else { dead + 1 };
                                 if stage == AppStage::Idle {
+                                    if site == Site::Immoscout {
+                                        if let Some(idp) = state.titles.get(site.key()).and_then(|title| AppIdp::in_title(title)) {
+                                            self.edit(id, |session| session.app_hint = Some(idp));
+                                        }
+                                    }
                                     let signed = state.titles.get(site.key()).is_some_and(|title| site.signed_in_title(title));
                                     stable = if signed { stable + 1 } else { 0 };
                                     if stable >= TITLE_STABLE_POLLS {
@@ -1105,7 +1198,7 @@ mod tests {
             let now = Instant::now();
             let session = Session {
                 id: "f".repeat(16), secret: "s".repeat(64), ticket: "t".repeat(43), steps: Vec::new(), active: None, phase: Phase::Waiting, slot_ip: None, slot_id: None,
-                handoff: false, app: None, app_stage: AppStage::Idle, app_code: None, agent_token: random_text(TOKEN_LENGTH), vnc_password: random_text(VNC_PASSWORD_LENGTH), created: now, deadline: now + HARD_CAP,
+                handoff: false, app: None, app_stage: AppStage::Idle, app_hint: None, app_code: None, agent_token: random_text(TOKEN_LENGTH), vnc_password: random_text(VNC_PASSWORD_LENGTH), created: now, deadline: now + HARD_CAP,
                 ready_at: None, last_input: now, viewers: 0, viewer_gone: None, next: None, ended_at: None, online: watch::channel(false).0, commands,
             };
             app.lock().insert(session.id.clone(), session);
@@ -1259,6 +1352,38 @@ mod tests {
         assert_eq!(app_move(shown, &expected, None, Instant::now(), typed), AppMove::Wait);
         assert_eq!(app_move(shown, &expected, None, Instant::now(), start), AppMove::Save(None, "not_finished".into()));
         assert!(APP_SIGN_IN_WAIT < IDLE_LIMIT);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn after_a_refused_silent_request_the_user_picks_google_apple_or_a_password_and_a_refused_provider_asks_again() {
+        let expected = "s".repeat(24);
+        let code = || Some(AppCallback { state: "s".repeat(24), code: Some("c".repeat(43)), error: None });
+        let refused = |error: &str| Some(AppCallback { state: "s".repeat(24), code: None, error: Some(error.into()) });
+        let start = Instant::now();
+        let auto = AppStage::Auto(2, start);
+        assert_eq!(app_move(auto, &expected, None, start, start), AppMove::Wait);
+        assert_eq!(app_move(auto, &expected, code(), start, start), AppMove::Save(Some("c".repeat(43)), "code".into()));
+        assert_eq!(app_move(auto, &expected, refused("access_denied"), start, start), AppMove::Ask("provider_refused"));
+        let choose = AppStage::Choose(2, start);
+        assert_eq!(app_move(choose, &expected, refused("login_required"), start, start), AppMove::Wait);
+        assert_eq!(app_move(choose, &expected, None, start, start), AppMove::Wait);
+        sleep(APP_SIGN_IN_WAIT + Duration::from_secs(1)).await;
+        assert_eq!(app_move(choose, &expected, refused("login_required"), Instant::now(), start), AppMove::Save(None, "no_choice".into()));
+        assert_eq!(app_move(choose, &expected, None, Instant::now(), Instant::now()), AppMove::Wait);
+        assert_eq!(app_move(auto, &expected, None, Instant::now(), start), AppMove::Save(None, "not_finished".into()));
+        for (stage, offers) in [(AppStage::Idle, false), (AppStage::Probe(2, start), false), (auto, true), (choose, true), (AppStage::SignIn(2, start), true)] {
+            assert_eq!(stage.offers_choice(), offers);
+        }
+        assert_eq!(Action::AppGoogle.app_prompt(), Some(AppPrompt::Provider(AppIdp::Google)));
+        assert_eq!(Action::AppApple.app_prompt(), Some(AppPrompt::Provider(AppIdp::Apple)));
+        assert_eq!(Action::AppPassword.app_prompt(), Some(AppPrompt::Page));
+        assert_eq!(Action::Skip.app_prompt(), None);
+        assert_eq!(serde_json::from_str::<Action>("\"app_google\"").unwrap(), Action::AppGoogle);
+        for prompt in [AppPrompt::Silent, AppPrompt::Page, AppPrompt::Provider(AppIdp::Google), AppPrompt::Provider(AppIdp::Apple)] {
+            let note = app_note(prompt).to_lowercase();
+            assert!(!note.contains("vergessen") && !note.contains("reset") && !note.contains("once more"), "{note}");
+        }
+        assert!(!APP_CHOOSE_NOTE.to_lowercase().contains("password"));
     }
 
     #[tokio::test(start_paused = true)]

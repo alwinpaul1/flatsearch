@@ -131,6 +131,60 @@ fn valid_state(text: &str) -> bool {
     (MIN_STATE_LENGTH..=MAX_STATE_LENGTH).contains(&text.len()) && url_safe(text, b"")
 }
 
+const GOOGLE_IDP: &str = "0oa2rhg62bexODuh8417";
+const APPLE_IDP: &str = "0oa2rhjcm9EIupeHF417";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AppIdp {
+    Google,
+    Apple,
+}
+
+impl AppIdp {
+    pub fn key(self) -> &'static str {
+        match self {
+            AppIdp::Google => "google",
+            AppIdp::Apple => "apple",
+        }
+    }
+
+    fn okta_id(self) -> &'static str {
+        match self {
+            AppIdp::Google => GOOGLE_IDP,
+            AppIdp::Apple => APPLE_IDP,
+        }
+    }
+
+    pub fn in_title(title: &str) -> Option<AppIdp> {
+        let lower = title.trim().to_lowercase();
+        let address = lower.strip_prefix("https://").unwrap_or(&lower);
+        if address.starts_with("accounts.google.com/") {
+            return Some(AppIdp::Google);
+        }
+        if address.starts_with("appleid.apple.com/") {
+            return Some(AppIdp::Apple);
+        }
+        if lower.contains("://") || lower.contains(".de/") || lower.contains(".com/") {
+            return None;
+        }
+        if lower.contains("google") {
+            Some(AppIdp::Google)
+        } else if lower.contains("apple") {
+            Some(AppIdp::Apple)
+        } else {
+            None
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AppPrompt {
+    Silent,
+    Page,
+    Provider(AppIdp),
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct AppSignIn {
     pub challenge: String,
@@ -142,8 +196,13 @@ impl AppSignIn {
         self.challenge.len() == CHALLENGE_LENGTH && url_safe(&self.challenge, b"") && valid_state(&self.state)
     }
 
-    pub fn authorize_url(&self, silent: bool) -> String {
-        format!("{APP_AUTHORIZE}&code_challenge={}&state={}{}", self.challenge, self.state, if silent { "&prompt=none" } else { "" })
+    pub fn authorize_url(&self, prompt: AppPrompt) -> String {
+        let base = format!("{APP_AUTHORIZE}&code_challenge={}&state={}", self.challenge, self.state);
+        match prompt {
+            AppPrompt::Silent => format!("{base}&prompt=none"),
+            AppPrompt::Page => base,
+            AppPrompt::Provider(idp) => format!("{base}&idp={}", idp.okta_id()),
+        }
     }
 }
 
@@ -293,11 +352,30 @@ mod tests {
     fn the_app_sign_in_page_is_the_fixed_okta_address_with_only_a_challenge_and_a_state() {
         let sign_in = AppSignIn { challenge: "c".repeat(43), state: "s".repeat(24) };
         assert!(sign_in.valid());
-        let url = sign_in.authorize_url(false);
+        let url = sign_in.authorize_url(AppPrompt::Page);
         assert!(url.starts_with("https://login.immobilienscout24.de/oauth2/aus1227au6oBg6hGH417/v1/authorize?client_id=is24-android-de&"));
         assert!(url.contains("&redirect_uri=immobilienscout24.de%3A%2FloginCallback&"));
         assert!(url.ends_with(&format!("&code_challenge={}&state={}", "c".repeat(43), "s".repeat(24))));
-        assert_eq!(sign_in.authorize_url(true), format!("{url}&prompt=none"));
+        assert_eq!(sign_in.authorize_url(AppPrompt::Silent), format!("{url}&prompt=none"));
+        assert_eq!(sign_in.authorize_url(AppPrompt::Provider(AppIdp::Google)), format!("{url}&idp=0oa2rhg62bexODuh8417"));
+        assert_eq!(sign_in.authorize_url(AppPrompt::Provider(AppIdp::Apple)), format!("{url}&idp=0oa2rhjcm9EIupeHF417"));
+        for prompt in [AppPrompt::Silent, AppPrompt::Page, AppPrompt::Provider(AppIdp::Google), AppPrompt::Provider(AppIdp::Apple)] {
+            let made = sign_in.authorize_url(prompt);
+            assert!(made.starts_with(&url));
+            assert_eq!(made.matches("idp=").count(), usize::from(matches!(prompt, AppPrompt::Provider(_))));
+            assert_eq!(made.matches("prompt=").count(), usize::from(prompt == AppPrompt::Silent));
+        }
+        assert_eq!(serde_json::to_string(&AppIdp::Google).unwrap(), "\"google\"");
+        assert_eq!(serde_json::from_str::<AppIdp>("\"apple\"").unwrap(), AppIdp::Apple);
+        assert!(serde_json::from_str::<AppIdp>("\"0oa2rhjawpQsZHTTM417\"").is_err());
+        assert_eq!(AppIdp::in_title("Anmelden – Google Konten"), Some(AppIdp::Google));
+        assert_eq!(AppIdp::in_title("Sign in - Google Accounts"), Some(AppIdp::Google));
+        assert_eq!(AppIdp::in_title("Mit Apple-ID anmelden"), Some(AppIdp::Apple));
+        assert_eq!(AppIdp::in_title("Anmelden | ImmoScout24"), None);
+        assert_eq!(AppIdp::in_title("accounts.google.com/o/oauth2/auth"), Some(AppIdp::Google));
+        assert_eq!(AppIdp::in_title("https://appleid.apple.com/auth/authorize"), Some(AppIdp::Apple));
+        assert_eq!(AppIdp::in_title("sso.immobilienscout24.de/sso/login?via=google"), None);
+        assert_eq!(AppIdp::in_title("https://www.immobilienscout24.de/apple.html"), None);
         for (challenge, state) in [("c".repeat(42), "s".repeat(24)), ("c".repeat(43), "s".repeat(15)), (format!("{}&", "c".repeat(42)), "s".repeat(24)), ("c".repeat(43), format!("{}#x", "s".repeat(24))), ("c".repeat(43), "s".repeat(65))] {
             assert!(!AppSignIn { challenge, state }.valid());
         }

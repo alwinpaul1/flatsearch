@@ -12,7 +12,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use command_fds::{CommandFdExt, FdMapping};
-use fsb_common::{valid_secret, valid_size, AgentState, AppCallback, AppSignIn, ExportCookie, Handoff, Harvest, Site, AGENT_PORT, SPARE_POLL_PATH, TOKEN_HEADER, TOKEN_LENGTH};
+use fsb_common::{valid_secret, valid_size, AgentState, AppCallback, AppIdp, AppPrompt, AppSignIn, ExportCookie, Handoff, Harvest, Site, AGENT_PORT, SPARE_POLL_PATH, TOKEN_HEADER, TOKEN_LENGTH};
 use nix::sys::signal::{kill, killpg, Signal};
 use nix::unistd::Pid;
 use serde::Deserialize;
@@ -49,6 +49,16 @@ struct Target {
     app: Option<AppSignIn>,
     #[serde(default)]
     silent: bool,
+    #[serde(default)]
+    idp: Option<AppIdp>,
+}
+
+fn app_prompt(silent: bool, idp: Option<AppIdp>) -> AppPrompt {
+    match (idp, silent) {
+        (Some(idp), _) => AppPrompt::Provider(idp),
+        (None, true) => AppPrompt::Silent,
+        (None, false) => AppPrompt::Page,
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -127,8 +137,8 @@ fn login_args(site: Site, config: &Config) -> Vec<String> {
     window_args(format!("--app={}", site.login_url()), config)
 }
 
-fn app_args(sign_in: &AppSignIn, silent: bool, config: &Config) -> Vec<String> {
-    window_args(format!("--app={}", sign_in.authorize_url(silent)), config)
+fn app_args(sign_in: &AppSignIn, prompt: AppPrompt, config: &Config) -> Vec<String> {
+    window_args(format!("--app={}", sign_in.authorize_url(prompt)), config)
 }
 
 fn warm_args(config: &Config) -> Vec<String> {
@@ -301,7 +311,7 @@ impl Browser {
         Ok(())
     }
 
-    fn app(&mut self, site: Site, sign_in: &AppSignIn, silent: bool, config: &Config) -> Result<(), String> {
+    fn app(&mut self, site: Site, sign_in: &AppSignIn, prompt: AppPrompt, config: &Config) -> Result<(), String> {
         self.refresh();
         if !self.alive() || !self.windows.iter().any(|window| window.site == site && window.main) {
             return Err("the site window is not open".to_string());
@@ -312,7 +322,7 @@ impl Browser {
         self.windows.retain(|window| !window.app);
         self.callback = None;
         self.expected = Some(sign_in.state.clone());
-        let id = self.launch(app_args(sign_in, silent, config))?;
+        let id = self.launch(app_args(sign_in, prompt, config))?;
         window_command("-a", &id);
         self.windows.push(Owned { id, site, main: false, app: true });
         Ok(())
@@ -547,14 +557,14 @@ fn main() {
             answer(request, 404, &json!({ "error": "not found" }));
             continue;
         }
-        let Some(Target { site, app, silent }) = target(&mut request) else {
+        let Some(Target { site, app, silent, idp }) = target(&mut request) else {
             answer(request, 400, &json!({ "error": "bad request" }));
             continue;
         };
         let outcome = match path.as_str() {
             "/select" => browser.select(site, &config).map(|()| json!({ "ok": true })),
             "/app" => match app.filter(AppSignIn::valid) {
-                Some(sign_in) => browser.app(site, &sign_in, silent, &config).map(|()| json!({ "ok": true })),
+                Some(sign_in) => browser.app(site, &sign_in, app_prompt(silent, idp), &config).map(|()| json!({ "ok": true })),
                 None => Err("bad request".to_string()),
             },
             "/close" => {
@@ -594,12 +604,19 @@ mod tests {
     fn the_app_sign_in_window_opens_only_the_fixed_okta_page_with_the_same_flags_as_a_login_window() {
         let sign_in = AppSignIn { challenge: "c".repeat(43), state: "s".repeat(24) };
         let login = login_args(Site::Immoscout, &config());
-        for silent in [false, true] {
-            let args = app_args(&sign_in, silent, &config());
+        assert_eq!(app_prompt(true, None), AppPrompt::Silent);
+        assert_eq!(app_prompt(false, None), AppPrompt::Page);
+        assert_eq!(app_prompt(true, Some(AppIdp::Apple)), AppPrompt::Provider(AppIdp::Apple));
+        let asked: Target = serde_json::from_str("{\"site\":\"immoscout\",\"idp\":\"google\"}").unwrap();
+        assert_eq!(asked.idp, Some(AppIdp::Google));
+        assert!(serde_json::from_str::<Target>("{\"site\":\"immoscout\",\"idp\":\"https://evil.example\"}").is_err());
+        for prompt in [AppPrompt::Page, AppPrompt::Silent, AppPrompt::Provider(AppIdp::Google), AppPrompt::Provider(AppIdp::Apple)] {
+            let args = app_args(&sign_in, prompt, &config());
             assert_eq!(args[..args.len() - 1], login[..login.len() - 1]);
             let page = args.last().unwrap();
             assert!(page.starts_with("--app=https://login.immobilienscout24.de/oauth2/aus1227au6oBg6hGH417/v1/authorize?client_id=is24-android-de&"));
-            assert_eq!(page.ends_with("&prompt=none"), silent);
+            assert_eq!(page.ends_with("&prompt=none"), prompt == AppPrompt::Silent);
+            assert_eq!(page.contains("&idp=0oa2rh"), matches!(prompt, AppPrompt::Provider(_)));
             for banned in ["--no-sandbox", "--disable-setuid-sandbox", "--remote-debugging", "--enable-automation", "AutomationControlled", "--disable-web-security", "--user-agent"] {
                 assert!(!args.iter().any(|arg| arg.contains(banned)), "{banned}");
             }

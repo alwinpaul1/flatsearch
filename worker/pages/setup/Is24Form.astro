@@ -25,7 +25,7 @@ const { error, optional, step, way, browser, maxEmail, maxPassword } = Astro.pro
 <Notice error={error} />
 {browser ? (
   <>
-    <BrowserOption site="immoscout">Read, reply and send first messages. Google and Apple sign-in work. If a second sign-in appears, sign in again or skip it for inbox and replies only.</BrowserOption>
+    <BrowserOption site="immoscout">Read, reply and send first messages. Google and Apple sign-in work for first messages too.</BrowserOption>
     <p class="or">Or</p>
     <h2>Email and password</h2>
   </>
@@ -38,7 +38,6 @@ const { error, optional, step, way, browser, maxEmail, maxPassword } = Astro.pro
 <ul class="gives">
   <li>Read, reply and send first messages.</li>
   <li>Sent once to ImmoScout24, never stored.</li>
-  <li>No password? Use "Passwort vergessen" on ImmoScout24.</li>
 </ul>
 <form method="post">
   <input type="hidden" name="method" value="password">

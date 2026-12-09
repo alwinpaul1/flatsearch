@@ -78,7 +78,7 @@ export function registerAccountTools(server: McpServer, service: AccountService,
       + "sign-in page in a secure browser window on this server, where the user signs in himself, so only the session reaches this server. "
       + "A cookie upload with the EditThisCookie (V3) Chrome extension stays available as a fallback. "
       + "On ImmoScout24 the browser window also asks ImmoScout24 for its app sign-in, which is what allows first messages; an account that signs in "
-      + "with Google usually gets it without a second step, and one with a password may be asked to sign in once more in the same window. "
+      + "with Google or Apple gets it there too, at most by pressing Continue with Google or Continue with Apple in the same window, with no ImmoScout24 password. "
       + "The ImmoScout24 page also offers a sign-in with the account's email and password, typed on that page only and never stored, which "
       + "enables first messages too. Give the link and the returned instructions to the user. Never ask for or accept a password, token or code in chat.",
     inputSchema: accountInputs.login,

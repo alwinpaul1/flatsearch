@@ -97,7 +97,7 @@ function ended(view) {
   const good = view.outcome === "finished";
   show(good ? "" : "bad", heading, good && view.next ? "Taking you to the next step." : text);
   summary(view);
-  for (const id of ["signed", "skip", "paste", "keys", "leave"]) el(id).hidden = true;
+  for (const id of ["signed", "skip", "paste", "keys", "leave", "notice"]) el(id).hidden = true;
   const onward = el("onward");
   if (view.next) {
     onward.href = view.next;
@@ -126,9 +126,12 @@ function render(view) {
   el("paste").hidden = !ready || !navigator.clipboard?.readText;
   el("keys").hidden = !ready || !touch;
   el("leave").textContent = stored ? "Done" : "Cancel";
+  const choosing = ready && view.app_choice === true && active.site === "immoscout";
   const notice = el("notice");
   notice.hidden = !(ready && active.message);
-  notice.textContent = ready && active.message ? `${active.name}: ${active.message}` : "";
+  notice.classList.toggle("info", ready && (choosing || /^Your inbox is connected/.test(active.message ?? "")));
+  el("notice-text").textContent = ready && active.message ? `${active.name}: ${active.message}` : "";
+  el("choices").hidden = !choosing;
   if (view.phase === "waiting") return show("wait", "Your sign-in window starts in a few seconds", "Other people are signing in right now. This page continues by itself.");
   if (view.phase === "starting") return show("wait", "Opening your sign-in window", "This takes a few seconds.");
   if (saving) return show("wait", `Saving your ${saving.name} session`, "The window comes back in a moment.");
@@ -150,7 +153,7 @@ async function poll() {
     disconnect();
     show("bad", "This sign-in has ended", "Go back to the setup page to start again.");
     el("back").hidden = history.length < 2;
-    for (const id of ["signed", "skip", "paste", "keys", "leave"]) el(id).hidden = true;
+    for (const id of ["signed", "skip", "paste", "keys", "leave", "notice"]) el(id).hidden = true;
     return;
   }
   if (!response.ok) return;
@@ -168,6 +171,9 @@ function keysym(char) {
 
 el("signed").addEventListener("click", () => post("signed"));
 el("skip").addEventListener("click", () => post("skip"));
+el("app-google").addEventListener("click", () => post("app_google", "immoscout"));
+el("app-apple").addEventListener("click", () => post("app_apple", "immoscout"));
+el("app-password").addEventListener("click", () => post("app_password", "immoscout"));
 el("leave").addEventListener("click", () => post(el("leave").textContent === "Done" ? "done" : "cancel"));
 el("back").addEventListener("click", () => history.back());
 el("paste").addEventListener("click", async () => {

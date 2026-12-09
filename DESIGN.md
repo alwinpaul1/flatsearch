@@ -189,7 +189,7 @@ Capsules, full width on the setup pages, at least 46px tall (44px touch targets 
 A `canvas` field with a `line-strong` border, 10px corners and 16px text. The label sits above at weight 500 with an optional 13px hint.
 
 ### Notice
-A red message box on its wash with its border, 10px corners, above the form it refers to.
+A red message box on its wash with its border, 10px corners, above the form it refers to. In the viewer a notice that only informs is neutral: `surface` with a `line` border.
 
 ### Result state
 An 8px dot (green or red) beside the headline, then one sentence.
@@ -204,7 +204,7 @@ A green chip on its wash with its border, 12px at weight 600.
 
 The viewer at `flatsearch-login.alwinpaul.me` draws a remote browser with noVNC. Its files are in `vps/broker/assets/`, and its CSP allows scripts and styles from the same host only.
 
-The page is a grid with three rows: the bar, an optional notice, and the remote screen. The bar is a `surface` strip with a `line` border and 14px corners. It holds the wordmark, a `canvas` track with one tab per site and a state dot (hollow not started, blue signing in or saving, green connected, red failed, dashed skipped), and the actions "I'm signed in", Skip, Paste, Keyboard and Cancel or Done. The selected tab is a `chip` with a `line-strong` border.
+The page is a grid with three rows: the bar, an optional notice, and the remote screen. The bar is a `surface` strip with a `line` border and 14px corners. It holds the wordmark, a `canvas` track with one tab per site and a state dot (hollow not started, blue signing in or saving, green connected, red failed, dashed skipped), and the actions "I'm signed in", Skip, Paste, Keyboard and Cancel or Done. The selected tab is a `chip` with a `line-strong` border. During the ImmoScout24 app sign-in the notice row also holds three buttons: Continue with Google, Continue with Apple, and Use email and password.
 
 The bar sits in its own row and never overlaps the remote screen. Nothing is drawn over the canvas while a person signs in.
 

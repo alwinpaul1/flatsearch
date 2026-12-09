@@ -20,7 +20,14 @@
     <button id="leave" type="button">Cancel</button>
   </span>
 </header>
-<p id="notice" class="notice" role="status" hidden></p>
+<div id="notice" class="notice" role="status" hidden>
+  <span id="notice-text"></span>
+  <span id="choices" class="choices" hidden>
+    <button id="app-google" type="button">Continue with Google</button>
+    <button id="app-apple" type="button">Continue with Apple</button>
+    <button id="app-password" type="button">Use email and password</button>
+  </span>
+</div>
 <main id="screen" class="screen"></main>
 <section id="panel" class="panel" aria-live="polite">
   <div class="card">
@@ -33,6 +40,6 @@
 </section>
 <textarea id="typing" class="typing" autocapitalize="off" autocomplete="off" autocorrect="off" spellcheck="false" aria-label="Type into the sign-in window"></textarea>
 <noscript><p class="noscript">This page needs JavaScript to show the sign-in window. Go back and use the cookie upload instead.</p></noscript>
-<script type="module" src="/assets/viewer.js?v=2"></script>
+<script type="module" src="/assets/viewer.js?v=4"></script>
 </body>
 </html>

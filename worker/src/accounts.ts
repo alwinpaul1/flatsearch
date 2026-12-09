@@ -302,8 +302,8 @@ export class AccountService {
     const never = "Never paste a password, token or code into this chat.";
     if (this.loginBrowserOrigin) {
       const more = site === "immoscout"
-        ? " On ImmoScout24 the window then checks ImmoScout24's app sign-in, which is what allows first messages to new ads. If it asks you to sign in a "
-          + "second time, do that with your ImmoScout24 email and password, or press Skip to keep the inbox and replies only. account_status says which applies."
+        ? " On ImmoScout24 the window then checks ImmoScout24's app sign-in, which is what allows first messages to new ads. If it asks, press "
+          + "Continue with Google or Continue with Apple there, whichever you use for ImmoScout24, or use your email and password. Skip keeps the inbox and replies only. account_status says which applies."
         : "";
       return {
         site, ...minted,
@@ -317,8 +317,7 @@ export class AccountService {
         site, ...minted,
         instructions: "Open the link. Recommended: sign in there with your ImmoScout24 email and password. The page sends them once to ImmoScout24's own "
           + "login server and stores only the resulting app session, which enables the inbox, replies and first messages. If you sign in to ImmoScout24 "
-          + "with Google or Apple and have no password, use the cookie upload on the same page instead: it gives the inbox and replies, and first "
-          + "contact stays off until you set a password with \"Passwort vergessen\" and use the email sign-in. The link works once for 10 minutes. "
+          + "with Google or Apple, use the cookie upload on the same page instead: it gives the inbox and replies only. The link works once for 10 minutes. "
           + "Type the password only on that page. Never paste a password, token or code into this chat.",
       };
     }
