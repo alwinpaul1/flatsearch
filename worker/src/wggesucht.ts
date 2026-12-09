@@ -5,6 +5,7 @@ import { CaptchaRequired, Session, SiteBlocked, SiteError, type Page, type Sessi
 export const NAME = "wggesucht";
 export const HOST = "www.wg-gesucht.de";
 export const BASE = `https://${HOST}`;
+const IMAGE_BASE = "https://img.wg-gesucht.de";
 const CATEGORY_IDS: Record<PropertyType, number> = { shared_room: 0, one_room_flat: 1, flat: 2, house: 3 };
 const RENT_TYPE_IDS: Record<string, number> = { temporary: 1, permanent: 2 };
 const SORT_COLUMNS = { newest: 0, price_asc: 1 };
@@ -256,7 +257,7 @@ export function parseOffer(offer: unknown, adId: string): Record<string, unknown
   const photos = images.slice(0, MAX_PHOTOS)
     .map((image) => (isObject(image) && typeof image.sized === "string" ? image.sized : ""))
     .filter((path) => /^media\/up\/[\w./-]+$/.test(path) && !path.includes(".."))
-    .map((path) => `${BASE}/${path}`);
+    .map((path) => `${IMAGE_BASE}/${path}`);
   const place = [field(offer, "postcode", 10), field(offer, "city_name", 80), field(offer, "district_custom", 80)].filter(Boolean).join(" ");
   const until = day(offer, "available_to_date");
   const latitude = positive(offer, "geo_latitude");

@@ -167,6 +167,7 @@ test("wggesucht json offer", () => {
   expect(listing.features).toContain("Balkon");
   expect(listing.description.startsWith("Wohnung:\n")).toBe(true);
   expect(listing.photos).toHaveLength(2);
+  expect(listing.photos.every((url: string) => url.startsWith("https://img.wg-gesucht.de/media/up/"))).toBe(true);
   expect(listing.seller).toMatchObject({ name: "Erika M.", member_since: "2016-01" });
 });
 
