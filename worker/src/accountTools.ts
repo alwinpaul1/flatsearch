@@ -37,7 +37,8 @@ export const accountInputs = {
     ad_id: z.string().min(1).max(2048).describe("Numeric id, or the URL, of one of the user's own Kleinanzeigen ads."),
     price: z.number().int().min(1).max(MAX_PRICE_EUR).describe("The new price in whole euros."),
     price_type: z.enum(PRICE_TYPES).nullish()
-      .describe("FIXED, NEGOTIABLE (VB) or SPECIFIED_AMOUNT (the type of a flat for rent). Omit to keep the ad's current type."),
+      .describe("SPECIFIED_AMOUNT (Festpreis, fixed price) or NEGOTIABLE (VB; not yet confirmed by a live edit). FIXED is accepted and sent as SPECIFIED_AMOUNT. "
+        + "Omit to keep the ad's current type; an ad marked PLEASE_CONTACT or GIVE_AWAY then becomes SPECIFIED_AMOUNT."),
     confirm: z.boolean().default(false).describe("Must be true to change the ad. Only set it after the user approved this exact price."),
   }),
   probe: z.object({}),
@@ -146,7 +147,8 @@ export function registerAccountTools(server: McpServer, service: AccountService,
   server.registerTool("edit_ad", {
     title: "Change the price of your own ad",
     description: "Change the price, and optionally the price type, of one of the user's OWN Kleinanzeigen ads with the stored Kleinanzeigen session. "
-      + "It reads the ad first, refuses an ad that is not confirmed as the connected account's own, and sends every other field back unchanged. "
+      + "It reads the ad first, refuses an ad that is not confirmed as the connected account's own, and sends the whole ad back with every other field, "
+      + "every picture and every attribute unchanged, as the Kleinanzeigen app does. "
       + "It changes a live public ad: requires confirm=true after the user approved the exact new price and the ad. Call get_listing first to show the current price. "
       + "Returns ok, ad_id, old_price, new_price and price_type; an ad that already has that price is left alone (changed=false). "
       + "A network failure or a server error reports 'outcome unknown': read the ad with get_listing before changing it again.",
@@ -192,6 +194,16 @@ export function registerAccountTools(server: McpServer, service: AccountService,
       inputSchema: accountInputs.adProbe,
       annotations: { readOnlyHint: true, openWorldHint: true },
     }, ({ ad }) => respond(() => service.kaContactFieldsProbe(ad)));
+
+    server.registerTool("diagnostic_ka_own_ad", {
+      title: "Owner diagnostic: own Kleinanzeigen ad as edit_ad reads it",
+      description: "Owner only. Reads one of the connected account's own Kleinanzeigen ads through the user-scoped app API, the read that edit_ad "
+        + "makes first, and reports the HTTP status, the top-level keys of the ad, the raw price block, the price and price type as parsed, the picture "
+        + "count with the link rel names of the first picture, the category id, the location ids, the attribute names and why edit_ad would refuse the ad. "
+        + "Changes nothing and returns no token or email.",
+      inputSchema: accountInputs.adProbe,
+      annotations: { readOnlyHint: true, openWorldHint: true },
+    }, ({ ad }) => respond(() => service.kaOwnAdProbe(ad)));
 
     server.registerTool("diagnostic_thread_shape", {
       title: "Owner diagnostic: thread shape",
