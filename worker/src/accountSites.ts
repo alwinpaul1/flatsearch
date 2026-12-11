@@ -1,4 +1,5 @@
 import { DEFAULT_APP_VERSION } from "./kaApi";
+import { readOwnAd, targetPriceType, withPrice, type OwnAd, type PriceEdit, type PriceType } from "./kaEdit";
 import { dropElements, unescape, visible } from "./textutil";
 import { SiteBlocked, SiteError } from "./web";
 
@@ -1252,6 +1253,32 @@ export class KaAccount implements Account<KaState> {
     const body = await this.appCall("POST", `/api/users/${this.state.user_id}/conversations`, payload,
       { "X-EBAYK-WENKSE-SESSION-ID": crypto.randomUUID().replace(/-/g, "") });
     return isObject(body) ? clean(body.conversationId ?? body.id, 120) || null : null;
+  }
+
+  private ownAdPath(adId: string): string {
+    if (!AD_ID.test(adId)) throw new SiteError("The ad has no Kleinanzeigen ad id.");
+    if (!/^\d+$/.test(this.state.user_id)) throw new SiteError("Nothing was changed. The stored Kleinanzeigen session has no user id. Connect the account again.");
+    return `/api/users/${this.state.user_id}/ads/${adId}.json`;
+  }
+
+  private async ownAd(adId: string): Promise<OwnAd> {
+    return readOwnAd(await this.appCall("GET", this.ownAdPath(adId)), adId, this.state.user_id);
+  }
+
+  async editPrice(adId: string, price: number, wanted: PriceType | undefined): Promise<PriceEdit> {
+    const current = await beforeSend(() => this.ownAd(adId));
+    const priceType = targetPriceType(current, wanted);
+    const before = { old_price: current.price, old_price_type: current.priceType };
+    if (current.price === price && current.priceType === priceType) return { ...before, new_price: price, price_type: priceType, changed: false };
+    await this.appCall("PUT", this.ownAdPath(adId), withPrice(current.body, price, priceType), { "X-EBAYK-WENKSE-SESSION-ID": crypto.randomUUID().replace(/-/g, "") });
+    const after = await this.ownAd(adId).catch((error: unknown) => {
+      throw error instanceof NotAttempted ? new TransportFailure(error.message) : error;
+    });
+    if (after.price !== price || after.priceType !== priceType) {
+      const shown = [after.price ?? "no price", after.priceType].filter(Boolean).join(" ");
+      throw new SiteError(`Kleinanzeigen answered the update without an error, but the ad still reads ${shown}. Check the ad on kleinanzeigen.de before trying again.`);
+    }
+    return { ...before, new_price: after.price, price_type: after.priceType, changed: true };
   }
 
   async keepAlive(): Promise<void> {

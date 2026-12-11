@@ -3,6 +3,7 @@ import {
   type Account, type BrowserIdentity, type ConversationDetail, type ConversationImage, type ConversationList, type Fetcher, type Is24State, type KaState, type WgState,
 } from "./accountSites";
 import { runIs24SessionProbes, runKaSessionProbes } from "./diagnostic";
+import type { PriceType } from "./kaEdit";
 import { constantTimeEqual } from "./auth";
 import { appChallenge, is24AppCodeTokens, is24SignInProbe, type Is24AppChallenge } from "./is24SignIn";
 import { adRef, type SiteName } from "./sites";
@@ -424,6 +425,30 @@ export class AccountService {
       const account = await this.account(site);
       const sent = await this.guarded(site, "contact", adId, text, confirm, (cleaned) => account.contact(adId, cleaned, fields));
       return { sent: true, site, ad_id: adId, conversation_id: sent.result, text: sent.text };
+    });
+  }
+
+  editAd(adInput: string, price: number, priceType: PriceType | undefined, confirm: boolean): Promise<Record<string, unknown>> {
+    return this.serial("kleinanzeigen", async () => {
+      if (confirm !== true) {
+        throw new AccountToolError("Nothing was changed. Show the user the ad, its current price and the new price, wait for approval, then call again with confirm=true.");
+      }
+      const adId = this.adId("kleinanzeigen", adInput);
+      const account = await this.account("kleinanzeigen");
+      if (!(account instanceof KaAccount)) throw new AccountToolError("Kleinanzeigen is not connected.");
+      try {
+        const edit = await account.editPrice(adId, price, priceType);
+        return { ok: true, ad_id: adId, old_price: edit.old_price, new_price: edit.new_price, price_type: edit.price_type, old_price_type: edit.old_price_type, changed: edit.changed };
+      } catch (error) {
+        if (error instanceof TransportFailure || error instanceof ServerFailure) {
+          console.error(`edit uncertain site=kleinanzeigen cause=${error instanceof ServerFailure ? "server" : "transport"}`);
+          throw new SendUncertain(`Outcome unknown: ${error.message} The update request did not get a clear answer, so the price may or may not have changed. Read the ad with get_listing before changing it again.`);
+        }
+        if (error instanceof NotAttempted) {
+          throw new AccountToolError(`Nothing was changed. A step before the update failed: ${error.message} It is safe to try again.`);
+        }
+        throw error;
+      }
     });
   }
 
