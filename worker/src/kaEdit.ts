@@ -1,3 +1,4 @@
+import { visible } from "./textutil";
 import { SiteError } from "./web";
 
 export const AD_KEY = "{http://www.ebayclassifiedsgroup.com/schema/ad/v1}ad";
@@ -19,6 +20,7 @@ export interface OwnAd {
   body: Json;
   price: number | null;
   priceType: string | null;
+  content: string;
 }
 
 const isObject = (value: unknown): value is Json => typeof value === "object" && value !== null && !Array.isArray(value);
@@ -32,18 +34,32 @@ const scalar = (node: unknown): string => {
 
 export const isPriceType = (value: unknown): value is PriceType => PRICE_TYPES.some((type) => type === value);
 
-export function readOwnAd(body: unknown, adId: string, userId: string): OwnAd {
+const pictureUrls = (pictures: unknown): string[][] => {
+  const list = isObject(pictures) && Array.isArray(pictures.picture) ? pictures.picture : [];
+  return list.map((picture) => (isObject(picture) && Array.isArray(picture.link) ? picture.link : [])
+    .map((link) => (isObject(link) && typeof link.href === "string" ? link.href : ""))
+    .filter(Boolean));
+};
+
+export function readOwnAd(body: unknown, adId: string, userId: string, requireWhole = true): OwnAd {
   const holder = isObject(body) ? body[AD_KEY] : null;
   const ad = wrapped(holder);
-  if (!isObject(body) || !isObject(ad)) throw new SiteError("Nothing was changed. Kleinanzeigen did not return the ad in the expected shape.");
-  if (String(ad.id ?? "") !== adId) throw new SiteError(`Nothing was changed. Kleinanzeigen answered with a different ad than ${adId}.`);
+  if (!isObject(body) || !isObject(ad)) throw new SiteError("Kleinanzeigen did not return the ad in the expected shape.");
+  if (String(ad.id ?? "") !== adId) throw new SiteError(`Kleinanzeigen answered with a different ad than ${adId}.`);
   if (!userId || scalar(ad["user-id"]) !== userId) {
-    throw new SiteError(`Nothing was changed. Ad ${adId} is not confirmed as an ad of the connected Kleinanzeigen account.`);
+    throw new SiteError(`Ad ${adId} is not confirmed as an ad of the connected Kleinanzeigen account.`);
+  }
+  const title = scalar(ad.title);
+  const description = scalar(ad.description);
+  if (requireWhole && (!title || !description || !isObject(ad.category) || !isObject(ad["ad-address"]))) {
+    throw new SiteError("Kleinanzeigen returned the ad without its title, description, category or address, so it cannot be sent back whole.");
   }
   const price = isObject(ad.price) ? ad.price : {};
   const amount = scalar(price.amount);
   const parsed = amount === "" ? NaN : Number(amount);
-  return { body, price: Number.isFinite(parsed) ? parsed : null, priceType: scalar(price["price-type"]) || null };
+  const priceType = visible(scalar(price["price-type"])).trim().slice(0, 40) || null;
+  const content = JSON.stringify({ title, description, pictures: pictureUrls(ad.pictures) });
+  return { body, price: Number.isFinite(parsed) ? parsed : null, priceType, content };
 }
 
 export function targetPriceType(current: OwnAd, wanted: PriceType | undefined): PriceType {
@@ -58,6 +74,11 @@ export function withPrice(body: Json, price: number, priceType: PriceType): Json
   const current = isObject(ad.price) ? ad.price : {};
   const amount = isObject(current.amount) ? current.amount : {};
   const kind = isObject(current["price-type"]) ? current["price-type"] : {};
-  ad.price = { ...current, amount: { ...amount, value: price }, "price-type": { ...kind, value: priceType } };
+  const currency = isObject(current["currency-iso-code"]) ? current["currency-iso-code"] : {};
+  const hasCurrency = scalar(currency) !== "" || scalar(wrapped(currency)) !== "";
+  ad.price = {
+    ...current, amount: { ...amount, value: price }, "price-type": { ...kind, value: priceType },
+    ...(hasCurrency ? {} : { "currency-iso-code": { ...currency, value: { value: "EUR" } } }),
+  };
   return next;
 }

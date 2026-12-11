@@ -1,9 +1,9 @@
 import {
-  checkText, cleanUserAgent, is24Messaging, pageUserAgent, Is24Account, KaAccount, WgAccount, NotAttempted, NotLoggedIn, ServerFailure, TransportFailure,
+  checkText, cleanUserAgent, is24Messaging, pageUserAgent, Is24Account, KaAccount, WgAccount, EditUnverified, NotAttempted, NotLoggedIn, ServerFailure, TransportFailure,
   type Account, type BrowserIdentity, type ConversationDetail, type ConversationImage, type ConversationList, type Fetcher, type Is24State, type KaState, type WgState,
 } from "./accountSites";
 import { runIs24SessionProbes, runKaSessionProbes } from "./diagnostic";
-import type { PriceType } from "./kaEdit";
+import { isPriceType, MAX_PRICE_EUR, type PriceType } from "./kaEdit";
 import { constantTimeEqual } from "./auth";
 import { appChallenge, is24AppCodeTokens, is24SignInProbe, type Is24AppChallenge } from "./is24SignIn";
 import { adRef, type SiteName } from "./sites";
@@ -430,6 +430,12 @@ export class AccountService {
 
   editAd(adInput: string, price: number, priceType: PriceType | undefined, confirm: boolean): Promise<Record<string, unknown>> {
     return this.serial("kleinanzeigen", async () => {
+      if (!Number.isInteger(price) || price < 1 || price > MAX_PRICE_EUR) {
+        throw new AccountToolError(`Nothing was changed. price must be a whole number of euros from 1 to ${MAX_PRICE_EUR}.`);
+      }
+      if (priceType !== undefined && !isPriceType(priceType)) {
+        throw new AccountToolError("Nothing was changed. price_type must be FIXED, NEGOTIABLE or SPECIFIED_AMOUNT.");
+      }
       if (confirm !== true) {
         throw new AccountToolError("Nothing was changed. Show the user the ad, its current price and the new price, wait for approval, then call again with confirm=true.");
       }
@@ -440,6 +446,10 @@ export class AccountService {
         const edit = await account.editPrice(adId, price, priceType);
         return { ok: true, ad_id: adId, old_price: edit.old_price, new_price: edit.new_price, price_type: edit.price_type, old_price_type: edit.old_price_type, changed: edit.changed };
       } catch (error) {
+        if (error instanceof EditUnverified) {
+          console.error("edit uncertain site=kleinanzeigen cause=reread");
+          throw new SendUncertain(`Outcome unknown: ${error.message}`);
+        }
         if (error instanceof TransportFailure || error instanceof ServerFailure) {
           console.error(`edit uncertain site=kleinanzeigen cause=${error instanceof ServerFailure ? "server" : "transport"}`);
           throw new SendUncertain(`Outcome unknown: ${error.message} The update request did not get a clear answer, so the price may or may not have changed. Read the ad with get_listing before changing it again.`);
