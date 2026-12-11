@@ -1,6 +1,6 @@
 import { DEFAULT_APP_VERSION } from "./kaApi";
 import {
-  buildAdXml, KA_AD_CONTENT_TYPE, ownAdReport, readOwnAd, targetPriceType,
+  buildAdXml, changedParts, KA_AD_CONTENT_TYPE, ownAdReport, readOwnAd, targetPriceType,
   type AdParts, type OwnAd, type PriceEdit, type PriceType, type PriceTypeInput,
 } from "./kaEdit";
 import { dropElements, unescape, visible } from "./textutil";
@@ -1269,7 +1269,7 @@ export class KaAccount implements Account<KaState> {
 
   private ownAdPath(adId: string): string {
     if (!AD_ID.test(adId)) throw new SiteError("The ad has no Kleinanzeigen ad id.");
-    if (!/^\d+$/.test(this.state.user_id)) throw new SiteError("Nothing was changed. The stored Kleinanzeigen session has no user id. Connect the account again.");
+    if (!/^\d+$/.test(this.state.user_id)) throw new SiteError("The stored Kleinanzeigen session has no user id. Connect the account again.");
     return `/api/users/${this.state.user_id}/ads/${adId}.json`;
   }
 
@@ -1279,7 +1279,13 @@ export class KaAccount implements Account<KaState> {
   }
 
   async editPrice(adId: string, price: number, wanted: PriceTypeInput | undefined): Promise<PriceEdit> {
-    const path = this.ownAdPath(adId);
+    const unchanged = (error: unknown) => (error instanceof SiteError && !error.message.startsWith("Nothing was changed.") ? new SiteError(`Nothing was changed. ${error.message}`) : error);
+    let path: string;
+    try {
+      path = this.ownAdPath(adId);
+    } catch (error) {
+      throw unchanged(error);
+    }
     const fetched = await beforeSend(() => this.appCall("GET", path));
     let current: OwnAd;
     let priceType: PriceType;
@@ -1289,7 +1295,7 @@ export class KaAccount implements Account<KaState> {
       priceType = targetPriceType(current, wanted);
       parts = current.parts!;
     } catch (error) {
-      throw error instanceof SiteError && !error.message.startsWith("Nothing was changed.") ? new SiteError(`Nothing was changed. ${error.message}`) : error;
+      throw unchanged(error);
     }
     const before = { old_price: current.price, old_price_type: current.priceType };
     if (current.price === price && current.priceType === priceType) return { ...before, new_price: price, price_type: priceType, changed: false };
@@ -1302,8 +1308,9 @@ export class KaAccount implements Account<KaState> {
       const cause = error instanceof SiteError ? `${error.message.replace(/^Nothing was (?:changed|sent)\.\s*/, "")} ` : "";
       throw new EditUnverified(`Kleinanzeigen accepted the update, but reading the ad afterwards failed. ${cause}The price may or may not have changed. Check the ad with get_listing or on kleinanzeigen.de before trying again.`);
     }
-    if (after.content !== current.content) {
-      throw new SiteError("Kleinanzeigen accepted the update, and the price may have changed, but the ad's title, description or pictures now differ from before. Check the ad on kleinanzeigen.de now.");
+    const drifted = changedParts(current, after);
+    if (drifted.length) {
+      throw new SiteError(`Kleinanzeigen accepted the update, and the price may have changed, but these parts of the ad now read differently than before: ${drifted.join(", ")}. Check the ad on kleinanzeigen.de now.`);
     }
     if (after.price !== price || after.priceType !== priceType) {
       const shown = [after.price ?? "no price", after.priceType].filter((part) => part !== null).join(" ");

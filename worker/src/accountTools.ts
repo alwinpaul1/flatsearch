@@ -148,7 +148,8 @@ export function registerAccountTools(server: McpServer, service: AccountService,
     title: "Change the price of your own ad",
     description: "Change the price, and optionally the price type, of one of the user's OWN Kleinanzeigen ads with the stored Kleinanzeigen session. "
       + "It reads the ad first, refuses an ad that is not confirmed as the connected account's own, and sends the whole ad back with every other field, "
-      + "every picture and every attribute unchanged, as the Kleinanzeigen app does. "
+      + "every picture and every attribute unchanged, as the Kleinanzeigen app does. It refuses an ad with any field it cannot read with certainty, "
+      + "or with media or a phone number, instead of dropping them. "
       + "It changes a live public ad: requires confirm=true after the user approved the exact new price and the ad. Call get_listing first to show the current price. "
       + "Returns ok, ad_id, old_price, new_price and price_type; an ad that already has that price is left alone (changed=false). "
       + "A network failure or a server error reports 'outcome unknown': read the ad with get_listing before changing it again.",
@@ -199,7 +200,9 @@ export function registerAccountTools(server: McpServer, service: AccountService,
       title: "Owner diagnostic: own Kleinanzeigen ad as edit_ad reads it",
       description: "Owner only. Reads one of the connected account's own Kleinanzeigen ads through the user-scoped app API, the read that edit_ad "
         + "makes first, and reports the HTTP status, the top-level keys of the ad, the raw price block, the price and price type as parsed, the picture "
-        + "count with the link rel names of the first picture, the category id, the location ids, the attribute names and why edit_ad would refuse the ad. "
+        + "count with the link rel names of the first picture, the category id, the location ids, the attribute names, the parsed poster type, ad type, shipping ids "
+        + "and buy-now flag, the key and type shapes (no values) of the locations, address, shipping, buy-now, media, phone, poster type and ad type, "
+        + "and the refusal edit_ad would give, from the same checks. "
         + "Changes nothing and returns no token or email.",
       inputSchema: accountInputs.adProbe,
       annotations: { readOnlyHint: true, openWorldHint: true },

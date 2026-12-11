@@ -26,7 +26,6 @@ export interface PictureLink {
 }
 
 export interface AdParts {
-  id: string;
   title: string;
   description: string;
   contactName: string;
@@ -35,18 +34,27 @@ export interface AdParts {
   adType: string;
   categoryId: string;
   locationIds: string[];
-  address: [string, string][];
   pictures: PictureLink[][];
-  attributes: { name: string; values: string[] }[];
+  attributes: Attribute[];
   shippingIds: string[];
   buyNow: boolean;
+}
+
+export interface Attribute {
+  name: string;
+  values: string[];
 }
 
 export interface OwnAd {
   parts: AdParts | null;
   price: number | null;
   priceType: string | null;
-  content: string;
+  content: Record<string, string>;
+}
+
+interface Read<T> {
+  value: T;
+  complete: boolean;
 }
 
 const isObject = (value: unknown): value is Json => typeof value === "object" && value !== null && !Array.isArray(value);
@@ -64,81 +72,230 @@ const scalar = (node: unknown): string => raw(node).trim();
 const plainText = (node: unknown): string => raw(node).replace(/<br\s*\/?>/gi, "\n");
 
 const DIGITS = /^\d{1,12}$/;
-const ELEMENT_NAME = /^[A-Za-z][A-Za-z0-9-]{0,40}$/;
+const SHIPPING_ID = /^[A-Za-z0-9_.-]{1,60}$/;
+const POSTER_TYPES = new Set(["PRIVATE", "COMMERCIAL"]);
+const AD_TYPES = new Set(["OFFERED", "WANTED"]);
 
 export const isPriceTypeInput = (value: unknown): value is PriceTypeInput => PRICE_TYPES.some((type) => type === value);
 
 export const normalizePriceType = (value: PriceTypeInput): PriceType => (value === "NEGOTIABLE" ? "NEGOTIABLE" : "SPECIFIED_AMOUNT");
 
-function pictureLinks(pictures: unknown): PictureLink[][] {
-  return many(isObject(pictures) ? pictures.picture : undefined).map((picture) =>
-    many(isObject(picture) ? picture.link : undefined)
-      .filter(isObject)
-      .map((link) => ({ rel: scalar(link.rel), href: scalar(link.href) }))
-      .filter((link) => link.href !== ""));
+function hasContent(node: unknown, depth = 0): boolean {
+  if (node === undefined || node === null) return false;
+  if (depth > 8) return true;
+  if (typeof node === "string") return node.trim() !== "";
+  if (Array.isArray(node)) return node.some((item) => hasContent(item, depth + 1));
+  if (isObject(node)) return Object.values(node).some((item) => hasContent(item, depth + 1));
+  return true;
 }
 
-function locationIds(ad: Json): string[] {
-  const holder = ad.locations;
-  const listed = isObject(holder) && "location" in holder ? many(holder.location) : many(holder);
-  return listed.map((location) => (isObject(location) ? scalar(location.id) : "")).filter((id) => DIGITS.test(id));
+function unwrapTo(node: unknown, key: string): unknown {
+  let current = node;
+  for (let depth = 0; depth < 4 && isObject(current) && !(key in current) && "value" in current; depth++) current = current.value;
+  return current;
 }
 
-function attributeList(attributes: unknown): { name: string; values: string[] }[] {
-  return many(isObject(attributes) ? attributes.attribute : undefined)
-    .filter(isObject)
-    .map((item) => ({
-      name: typeof item.name === "string" ? item.name : "",
-      values: many(item.value).map(raw).filter((value) => value.trim() !== ""),
-    }))
-    .filter((item) => item.name !== "" && item.values.length > 0);
-}
-
-function addressFields(address: unknown): [string, string][] {
-  if (!isObject(address)) return [];
-  return Object.entries(address)
-    .filter(([key]) => ELEMENT_NAME.test(key))
-    .map(([key, value]): [string, string] => [key, raw(value)])
-    .filter(([, value]) => value.trim() !== "");
-}
-
-function shippingIds(options: unknown): string[] {
-  return many(isObject(options) ? options["shipping-option"] : undefined)
-    .map((option) => (isObject(option) ? scalar(option.id) : scalar(option)))
-    .filter(Boolean);
-}
-
-function buyNowSelected(node: unknown): boolean {
-  return isObject(node) && scalar(node.selected ?? node.value).toLowerCase() === "true";
-}
-
-function contentOf(ad: Json): string {
-  const pictures = pictureLinks(ad.pictures).map((links) => links.map((link) => link.href));
-  return JSON.stringify({ title: scalar(ad.title), description: plainText(ad.description).trim(), pictures });
-}
-
-function wholeAd(ad: Json, adId: string): AdParts {
-  const title = raw(ad.title);
-  const description = plainText(ad.description);
-  const categoryId = isObject(ad.category) ? scalar(ad.category.id) : "";
-  const locations = locationIds(ad);
-  const pictures = pictureLinks(ad.pictures);
-  const missing = [
-    title.trim() ? "" : "title",
-    description.trim() ? "" : "description",
-    DIGITS.test(categoryId) ? "" : "category id",
-    locations.length ? "" : "location id",
-    pictures.length && pictures.every((links) => links.length > 0) ? "" : "picture links",
-  ].filter(Boolean);
-  if (missing.length) {
-    throw new SiteError(`Nothing was changed. Kleinanzeigen returned the ad without its ${missing.join(", ")}, so it cannot be sent back whole.`);
+function listOf(node: unknown): unknown[] {
+  let current = node;
+  for (let depth = 0; depth < 4 && isObject(current) && "value" in current; depth++) {
+    if (Array.isArray(current.value)) return current.value;
+    if (!isObject(current.value)) break;
+    current = current.value;
   }
+  return many(node);
+}
+
+function entriesUnder(node: unknown, key: string): unknown[] | null {
+  const holder = unwrapTo(node, key);
+  if (Array.isArray(holder)) return holder;
+  if (!isObject(holder) || !(key in holder)) return null;
+  if (Object.entries(holder).some(([name, value]) => name !== key && hasContent(value))) return null;
+  return listOf(holder[key]);
+}
+
+const extraContent = (node: Json, allowed: string[]): boolean => Object.entries(node).some(([name, value]) => !allowed.includes(name) && hasContent(value));
+
+function textOf(node: unknown, read: (node: unknown) => string): Read<string> {
+  const value = read(node);
+  return { value, complete: value.trim() !== "" || !hasContent(node) };
+}
+
+function choiceOf(node: unknown, allowed: Set<string>): string | null {
+  const value = scalar(node);
+  return allowed.has(value) ? value : null;
+}
+
+function categoryOf(node: unknown): string {
+  const holder = unwrapTo(node, "id");
+  return isObject(holder) ? scalar(holder.id) : "";
+}
+
+function pictureLinks(node: unknown): Read<PictureLink[][]> {
+  if (!hasContent(node)) return { value: [], complete: true };
+  const pictures = entriesUnder(node, "picture");
+  if (!pictures) return { value: [], complete: false };
+  let complete = true;
+  const value = pictures.filter((picture) => picture !== null && picture !== undefined).map((picture) => {
+    const holder = unwrapTo(picture, "link");
+    const links = isObject(holder) && "link" in holder ? listOf(holder.link) : [];
+    const read = links.filter((link) => hasContent(link)).map((link) => {
+      const inner = unwrapTo(link, "href");
+      return isObject(inner) ? { rel: scalar(inner.rel), href: scalar(inner.href) } : { rel: "", href: "" };
+    });
+    if (!read.length || read.some((link) => link.href === "")) complete = false;
+    return read.filter((link) => link.href !== "");
+  });
+  return { value, complete };
+}
+
+function locationList(node: unknown): Read<string[]> {
+  if (!hasContent(node)) return { value: [], complete: true };
+  const holder = unwrapTo(node, "location");
+  const listed = isObject(holder) && "location" in holder ? listOf(holder.location) : many(holder);
+  let complete = true;
+  const value: string[] = [];
+  for (const location of listed) {
+    if (!hasContent(location)) continue;
+    const inner = unwrapTo(location, "id");
+    const id = isObject(inner) ? scalar(inner.id) : "";
+    if (DIGITS.test(id)) value.push(id);
+    else complete = false;
+  }
+  return { value, complete };
+}
+
+function attributeList(node: unknown): Read<Attribute[]> {
+  if (!hasContent(node)) return { value: [], complete: true };
+  const items = entriesUnder(node, "attribute");
+  if (!items) return { value: [], complete: false };
+  let complete = true;
+  const value: Attribute[] = [];
+  for (const item of items) {
+    if (!hasContent(item)) continue;
+    const name = isObject(item) ? scalar(item.name) : "";
+    if (!name || !isObject(item)) {
+      complete = false;
+      continue;
+    }
+    const entries = listOf(item.value).filter((entry) => hasContent(entry));
+    const values = entries.map(raw).filter((entry) => entry.trim() !== "");
+    if (values.length !== entries.length) complete = false;
+    if (values.length) value.push({ name, values });
+  }
+  return { value, complete };
+}
+
+function shippingList(node: unknown): Read<string[]> {
+  if (!hasContent(node)) return { value: [], complete: true };
+  const options = entriesUnder(node, "shipping-option");
+  if (!options) return { value: [], complete: false };
+  let complete = true;
+  const value: string[] = [];
+  for (const option of options) {
+    if (!hasContent(option)) continue;
+    const inner = unwrapTo(option, "id");
+    if (isObject(inner) && extraContent(inner, ["id"])) complete = false;
+    const id = isObject(inner) ? scalar(inner.id) : scalar(inner);
+    if (SHIPPING_ID.test(id)) value.push(id);
+    else complete = false;
+  }
+  return { value, complete };
+}
+
+function buyNowOf(node: unknown): Read<boolean> {
+  if (!hasContent(node)) return { value: false, complete: true };
+  const inner = unwrapTo(node, "selected");
+  if (isObject(inner) && extraContent(inner, ["selected"])) return { value: false, complete: false };
+  const text = scalar(isObject(inner) ? inner.selected : inner).toLowerCase();
+  return text === "true" || text === "false" ? { value: text === "true", complete: true } : { value: false, complete: false };
+}
+
+function readParts(ad: Json) {
   return {
-    id: adId, title, description,
-    contactName: raw(ad["contact-name"]), imprint: raw(ad.imprint),
-    posterType: scalar(ad["poster-type"]) || "PRIVATE", adType: scalar(ad["ad-type"]) || "OFFERED",
-    categoryId, locationIds: locations, address: addressFields(ad["ad-address"]), pictures,
-    attributes: attributeList(ad.attributes), shippingIds: shippingIds(ad["shipping-options"]), buyNow: buyNowSelected(ad["buy-now"]),
+    title: textOf(ad.title, raw),
+    description: textOf(ad.description, plainText),
+    contactName: textOf(ad["contact-name"], raw),
+    imprint: textOf(ad.imprint, plainText),
+    posterType: choiceOf(ad["poster-type"], POSTER_TYPES),
+    adType: choiceOf(ad["ad-type"], AD_TYPES),
+    categoryId: categoryOf(ad.category),
+    locations: locationList(ad.locations),
+    pictures: pictureLinks(ad.pictures),
+    attributes: attributeList(ad.attributes),
+    shipping: shippingList(ad["shipping-options"]),
+    buyNow: buyNowOf(ad["buy-now"]),
+    media: hasContent(ad.medias),
+    phone: hasContent(ad.phone) || hasContent(ad["phone-number"]),
+  };
+}
+
+const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g;
+const INVALID_XML = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]/g;
+
+const xmlSafe = (text: string): string => text.replace(LONE_SURROGATE, "").replace(INVALID_XML, "");
+
+const marked = <T>(read: Read<T>, value: unknown = read.value): string => JSON.stringify(read.complete ? value : { unreadable: value });
+
+function contentOf(ad: Json): Record<string, string> {
+  const parts = readParts(ad);
+  const text = (read: Read<string>) => marked(read, xmlSafe(read.value).trim());
+  return {
+    title: text(parts.title),
+    description: text(parts.description),
+    "contact name": text(parts.contactName),
+    imprint: text(parts.imprint),
+    "poster type": JSON.stringify(parts.posterType ?? scalar(ad["poster-type"])),
+    "ad type": JSON.stringify(parts.adType ?? scalar(ad["ad-type"])),
+    category: JSON.stringify(parts.categoryId),
+    locations: marked(parts.locations, [...parts.locations.value].sort()),
+    attributes: marked(parts.attributes, parts.attributes.value.map((item) => [item.name, [...item.values].sort()]).sort((a, b) => String(a[0]).localeCompare(String(b[0])))),
+    "shipping options": marked(parts.shipping, [...parts.shipping.value].sort()),
+    "buy-now": marked(parts.buyNow),
+    pictures: marked(parts.pictures, parts.pictures.value.map((links) => links.map((link) => link.href))),
+    media: JSON.stringify(parts.media),
+    phone: JSON.stringify(parts.phone),
+  };
+}
+
+export function changedParts(before: OwnAd, after: OwnAd): string[] {
+  const names = new Set([...Object.keys(before.content), ...Object.keys(after.content)]);
+  return [...names].filter((name) => before.content[name] !== after.content[name]);
+}
+
+function wholeAd(ad: Json): AdParts {
+  const parts = readParts(ad);
+  const missing = [
+    parts.title.value.trim() ? "" : "title",
+    parts.description.value.trim() ? "" : "description",
+    DIGITS.test(parts.categoryId) ? "" : "category id",
+    parts.locations.value.length ? "" : "location id",
+    parts.pictures.value.length && parts.pictures.complete ? "" : "picture links",
+    parts.posterType || hasContent(ad["poster-type"]) ? "" : "poster type",
+    parts.adType || hasContent(ad["ad-type"]) ? "" : "ad type",
+  ].filter(Boolean);
+  const unreadable = [
+    parts.contactName.complete ? "" : "contact name",
+    parts.imprint.complete ? "" : "imprint",
+    parts.posterType || !hasContent(ad["poster-type"]) ? "" : "poster type",
+    parts.adType || !hasContent(ad["ad-type"]) ? "" : "ad type",
+    parts.locations.complete || !parts.locations.value.length ? "" : "locations",
+    parts.attributes.complete ? "" : "attributes",
+    parts.shipping.complete ? "" : "shipping options",
+    parts.buyNow.complete ? "" : "buy-now setting",
+  ].filter(Boolean);
+  const kept = [parts.media ? "media" : "", parts.phone ? "a phone number" : ""].filter(Boolean);
+  const reasons = [
+    missing.length ? `without its ${missing.join(", ")}` : "",
+    unreadable.length ? `with its ${unreadable.join(", ")} in a shape edit_ad cannot read completely` : "",
+    kept.length ? `with ${kept.join(" and ")}, which edit_ad cannot send back and the update would delete` : "",
+  ].filter(Boolean);
+  if (reasons.length) throw new SiteError(`Kleinanzeigen returned the ad ${reasons.join(" and ")}, so it cannot be sent back whole.`);
+  return {
+    title: parts.title.value, description: parts.description.value,
+    contactName: parts.contactName.value, imprint: parts.imprint.value,
+    posterType: parts.posterType!, adType: parts.adType!,
+    categoryId: parts.categoryId, locationIds: parts.locations.value, pictures: parts.pictures.value,
+    attributes: parts.attributes.value, shippingIds: parts.shipping.value, buyNow: parts.buyNow.value,
   };
 }
 
@@ -162,20 +319,18 @@ export function readOwnAd(body: unknown, adId: string, userId: string, requireWh
   if (!userId || scalar(ad["user-id"]) !== userId) {
     throw new SiteError(`Ad ${adId} is not confirmed as an ad of the connected Kleinanzeigen account.`);
   }
-  return { parts: requireWhole ? wholeAd(ad, adId) : null, ...priceOf(ad), content: contentOf(ad) };
+  return { parts: requireWhole ? wholeAd(ad) : null, ...priceOf(ad), content: contentOf(ad) };
 }
 
 export function targetPriceType(current: OwnAd, wanted: PriceTypeInput | undefined): PriceType {
   if (wanted) return normalizePriceType(wanted);
   if (current.priceType === "SPECIFIED_AMOUNT" || current.priceType === "NEGOTIABLE") return current.priceType;
   if (current.priceType && NO_AMOUNT_TYPES.has(current.priceType)) return "SPECIFIED_AMOUNT";
-  throw new SiteError(`Nothing was changed. The ad's price type is ${current.priceType ?? "not readable"}; pass price_type SPECIFIED_AMOUNT (fixed price) or NEGOTIABLE (VB) to set a price on it.`);
+  throw new SiteError(`The ad's price type is ${current.priceType ?? "not readable"}; pass price_type SPECIFIED_AMOUNT (fixed price) or NEGOTIABLE (VB) to set a price on it.`);
 }
 
-const INVALID_XML = /[\u0000-\u0008\u000B\u000C\u000E-\u001F￾￿]/g;
-
 function xml(text: string, attribute = false): string {
-  const escaped = text.replace(INVALID_XML, "")
+  const escaped = xmlSafe(text)
     .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
     .replace(/"/g, "&quot;").replace(/'/g, "&apos;").replace(/\r/g, "&#13;");
   return attribute ? escaped.replace(/\n/g, "&#10;").replace(/\t/g, "&#9;") : escaped;
@@ -188,9 +343,6 @@ const NAMESPACES = [
 
 export function buildAdXml(parts: AdParts, email: string, price: number, priceType: PriceType): string {
   const optional = (tag: string, value: string) => (value.trim() ? `<ad:${tag}>${xml(value)}</ad:${tag}>` : "");
-  const address = parts.address.length
-    ? `<ad:ad-address>${parts.address.map(([key, value]) => `<types:${key}>${xml(value)}</types:${key}>`).join("")}</ad:ad-address>`
-    : "<ad:ad-address />";
   const pictures = parts.pictures
     .map((links) => `<pic:picture>${links.map((link) => `<pic:link rel="${xml(link.rel, true)}" href="${xml(link.href, true)}" />`).join("")}</pic:picture>`)
     .join("");
@@ -201,7 +353,7 @@ export function buildAdXml(parts: AdParts, email: string, price: number, priceTy
     ? `<shipping:shipping-options>${parts.shippingIds.map((id) => `<shipping:shipping-option id="${xml(id, true)}" />`).join("")}</shipping:shipping-options>`
     : "<shipping:shipping-options />";
   return "<?xml version='1.0' encoding='UTF-8' standalone='yes' ?>"
-    + `<ad:ad ${NAMESPACES} locale="en_US" id="${xml(parts.id, true)}">`
+    + `<ad:ad ${NAMESPACES} locale="en_US" id="0">`
     + `<ad:title>${xml(parts.title)}</ad:title>`
     + `<ad:description>${xml(parts.description)}</ad:description>`
     + optional("contact-name", parts.contactName)
@@ -211,7 +363,7 @@ export function buildAdXml(parts: AdParts, email: string, price: number, priceTy
     + `<ad:ad-type><ad:value>${xml(parts.adType)}</ad:value></ad:ad-type>`
     + `<cat:category id="${xml(parts.categoryId, true)}" />`
     + `<loc:locations>${parts.locationIds.map((id) => `<loc:location id="${xml(id, true)}" />`).join("")}</loc:locations>`
-    + address
+    + "<ad:ad-address />"
     + `<ad:price><types:price-type><types:value>${priceType}</types:value></types:price-type><types:amount>${price}</types:amount></ad:price>`
     + "<medias:medias />"
     + `<pic:pictures>${pictures}</pic:pictures>`
@@ -223,16 +375,25 @@ export function buildAdXml(parts: AdParts, email: string, price: number, priceTy
 
 const PRICE_BLOCK_CHARS = 2000;
 
+function shapeOf(node: unknown, depth = 0): unknown {
+  if (node === null || node === undefined) return null;
+  if (Array.isArray(node)) return depth > 5 ? "array" : [...node.slice(0, 3).map((item) => shapeOf(item, depth + 1)), `x${node.length}`];
+  if (isObject(node)) {
+    return depth > 5 ? "object" : Object.fromEntries(Object.entries(node).slice(0, 40).map(([name, item]) => [name.slice(0, 60), shapeOf(item, depth + 1)]));
+  }
+  return typeof node === "string" && node.trim() === "" ? "string:empty" : typeof node;
+}
+
 export function ownAdReport(body: unknown, adId: string, userId: string): Record<string, unknown> {
   const ad = adValue(body);
   if (!ad) return { readable: false, body_keys: isObject(body) ? Object.keys(body).map((key) => key.slice(0, 80)).slice(0, 40) : [] };
-  const pictures = pictureLinks(ad.pictures);
+  const parts = readParts(ad);
   const priceText = JSON.stringify(ad.price ?? null);
-  let missing: string[] = [];
+  let refusal: string | null = null;
   try {
-    wholeAd(ad, adId);
+    targetPriceType(readOwnAd(body, adId, userId), undefined);
   } catch (error) {
-    missing = [(error as Error).message];
+    refusal = error instanceof SiteError ? error.message : "The ad could not be read.";
   }
   return {
     readable: true,
@@ -241,12 +402,19 @@ export function ownAdReport(body: unknown, adId: string, userId: string): Record
     ad_keys: Object.keys(ad).map((key) => key.slice(0, 60)).sort().slice(0, 80),
     price_block: priceText.length <= PRICE_BLOCK_CHARS ? ad.price ?? null : `${priceText.slice(0, PRICE_BLOCK_CHARS)}…`,
     ...(({ price, priceType }) => ({ price_parsed: price, price_type_parsed: priceType }))(priceOf(ad)),
-    picture_count: many(isObject(ad.pictures) ? ad.pictures.picture : undefined).length,
-    first_picture_rels: (pictures[0] ?? []).map((link) => link.rel.slice(0, 40)),
-    category_id: isObject(ad.category) ? scalar(ad.category.id).slice(0, 20) || null : null,
-    location_ids: locationIds(ad),
-    attribute_names: many(isObject(ad.attributes) ? ad.attributes.attribute : undefined)
-      .map((item) => (isObject(item) && typeof item.name === "string" ? item.name.slice(0, 80) : "")).filter(Boolean),
-    refusal: missing[0] ?? null,
+    picture_count: parts.pictures.value.length,
+    first_picture_rels: (parts.pictures.value[0] ?? []).map((link) => link.rel.slice(0, 40)),
+    category_id: DIGITS.test(parts.categoryId) ? parts.categoryId : null,
+    location_ids: parts.locations.value,
+    attribute_names: parts.attributes.value.map((item) => item.name.slice(0, 80)),
+    poster_type_parsed: parts.posterType,
+    ad_type_parsed: parts.adType,
+    shipping_ids: parts.shipping.complete ? parts.shipping.value : null,
+    buy_now_parsed: parts.buyNow.complete ? parts.buyNow.value : null,
+    has_media: parts.media,
+    has_phone: parts.phone,
+    shapes: Object.fromEntries(["locations", "ad-address", "shipping-options", "buy-now", "medias", "phone", "phone-number", "poster-type", "ad-type"]
+      .map((key) => [key, shapeOf(ad[key])])),
+    refusal,
   };
 }

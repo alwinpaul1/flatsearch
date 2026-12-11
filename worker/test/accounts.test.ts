@@ -766,14 +766,16 @@ test("edit_ad reads the user's own ad, puts the whole ad back as JAXB XML with t
   expect(typeof xml).toBe("string");
   expect(xml.startsWith("<?xml version='1.0' encoding='UTF-8' standalone='yes' ?><ad:ad ")).toBe(true);
   for (const ns of NAMESPACES) expect(xml).toContain(`="http://www.ebayclassifiedsgroup.com/schema/${ns}/v1"`);
-  expect(xml).toContain(`locale="en_US" id="${OWN_AD_ID}">`);
+  expect(xml).toContain('locale="en_US" id="0">');
+  expect(xml).not.toContain(OWN_AD_ID);
   expect(xml).toContain("<ad:title>Helle 2-Zi.-Neubauwohnung mit Balkon &amp; EBK in Pankow ab Dezember</ad:title>");
   expect(xml).toContain("<ad:contact-name>Erika Mustermann</ad:contact-name>");
   expect(xml).not.toContain("<ad:imprint>");
   expect(xml).toContain("<ad:email>me@example.org</ad:email>");
   expect(xml).toContain("<ad:poster-type><ad:value>PRIVATE</ad:value></ad:poster-type><ad:ad-type><ad:value>OFFERED</ad:value></ad:ad-type>");
   expect(xml).toContain('<cat:category id="203" /><loc:locations><loc:location id="3331" /></loc:locations>');
-  expect(xml).toContain("<ad:ad-address><types:street>Musterstraße 1, Heinersdorf, 13089 Berlin</types:street><types:state>Pankow</types:state><types:zip-code>13089</types:zip-code>");
+  expect(xml).toContain('<loc:location id="3331" /></loc:locations><ad:ad-address /><ad:price>');
+  expect(xml).not.toMatch(/Musterstraße|types:street|types:zip-code|latitude/);
   expect(xml).toContain("<ad:price><types:price-type><types:value>SPECIFIED_AMOUNT</types:value></types:price-type><types:amount>1400</types:amount></ad:price>");
   expect(xml).toContain("<medias:medias />");
   expect(xml).toContain("<shipping:shipping-options />");
@@ -820,14 +822,14 @@ test("edit_ad escapes & < > and quotes in every text and attribute value of the 
   expect(text).not.toMatch(/&(?!amp;|lt;|gt;|quot;|apos;|#\d+;)/);
 });
 
-test("edit_ad copies shipping options, the buy-now flag and several locations, and leaves an address it cannot read empty", async () => {
+test("edit_ad copies shipping options, the buy-now flag, several locations and a WANTED commercial ad, and sends the address empty", async () => {
   const state = {
     body: ownAdBody((ad) => {
       ad["shipping-options"] = { "shipping-option": [{ id: "HERMES_001" }, { id: { value: "DHL_001" } }] };
       ad["buy-now"] = { selected: { value: "true" } };
       ad.locations = { location: [{ id: { value: "3331" } }, { id: "3332" }] };
       ad["poster-type"] = { value: "COMMERCIAL" };
-      ad["ad-type"] = {};
+      ad["ad-type"] = { value: "WANTED" };
       delete ad["ad-address"];
     }),
   };
@@ -837,7 +839,7 @@ test("edit_ad copies shipping options, the buy-now flag and several locations, a
   expect(xml).toContain('<shipping:shipping-options><shipping:shipping-option id="HERMES_001" /><shipping:shipping-option id="DHL_001" /></shipping:shipping-options>');
   expect(xml).toContain('<payment:buy-now selected="true" />');
   expect(xml).toContain('<loc:locations><loc:location id="3331" /><loc:location id="3332" /></loc:locations>');
-  expect(xml).toContain("<ad:poster-type><ad:value>COMMERCIAL</ad:value></ad:poster-type><ad:ad-type><ad:value>OFFERED</ad:value></ad:ad-type>");
+  expect(xml).toContain("<ad:poster-type><ad:value>COMMERCIAL</ad:value></ad:poster-type><ad:ad-type><ad:value>WANTED</ad:value></ad:ad-type>");
   expect(xml).toContain("<ad:ad-address />");
 });
 
@@ -956,15 +958,143 @@ test("edit_ad refuses an ad read without its title, description, category id, lo
   }
 });
 
-test("edit_ad never reports ok when the title, description or pictures differ after the write", async () => {
-  const drifts: ((ad: any) => void)[] = [
-    (ad) => { ad.title = { value: "Anders" }; },
-    (ad) => { delete ad.description; },
-    (ad) => { ad.pictures.picture.pop(); },
-    (ad) => { ad.pictures.picture[0].link[0].href = "https://img.kleinanzeigen.de/other.JPG"; },
-    (ad) => { delete ad.pictures; },
+test("edit_ad refuses, and never writes, an ad whose fields it cannot read completely or cannot send back", async () => {
+  const refused: [(ad: any) => void, RegExp][] = [
+    [(ad) => { delete ad["poster-type"]; }, /without its poster type,/],
+    [(ad) => { delete ad["ad-type"]; }, /without its ad type,/],
+    [(ad) => { ad["ad-type"] = {}; }, /without its ad type,/],
+    [(ad) => { ad["poster-type"] = { value: "BUSINESS" }; }, /with its poster type in a shape edit_ad cannot read completely/],
+    [(ad) => { ad["ad-type"] = { value: "SWAP" }; }, /with its ad type in a shape/],
+    [(ad) => { ad["contact-name"] = { value: { first: "Erika" } }; }, /with its contact name in a shape/],
+    [(ad) => { ad.imprint = { lines: ["Firma GmbH"] }; }, /with its imprint in a shape/],
+    [(ad) => { ad.locations = { location: [{ id: "3331" }, { id: "Berlin" }] }; }, /with its locations in a shape/],
+    [(ad) => { ad.attributes.attribute.push({ value: [{ value: "1" }] }); }, /with its attributes in a shape/],
+    [(ad) => { ad.attributes.attribute[0].value = [{ value: { nested: "57" } }]; }, /with its attributes in a shape/],
+    [(ad) => { ad.attributes.attribute[0].value.push({ "localized-label": "x" }); }, /with its attributes in a shape/],
+    [(ad) => { ad.attributes = { list: [{ name: "a", value: "b" }] }; }, /with its attributes in a shape/],
+    [(ad) => { ad.attributes = { attribute: ad.attributes.attribute, extra: { value: "x" } }; }, /with its attributes in a shape/],
+    [(ad) => { ad["shipping-options"] = { "shipping-option": [{ id: "DHL_001", price: { amount: 4.99 } }] }; }, /with its shipping options in a shape/],
+    [(ad) => { ad["shipping-options"] = { "shipping-option": [{ id: "DHL_001", "localized-label": "DHL Paket" }] }; }, /with its shipping options in a shape/],
+    [(ad) => { ad["shipping-options"] = { "shipping-option": [{ code: "DHL_001" }] }; }, /with its shipping options in a shape/],
+    [(ad) => { ad["shipping-options"] = { "shipping-option": [{ id: "DHL 001 <x>" }] }; }, /with its shipping options in a shape/],
+    [(ad) => { ad["shipping-options"] = { options: [{ id: "DHL_001" }] }; }, /with its shipping options in a shape/],
+    [(ad) => { ad["shipping-options"] = { "shipping-option": [{ id: "DHL_001" }], "custom-cost": { value: 5 } }; }, /with its shipping options in a shape/],
+    [(ad) => { ad["buy-now"] = { selected: "maybe" }; }, /with its buy-now setting in a shape/],
+    [(ad) => { ad["buy-now"] = { selected: true, price: { value: 20 } }; }, /with its buy-now setting in a shape/],
+    [(ad) => { ad["buy-now"] = { value: { enabled: true } }; }, /with its buy-now setting in a shape/],
+    [(ad) => { ad.medias = { media: [{ id: "v1", type: "VIDEO" }] }; }, /with media, which edit_ad cannot send back and the update would delete/],
+    [(ad) => { ad.phone = { value: "0301234567" }; }, /with a phone number, which edit_ad cannot send back/],
+    [(ad) => { ad["phone-number"] = "0301234567"; }, /with a phone number, which edit_ad cannot send back/],
+    [(ad) => { ad.pictures.picture[0].link.push({ rel: "large" }); }, /without its picture links,/],
+    [(ad) => { ad.pictures.picture.push({}); }, /without its picture links,/],
   ];
-  for (const drift of drifts) {
+  for (const [patch, reason] of refused) {
+    const { service, calls } = await connected(adServer({ body: ownAdBody(patch) }));
+    const outcome = service.editAd(OWN_AD_ID, 1400, undefined, true);
+    await expect(outcome, String(reason)).rejects.toThrow(/^Nothing was changed\. Kleinanzeigen returned the ad .*so it cannot be sent back whole\.$/);
+    await expect(outcome, String(reason)).rejects.toThrow(reason);
+    expect(writes(calls), String(reason)).toEqual([]);
+  }
+  const several = await connected(adServer({ body: ownAdBody((ad) => { delete ad.title; ad["buy-now"] = { selected: "x" }; ad.medias = { media: [{ id: "v" }] }; }) }));
+  await expect(several.service.editAd(OWN_AD_ID, 1400, undefined, true)).rejects.toThrow(
+    "Nothing was changed. Kleinanzeigen returned the ad without its title and with its buy-now setting in a shape edit_ad cannot read completely and with media, which edit_ad cannot send back and the update would delete, so it cannot be sent back whole.");
+});
+
+test("edit_ad accepts empty media, phone, shipping and buy-now blocks and sends them empty", async () => {
+  const state = {
+    body: ownAdBody((ad) => {
+      ad.medias = { media: [] };
+      ad.phone = {};
+      ad["phone-number"] = { value: "" };
+      ad["shipping-options"] = { "shipping-option": [] };
+      ad["buy-now"] = {};
+    }),
+  };
+  const { service, calls } = await connected(adServer(state));
+  expect(await service.editAd(OWN_AD_ID, 1400, undefined, true)).toMatchObject({ ok: true });
+  const xml = sentXml(calls);
+  expect(xml).toContain("<medias:medias />");
+  expect(xml).toContain('<shipping:shipping-options /><payment:buy-now selected="false" /></ad:ad>');
+});
+
+test("edit_ad reads wrapped attribute, shipping, buy-now, location and picture shapes completely", async () => {
+  const state = {
+    body: ownAdBody((ad) => {
+      ad.attributes = { value: { attribute: [
+        { name: { value: "wohnung_mieten.qm" }, value: { value: [{ value: "57.32" }, { value: { value: "58" } }] } },
+        { name: "wohnung_mieten.zimmer", value: { value: "2", "localized-label": "2" } },
+        { name: "wohnung_mieten.leer", value: [] },
+      ] } };
+      ad["shipping-options"] = { value: { "shipping-option": [{ value: "DHL_001" }, { value: { id: "HERMES_002" } }, "GLS_001"] } };
+      ad["buy-now"] = { value: { selected: true } };
+      ad.locations = { value: { location: { value: [{ value: { id: "3331" } }] } } };
+      ad.pictures = { value: { picture: [{ link: { value: [{ value: { rel: "large", href: "https://img.kleinanzeigen.de/a.JPG" } }] } }] } };
+    }),
+  };
+  const { service, calls } = await connected(adServer(state, (call) => {
+    if (call.method !== "PUT") return undefined;
+    const stored = storedAfterPut(state.body, call.body as string);
+    stored[AD_KEY].value.pictures = structuredClone(state.body[AD_KEY].value.pictures);
+    state.body = stored;
+    return { json: {} };
+  }));
+  expect(await service.editAd(OWN_AD_ID, 1400, undefined, true)).toMatchObject({ ok: true, new_price: 1400 });
+  const xml = sentXml(calls);
+  expect(xml).toContain('<attr:attributes><attr:attribute name="wohnung_mieten.qm"><attr:value>57.32</attr:value><attr:value>58</attr:value></attr:attribute>'
+    + '<attr:attribute name="wohnung_mieten.zimmer"><attr:value>2</attr:value></attr:attribute></attr:attributes>');
+  expect(xml).toContain('<shipping:shipping-option id="DHL_001" /><shipping:shipping-option id="HERMES_002" /><shipping:shipping-option id="GLS_001" />');
+  expect(xml).toContain('<loc:locations><loc:location id="3331" /></loc:locations>');
+  expect(xml).toContain('<pic:pictures><pic:picture><pic:link rel="large" href="https://img.kleinanzeigen.de/a.JPG" /></pic:picture></pic:pictures>');
+  expect(xml).toContain('<payment:buy-now selected="true" />');
+  for (const flag of [true, "true", { selected: "TRUE" }, { selected: { value: true } }]) {
+    const run = await connected(adServer({ body: ownAdBody((ad) => { ad["buy-now"] = flag; }) }));
+    await run.service.editAd(OWN_AD_ID, 1400, undefined, true);
+    expect(sentXml(run.calls), JSON.stringify(flag)).toContain('<payment:buy-now selected="true" />');
+  }
+  const off = await connected(adServer({ body: ownAdBody((ad) => { ad["buy-now"] = { selected: false }; }) }));
+  await off.service.editAd(OWN_AD_ID, 1400, undefined, true);
+  expect(sentXml(off.calls)).toContain('<payment:buy-now selected="false" />');
+});
+
+test("edit_ad turns the imprint's <br /> breaks into newlines like the description", async () => {
+  const state = { body: ownAdBody((ad) => { ad["poster-type"] = { value: "COMMERCIAL" }; ad.imprint = { value: "Firma GmbH<br />Straße 1<br/>10115 Berlin" }; }) };
+  const { service, calls } = await connected(adServer(state));
+  expect(await service.editAd(OWN_AD_ID, 1400, undefined, true)).toMatchObject({ ok: true });
+  expect(sentXml(calls)).toContain("<ad:imprint>Firma GmbH\nStraße 1\n10115 Berlin</ad:imprint>");
+});
+
+test("edit_ad strips characters XML 1.0 forbids, lone surrogates included, and keeps paired ones", async () => {
+  const state = { body: ownAdBody((ad) => { ad.title = { value: "A\u0001B\uFFFEC\uFFFFD\uD800E\uDC00F 😀" }; }) };
+  const { service, calls } = await connected(adServer(state));
+  expect(await service.editAd(OWN_AD_ID, 1400, undefined, true)).toMatchObject({ ok: true });
+  expect(sentXml(calls)).toContain("<ad:title>ABCDEF 😀</ad:title>");
+  const source = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "..", "src", "kaEdit.ts"), "utf8");
+  expect(source).not.toMatch(/[\uFFFE\uFFFF]/);
+  expect(source).toContain("\\uFFFE\\uFFFF");
+});
+
+test("edit_ad never reports ok when any part of the ad reads differently after the write, and names the parts", async () => {
+  const drifts: [(ad: any) => void, string][] = [
+    [(ad) => { ad.title = { value: "Anders" }; }, "title"],
+    [(ad) => { delete ad.description; }, "description"],
+    [(ad) => { ad.pictures.picture.pop(); }, "pictures"],
+    [(ad) => { ad.pictures.picture[0].link[0].href = "https://img.kleinanzeigen.de/other.JPG"; }, "pictures"],
+    [(ad) => { delete ad.pictures; }, "pictures"],
+    [(ad) => { ad.category.id = "204"; }, "category"],
+    [(ad) => { ad.locations = { location: [{ id: "3332" }] }; }, "locations"],
+    [(ad) => { ad.attributes.attribute.pop(); }, "attributes"],
+    [(ad) => { ad.attributes.attribute[0].value[0].value = "60"; }, "attributes"],
+    [(ad) => { ad["shipping-options"] = { "shipping-option": [{ id: "DHL_001" }] }; }, "shipping options"],
+    [(ad) => { ad["buy-now"] = { selected: true }; }, "buy-now"],
+    [(ad) => { ad["contact-name"] = { value: "Jemand" }; }, "contact name"],
+    [(ad) => { ad.imprint = { value: "Neu GmbH" }; }, "imprint"],
+    [(ad) => { ad["poster-type"] = { value: "COMMERCIAL" }; }, "poster type"],
+    [(ad) => { ad["ad-type"] = { value: "WANTED" }; }, "ad type"],
+    [(ad) => { ad["ad-type"] = {}; }, "ad type"],
+    [(ad) => { ad.medias = { media: [{ id: "v1" }] }; }, "media"],
+    [(ad) => { ad.phone = { value: "0301234" }; }, "phone"],
+  ];
+  for (const [drift, part] of drifts) {
     const state = { body: ownAdBody() };
     const { service, calls } = await connected(adServer(state, (call) => {
       if (call.method !== "PUT") return undefined;
@@ -974,10 +1104,32 @@ test("edit_ad never reports ok when the title, description or pictures differ af
       return { json: {} };
     }));
     const outcome = service.editAd(OWN_AD_ID, 1400, undefined, true);
-    await expect(outcome).rejects.toThrow(/price may have changed, but the ad's title, description or pictures now differ.*Check the ad on kleinanzeigen\.de now/);
+    await expect(outcome, part).rejects.toThrow(new RegExp(`price may have changed, but these parts of the ad now read differently than before: ${part}\\. Check the ad on kleinanzeigen\\.de now`));
     await expect(outcome).rejects.not.toThrow(/Nothing was changed/);
     expect(writes(calls)).toHaveLength(1);
   }
+});
+
+test("edit_ad does not count reordered attributes, values, locations or shipping options as a change", async () => {
+  const state = {
+    body: ownAdBody((ad) => {
+      ad.locations = { location: [{ id: "3331" }, { id: "3332" }] };
+      ad["shipping-options"] = { "shipping-option": [{ id: "HERMES_001" }, { id: "DHL_001" }] };
+      ad.attributes.attribute[0].value = [{ value: "a" }, { value: "b" }];
+    }),
+  };
+  const { service } = await connected(adServer(state, (call) => {
+    if (call.method !== "PUT") return undefined;
+    const stored = storedAfterPut(state.body, call.body as string);
+    const ad = stored[AD_KEY].value;
+    ad.locations.location.reverse();
+    ad["shipping-options"]["shipping-option"].reverse();
+    ad.attributes.attribute.reverse();
+    ad.attributes.attribute.at(-1).value.reverse();
+    state.body = stored;
+    return { json: {} };
+  }));
+  expect(await service.editAd(OWN_AD_ID, 1400, undefined, true)).toMatchObject({ ok: true, new_price: 1400 });
 });
 
 test("edit_ad reports outcome unknown, never nothing changed, when the read after an accepted write fails", async () => {
@@ -1114,7 +1266,18 @@ test("diagnostic_ka_own_ad reports the shape edit_ad reads, writes nothing and r
     price_block: { ...original.price, "price-type": { value: "PLEASE_CONTACT" } }, price_parsed: 1500, price_type_parsed: "PLEASE_CONTACT",
     picture_count: 2, first_picture_rels: original.pictures.picture[0].link.map((link: any) => link.rel),
     category_id: "203", location_ids: ["3331"], attribute_names: original.attributes.attribute.map((item: any) => item.name), refusal: null,
+    poster_type_parsed: "PRIVATE", ad_type_parsed: "OFFERED", shipping_ids: [], buy_now_parsed: false, has_media: false, has_phone: false,
   });
+  expect(report.shapes).toEqual({
+    locations: { location: [{ id: "string", "localized-name": { value: "string" } }, "x1"] },
+    "ad-address": {
+      street: { value: "string" }, state: { value: "string" }, "zip-code": { value: "string" }, longitude: { value: "string" },
+      latitude: { value: "string" }, radius: { value: "string" }, "availability-radius-in-km": {},
+    },
+    "shipping-options": null, "buy-now": null, medias: null, phone: null, "phone-number": null,
+    "poster-type": { value: "string" }, "ad-type": { value: "string" },
+  });
+  expect(text).not.toMatch(/Musterstraße|13089|Erika|Pankow|52\.56/);
   expect(report.ad_keys).toContain("price");
   expect(report.ad_keys).toContain("email");
   expect(text).not.toContain(KA.access_token);
@@ -1126,9 +1289,49 @@ test("diagnostic_ka_own_ad reports the shape edit_ad reads, writes nothing and r
   registerAccountTools(server, missing.service, { probeAllowed: true });
   const gone = JSON.parse((await registered.get("diagnostic_ka_own_ad")!.handler({ ad: OWN_AD_ID })).content[0].text);
   expect(gone).toMatchObject({ ad_id: OWN_AD_ID, status: 404, readable: false });
-  const slim = await connected(adServer({ body: ownAdBody((ad) => { delete ad.locations; ad["user-id"] = { value: "1" }; }) }));
+  const slim = await connected(adServer({ body: ownAdBody((ad) => { delete ad.locations; }) }));
   registered.clear();
   registerAccountTools(server, slim.service, { probeAllowed: true });
   const partial = JSON.parse((await registered.get("diagnostic_ka_own_ad")!.handler({ ad: OWN_AD_ID })).content[0].text);
-  expect(partial).toMatchObject({ owner_matches: false, location_ids: [], refusal: expect.stringMatching(/without its location id/) });
+  expect(partial).toMatchObject({ owner_matches: true, location_ids: [], refusal: expect.stringMatching(/^Kleinanzeigen returned the ad without its location id/) });
 });
+
+test("diagnostic_ka_own_ad names the same refusal edit_ad gives, without saying nothing was changed", async () => {
+  const cases: [(ad: any) => void, RegExp][] = [
+    [(ad) => { ad["user-id"] = { value: "1" }; }, /^Ad 3569691808 is not confirmed as an ad of the connected Kleinanzeigen account\.$/],
+    [(ad) => { ad.id = "3569691809"; }, /^Kleinanzeigen answered with a different ad than 3569691808\.$/],
+    [(ad) => { ad.price["price-type"] = { value: "SOMETHING_NEW" }; }, /^The ad's price type is SOMETHING_NEW; pass price_type/],
+    [(ad) => { ad.medias = { media: [{ id: "v" }] }; }, /^Kleinanzeigen returned the ad with media/],
+    [(ad) => { ad["shipping-options"] = { "shipping-option": [{ id: "DHL_001", cost: 5 }] }; }, /shipping options in a shape/],
+  ];
+  for (const [patch, refusal] of cases) {
+    const { registered, server } = toolServer();
+    const { service, calls } = await connected(adServer({ body: ownAdBody(patch) }));
+    registerAccountTools(server, service, { probeAllowed: true });
+    const report = JSON.parse((await registered.get("diagnostic_ka_own_ad")!.handler({ ad: OWN_AD_ID })).content[0].text);
+    expect(report.refusal, String(refusal)).toMatch(refusal);
+    expect(report.refusal).not.toMatch(/Nothing was changed/);
+    expect(writes(calls)).toEqual([]);
+  }
+  const { registered, server } = toolServer();
+  const shaped = await connected(adServer({ body: ownAdBody((ad) => {
+    ad.phone = { value: "0301234567" };
+    ad["shipping-options"] = { "shipping-option": [{ id: "DHL_001" }] };
+    ad["buy-now"] = { selected: true };
+  }) }));
+  registerAccountTools(server, shaped.service, { probeAllowed: true });
+  const text = (await registered.get("diagnostic_ka_own_ad")!.handler({ ad: OWN_AD_ID })).content[0].text as string;
+  const report = JSON.parse(text);
+  expect(report).toMatchObject({ has_phone: true, shipping_ids: ["DHL_001"], buy_now_parsed: true, refusal: expect.stringMatching(/with a phone number/) });
+  expect(report.shapes).toMatchObject({ phone: { value: "string" }, "shipping-options": { "shipping-option": [{ id: "string" }, "x1"] }, "buy-now": { selected: "boolean" } });
+  expect(text).not.toContain("0301234567");
+  const noUser = await connected(adServer({ body: ownAdBody() }), { ...KA, user_id: "" });
+  registered.clear();
+  registerAccountTools(server, noUser.service, { probeAllowed: true });
+  const failed = await registered.get("diagnostic_ka_own_ad")!.handler({ ad: OWN_AD_ID });
+  expect(failed.isError).toBe(true);
+  expect(failed.content[0].text).toMatch(/no user id/);
+  expect(failed.content[0].text).not.toMatch(/Nothing was changed/);
+  expect(noUser.calls).toEqual([]);
+});
+
