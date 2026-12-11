@@ -3,7 +3,7 @@ import {
   type Account, type BrowserIdentity, type ConversationDetail, type ConversationImage, type ConversationList, type Fetcher, type Is24State, type KaState, type WgState,
 } from "./accountSites";
 import { runIs24SessionProbes, runKaSessionProbes } from "./diagnostic";
-import { isPriceType, MAX_PRICE_EUR, type PriceType } from "./kaEdit";
+import { isPriceTypeInput, MAX_PRICE_EUR, type PriceTypeInput } from "./kaEdit";
 import { constantTimeEqual } from "./auth";
 import { appChallenge, is24AppCodeTokens, is24SignInProbe, type Is24AppChallenge } from "./is24SignIn";
 import { adRef, type SiteName } from "./sites";
@@ -256,6 +256,15 @@ export class AccountService {
     });
   }
 
+  kaOwnAdProbe(adInput: string): Promise<Record<string, unknown>> {
+    return this.serial("kleinanzeigen", async () => {
+      const adId = this.adId("kleinanzeigen", adInput);
+      const account = await this.account("kleinanzeigen");
+      if (!(account instanceof KaAccount)) throw new AccountToolError("Kleinanzeigen is not connected.");
+      return account.ownAdShape(adId);
+    });
+  }
+
   keepAlive(): Promise<Partial<Record<SiteName, KeepAliveResult>>> {
     return Promise.all(SITES.map(async (site): Promise<[SiteName, KeepAliveResult | null]> => {
       if ((await this.deps.storage.get(`vault:${site}`)) === undefined) return [site, null];
@@ -428,13 +437,13 @@ export class AccountService {
     });
   }
 
-  editAd(adInput: string, price: number, priceType: PriceType | undefined, confirm: boolean): Promise<Record<string, unknown>> {
+  editAd(adInput: string, price: number, priceType: PriceTypeInput | undefined, confirm: boolean): Promise<Record<string, unknown>> {
     return this.serial("kleinanzeigen", async () => {
       if (!Number.isInteger(price) || price < 1 || price > MAX_PRICE_EUR) {
         throw new AccountToolError(`Nothing was changed. price must be a whole number of euros from 1 to ${MAX_PRICE_EUR}.`);
       }
-      if (priceType !== undefined && !isPriceType(priceType)) {
-        throw new AccountToolError("Nothing was changed. price_type must be FIXED, NEGOTIABLE or SPECIFIED_AMOUNT.");
+      if (priceType !== undefined && !isPriceTypeInput(priceType)) {
+        throw new AccountToolError("Nothing was changed. price_type must be SPECIFIED_AMOUNT, NEGOTIABLE or FIXED.");
       }
       if (confirm !== true) {
         throw new AccountToolError("Nothing was changed. Show the user the ad, its current price and the new price, wait for approval, then call again with confirm=true.");

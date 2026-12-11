@@ -1,5 +1,8 @@
 import { DEFAULT_APP_VERSION } from "./kaApi";
-import { readOwnAd, targetPriceType, withPrice, type OwnAd, type PriceEdit, type PriceType } from "./kaEdit";
+import {
+  buildAdXml, changedParts, KA_AD_CONTENT_TYPE, ownAdReport, readOwnAd, targetPriceType,
+  type AdParts, type OwnAd, type PriceEdit, type PriceType, type PriceTypeInput,
+} from "./kaEdit";
 import { dropElements, unescape, visible } from "./textutil";
 import { SiteBlocked, SiteError } from "./web";
 
@@ -156,9 +159,16 @@ export interface Reply {
   setCookies: string[];
 }
 
+export class RawBody {
+  constructor(readonly text: string, readonly contentType: string) {}
+}
+
 export async function exchange(fetcher: Fetcher, method: string, url: string, headers: Record<string, string>, payload?: unknown): Promise<Reply> {
   const init: RequestInit = { method, headers: { ...headers }, redirect: "manual", signal: AbortSignal.timeout(TIMEOUT_MS) };
-  if (payload !== undefined) {
+  if (payload instanceof RawBody) {
+    (init.headers as Record<string, string>)["Content-Type"] = payload.contentType;
+    init.body = payload.text;
+  } else if (payload !== undefined) {
     (init.headers as Record<string, string>)["Content-Type"] = "application/json";
     init.body = JSON.stringify(payload);
   }
@@ -1120,7 +1130,7 @@ export class KaAccount implements Account<KaState> {
     throw new SiteError("Nothing was sent. The stored Kleinanzeigen session does not name the account email, which the Kleinanzeigen app API requires.");
   }
 
-  private async appCall(method: string, path: string, payload?: unknown, extra: Record<string, string> = {}): Promise<unknown> {
+  private async appReply(method: string, path: string, payload?: unknown, extra: Record<string, string> = {}): Promise<Reply> {
     await this.current();
     for (const renew of [false, true]) {
       if (renew) {
@@ -1131,13 +1141,14 @@ export class KaAccount implements Account<KaState> {
         ...kaHeaders(this.version), Authorization: KA_APP_BASIC,
         "X-ECG-Authorization-User": `email=${await this.email()},access=${this.state.access_token}`, ...extra,
       };
-      try {
-        return interpret(await exchange(this.io.fetcher, method, `${KA_APP_API}${path}`, headers, payload), "Kleinanzeigen");
-      } catch (error) {
-        if (!(error instanceof Unauthorized)) throw error;
-      }
+      const reply = await exchange(this.io.fetcher, method, `${KA_APP_API}${path}`, headers, payload);
+      if (reply.status !== 401) return reply;
     }
     throw new NotLoggedIn(`Kleinanzeigen rejected the session. ${LOGIN_HINT}`);
+  }
+
+  private async appCall(method: string, path: string, payload?: unknown, extra: Record<string, string> = {}): Promise<unknown> {
+    return interpret(await this.appReply(method, path, payload, extra), "Kleinanzeigen");
   }
 
   private async call(method: string, path: string, payload?: unknown, extra: Record<string, string> = {}): Promise<unknown> {
@@ -1258,24 +1269,38 @@ export class KaAccount implements Account<KaState> {
 
   private ownAdPath(adId: string): string {
     if (!AD_ID.test(adId)) throw new SiteError("The ad has no Kleinanzeigen ad id.");
-    if (!/^\d+$/.test(this.state.user_id)) throw new SiteError("Nothing was changed. The stored Kleinanzeigen session has no user id. Connect the account again.");
+    if (!/^\d+$/.test(this.state.user_id)) throw new SiteError("The stored Kleinanzeigen session has no user id. Connect the account again.");
     return `/api/users/${this.state.user_id}/ads/${adId}.json`;
   }
 
-  async editPrice(adId: string, price: number, wanted: PriceType | undefined): Promise<PriceEdit> {
-    const path = this.ownAdPath(adId);
+  async ownAdShape(adId: string): Promise<Record<string, unknown>> {
+    const reply = await this.appReply("GET", this.ownAdPath(adId));
+    return { ad_id: adId, status: reply.status, json: reply.json !== undefined, ...ownAdReport(reply.json, adId, this.state.user_id) };
+  }
+
+  async editPrice(adId: string, price: number, wanted: PriceTypeInput | undefined): Promise<PriceEdit> {
+    const unchanged = (error: unknown) => (error instanceof SiteError && !error.message.startsWith("Nothing was changed.") ? new SiteError(`Nothing was changed. ${error.message}`) : error);
+    let path: string;
+    try {
+      path = this.ownAdPath(adId);
+    } catch (error) {
+      throw unchanged(error);
+    }
     const fetched = await beforeSend(() => this.appCall("GET", path));
     let current: OwnAd;
     let priceType: PriceType;
+    let parts: AdParts;
     try {
       current = readOwnAd(fetched, adId, this.state.user_id);
       priceType = targetPriceType(current, wanted);
+      parts = current.parts!;
     } catch (error) {
-      throw error instanceof SiteError && !error.message.startsWith("Nothing was changed.") ? new SiteError(`Nothing was changed. ${error.message}`) : error;
+      throw unchanged(error);
     }
     const before = { old_price: current.price, old_price_type: current.priceType };
     if (current.price === price && current.priceType === priceType) return { ...before, new_price: price, price_type: priceType, changed: false };
-    await this.appCall("PUT", path, withPrice(current.body, price, priceType), { "X-EBAYK-WENKSE-SESSION-ID": crypto.randomUUID().replace(/-/g, "") });
+    const body = new RawBody(buildAdXml(parts, await beforeSend(() => this.email()), price, priceType), KA_AD_CONTENT_TYPE);
+    await this.appCall("PUT", path, body, { "X-EBAYK-WENKSE-SESSION-ID": crypto.randomUUID().replace(/-/g, "") });
     let after: OwnAd;
     try {
       after = readOwnAd(await this.appCall("GET", path), adId, this.state.user_id, false);
@@ -1283,8 +1308,9 @@ export class KaAccount implements Account<KaState> {
       const cause = error instanceof SiteError ? `${error.message.replace(/^Nothing was (?:changed|sent)\.\s*/, "")} ` : "";
       throw new EditUnverified(`Kleinanzeigen accepted the update, but reading the ad afterwards failed. ${cause}The price may or may not have changed. Check the ad with get_listing or on kleinanzeigen.de before trying again.`);
     }
-    if (after.content !== current.content) {
-      throw new SiteError("Kleinanzeigen accepted the update, and the price may have changed, but the ad's title, description or pictures now differ from before. Check the ad on kleinanzeigen.de now.");
+    const drifted = changedParts(current, after);
+    if (drifted.length) {
+      throw new SiteError(`Kleinanzeigen accepted the update, and the price may have changed, but these parts of the ad now read differently than before: ${drifted.join(", ")}. Check the ad on kleinanzeigen.de now.`);
     }
     if (after.price !== price || after.priceType !== priceType) {
       const shown = [after.price ?? "no price", after.priceType].filter((part) => part !== null).join(" ");
