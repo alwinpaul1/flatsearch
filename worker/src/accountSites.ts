@@ -1,4 +1,5 @@
 import { DEFAULT_APP_VERSION } from "./kaApi";
+import { readOwnAd, targetPriceType, withPrice, type OwnAd, type PriceEdit, type PriceType } from "./kaEdit";
 import { dropElements, unescape, visible } from "./textutil";
 import { SiteBlocked, SiteError } from "./web";
 
@@ -134,6 +135,7 @@ export class NotLoggedIn extends SiteError {}
 export class ServerFailure extends SiteError {}
 export class MethodRejected extends SiteError {}
 export class NotAttempted extends SiteError {}
+export class EditUnverified extends SiteError {}
 
 export async function beforeSend<T>(work: () => Promise<T>): Promise<T> {
   try {
@@ -1115,7 +1117,7 @@ export class KaAccount implements Account<KaState> {
         return found;
       }
     }
-    throw new SiteError("Nothing was sent. The stored Kleinanzeigen session does not name the account email, which the app API needs to sign a first message.");
+    throw new SiteError("Nothing was sent. The stored Kleinanzeigen session does not name the account email, which the Kleinanzeigen app API requires.");
   }
 
   private async appCall(method: string, path: string, payload?: unknown, extra: Record<string, string> = {}): Promise<unknown> {
@@ -1252,6 +1254,43 @@ export class KaAccount implements Account<KaState> {
     const body = await this.appCall("POST", `/api/users/${this.state.user_id}/conversations`, payload,
       { "X-EBAYK-WENKSE-SESSION-ID": crypto.randomUUID().replace(/-/g, "") });
     return isObject(body) ? clean(body.conversationId ?? body.id, 120) || null : null;
+  }
+
+  private ownAdPath(adId: string): string {
+    if (!AD_ID.test(adId)) throw new SiteError("The ad has no Kleinanzeigen ad id.");
+    if (!/^\d+$/.test(this.state.user_id)) throw new SiteError("Nothing was changed. The stored Kleinanzeigen session has no user id. Connect the account again.");
+    return `/api/users/${this.state.user_id}/ads/${adId}.json`;
+  }
+
+  async editPrice(adId: string, price: number, wanted: PriceType | undefined): Promise<PriceEdit> {
+    const path = this.ownAdPath(adId);
+    const fetched = await beforeSend(() => this.appCall("GET", path));
+    let current: OwnAd;
+    let priceType: PriceType;
+    try {
+      current = readOwnAd(fetched, adId, this.state.user_id);
+      priceType = targetPriceType(current, wanted);
+    } catch (error) {
+      throw error instanceof SiteError && !error.message.startsWith("Nothing was changed.") ? new SiteError(`Nothing was changed. ${error.message}`) : error;
+    }
+    const before = { old_price: current.price, old_price_type: current.priceType };
+    if (current.price === price && current.priceType === priceType) return { ...before, new_price: price, price_type: priceType, changed: false };
+    await this.appCall("PUT", path, withPrice(current.body, price, priceType), { "X-EBAYK-WENKSE-SESSION-ID": crypto.randomUUID().replace(/-/g, "") });
+    let after: OwnAd;
+    try {
+      after = readOwnAd(await this.appCall("GET", path), adId, this.state.user_id, false);
+    } catch (error) {
+      const cause = error instanceof SiteError ? `${error.message.replace(/^Nothing was (?:changed|sent)\.\s*/, "")} ` : "";
+      throw new EditUnverified(`Kleinanzeigen accepted the update, but reading the ad afterwards failed. ${cause}The price may or may not have changed. Check the ad with get_listing or on kleinanzeigen.de before trying again.`);
+    }
+    if (after.content !== current.content) {
+      throw new SiteError("Kleinanzeigen accepted the update, and the price may have changed, but the ad's title, description or pictures now differ from before. Check the ad on kleinanzeigen.de now.");
+    }
+    if (after.price !== price || after.priceType !== priceType) {
+      const shown = [after.price ?? "no price", after.priceType].filter((part) => part !== null).join(" ");
+      throw new SiteError(`Kleinanzeigen answered the update without an error, but the ad still reads ${shown}. Check the ad on kleinanzeigen.de before trying again.`);
+    }
+    return { ...before, new_price: after.price, price_type: after.priceType, changed: true };
   }
 
   async keepAlive(): Promise<void> {

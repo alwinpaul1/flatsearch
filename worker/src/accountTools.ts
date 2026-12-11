@@ -4,6 +4,7 @@ import { z } from "zod";
 import { failureText, UNTRUSTED_NOTICE, type AccountService } from "./accounts";
 import { runProbes } from "./diagnostic";
 import type { ConversationImage, Fetcher } from "./accountSites";
+import { MAX_PRICE_EUR, PRICE_TYPES } from "./kaEdit";
 
 const Site = z.enum(["kleinanzeigen", "wggesucht", "immoscout"]);
 const LoginSite = Site;
@@ -31,6 +32,13 @@ export const accountInputs = {
     confirm: z.boolean().default(false).describe("Must be true to send. Only set it after the user approved this exact text."),
     contact_fields: z.record(z.string().max(60), z.string().max(500)).nullish()
       .describe("Extra fields the ad asks for, only values the user gave. Kleinanzeigen lists the required ones when they are missing."),
+  }),
+  edit: z.object({
+    ad_id: z.string().min(1).max(2048).describe("Numeric id, or the URL, of one of the user's own Kleinanzeigen ads."),
+    price: z.number().int().min(1).max(MAX_PRICE_EUR).describe("The new price in whole euros."),
+    price_type: z.enum(PRICE_TYPES).nullish()
+      .describe("FIXED, NEGOTIABLE (VB) or SPECIFIED_AMOUNT (the type of a flat for rent). Omit to keep the ad's current type."),
+    confirm: z.boolean().default(false).describe("Must be true to change the ad. Only set it after the user approved this exact price."),
   }),
   probe: z.object({}),
   threadProbe: z.object({ site: Site, id: z.string().min(1).max(120).describe("Conversation id from list_conversations.") }),
@@ -134,6 +142,17 @@ export function registerAccountTools(server: McpServer, service: AccountService,
     inputSchema: accountInputs.contact,
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
   }, ({ site, ad, text, confirm, contact_fields }) => respond(() => service.contact(site, ad, text, confirm, contact_fields ?? {})));
+
+  server.registerTool("edit_ad", {
+    title: "Change the price of your own ad",
+    description: "Change the price, and optionally the price type, of one of the user's OWN Kleinanzeigen ads with the stored Kleinanzeigen session. "
+      + "It reads the ad first, refuses an ad that is not confirmed as the connected account's own, and sends every other field back unchanged. "
+      + "It changes a live public ad: requires confirm=true after the user approved the exact new price and the ad. Call get_listing first to show the current price. "
+      + "Returns ok, ad_id, old_price, new_price and price_type; an ad that already has that price is left alone (changed=false). "
+      + "A network failure or a server error reports 'outcome unknown': read the ad with get_listing before changing it again.",
+    inputSchema: accountInputs.edit,
+    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true },
+  }, ({ ad_id, price, price_type, confirm }) => respond(() => service.editAd(ad_id, price, price_type ?? undefined, confirm)));
 
   if (options.probeAllowed) {
     server.registerTool("diagnostic_probe", {

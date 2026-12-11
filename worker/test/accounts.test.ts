@@ -5,11 +5,12 @@ import { fileURLToPath } from "node:url";
 import { expect, test } from "vitest";
 import { z } from "zod";
 
-import { accountInputs, markUntrusted } from "../src/accountTools";
-import { AccountService, DUPLICATE_WINDOW_MS } from "../src/accounts";
+import { accountInputs, markUntrusted, registerAccountTools } from "../src/accountTools";
+import { AccountService, AccountToolError, DUPLICATE_WINDOW_MS } from "../src/accounts";
 import { attachmentUrl, fetchImage, imageType, parseIs24AppConversation, parseIs24Conversation, parseKaConversation, parseWgConversationPage } from "../src/accountSites";
 import { allowed, runProbes } from "../src/diagnostic";
-import { fakeJwt, memoryIndex, memoryStorage, scriptedFetch, type Call } from "./helpers/memory";
+import { AD_KEY } from "../src/kaEdit";
+import { fakeJwt, memoryIndex, memoryStorage, scriptedFetch, type Answer, type Call } from "./helpers/memory";
 import { seal, unseal } from "../src/vault";
 
 const SECRET = "k".repeat(40);
@@ -688,4 +689,301 @@ test("IS24 images: cookies go to www.immobilienscout24.de only and bot-protectio
   expect(calls.slice(1).map((c) => [new URL(c.url).hostname, c.headers.Cookie, c.headers.Authorization])).toEqual([
     ["www.immobilienscout24.de", "SSO=abc", undefined], ["pictures.immobilienscout24.de", undefined, undefined],
   ]);
+});
+
+const OWN_AD_ID = "3569691808";
+const OWN_AD_URL = `https://api.kleinanzeigen.de/api/users/777/ads/${OWN_AD_ID}.json`;
+const KA_AD = JSON.parse(readFileSync(join(dirname(fileURLToPath(import.meta.url)), "fixtures", "kleinanzeigen_api_ad.json"), "utf8"));
+
+function ownAdBody(patch: (ad: any) => void = () => {}): any {
+  const body = structuredClone(KA_AD);
+  const ad = body[AD_KEY].value;
+  ad["user-id"] = { value: "777" };
+  patch(ad);
+  return body;
+}
+
+function adServer(state: { body: any }, put?: (call: Call) => Answer | Error | undefined) {
+  return (call: Call): Answer | Error => {
+    if (!call.url.startsWith("https://api.kleinanzeigen.de/api/users/777/ads/")) return { status: 404, json: {} };
+    if (call.method !== "PUT") return { json: state.body };
+    const custom = put?.(call);
+    if (custom) return custom;
+    state.body = call.body;
+    return { json: state.body };
+  };
+}
+
+const writes = (calls: Call[]) => calls.filter((call) => call.method !== "GET");
+
+test("edit_ad input needs a whole euro price, a known price type and defaults confirm to false", () => {
+  const edit = accountInputs.edit;
+  expect(edit.parse({ ad_id: OWN_AD_ID, price: 1400 })).toEqual({ ad_id: OWN_AD_ID, price: 1400, confirm: false });
+  expect(edit.parse({ ad_id: OWN_AD_ID, price: 1400, price_type: "NEGOTIABLE", confirm: true }).price_type).toBe("NEGOTIABLE");
+  for (const bad of [{ price: 14.5 }, { price: 0 }, { price: -3 }, { price: 1_000_001 }, { price: "1400" }, { price: 1400, price_type: "GIVE_AWAY" }, { ad_id: "", price: 5 }]) {
+    expect(edit.safeParse({ ad_id: OWN_AD_ID, ...bad }).success, JSON.stringify(bad)).toBe(false);
+  }
+  expect(edit.safeParse({ price: 1400 }).success).toBe(false);
+});
+
+test("edit_ad changes nothing and calls nothing without confirm=true", async () => {
+  const { service, calls } = await connected(adServer({ body: ownAdBody() }));
+  await expect(service.editAd(OWN_AD_ID, 1400, undefined, false)).rejects.toThrow(/^Nothing was changed\. .*confirm=true/);
+  expect(calls).toHaveLength(0);
+});
+
+test("edit_ad reads the user's own ad, puts the whole ad back with only the price changed and reads it again", async () => {
+  const state = { body: ownAdBody() };
+  const original = structuredClone(state.body);
+  const { service, calls } = await connected(adServer(state));
+  const result = await service.editAd(OWN_AD_ID, 1400, undefined, true);
+  expect(result).toEqual({ ok: true, ad_id: OWN_AD_ID, old_price: 1500, new_price: 1400, price_type: "SPECIFIED_AMOUNT", old_price_type: "SPECIFIED_AMOUNT", changed: true });
+  expect(calls.map((c) => `${c.method} ${c.url}`)).toEqual([`GET ${OWN_AD_URL}`, `PUT ${OWN_AD_URL}`, `GET ${OWN_AD_URL}`]);
+  const put = calls[1];
+  const expected = structuredClone(original);
+  expected[AD_KEY].value.price.amount.value = 1400;
+  expect(put.body).toEqual(expected);
+  expect(put.body[AD_KEY].value.title).toEqual(original[AD_KEY].value.title);
+  expect(put.body[AD_KEY].value.description).toEqual(original[AD_KEY].value.description);
+  expect(put.body[AD_KEY].value.pictures).toEqual(original[AD_KEY].value.pictures);
+  expect(put.body[AD_KEY].value["ad-address"]).toEqual(original[AD_KEY].value["ad-address"]);
+  expect(put.body[AD_KEY].value.category).toEqual(original[AD_KEY].value.category);
+  expect(put.body[AD_KEY].value.attributes).toEqual(original[AD_KEY].value.attributes);
+  for (const call of calls) {
+    expect(call.headers.Authorization).toBe(`Basic ${btoa("android:TaR60pEttY")}`);
+    expect(call.headers["X-ECG-Authorization-User"]).toBe(`email=me@example.org,access=${KA.access_token}`);
+  }
+  expect(put.headers["Content-Type"]).toBe("application/json");
+  expect(put.headers["X-EBAYK-WENKSE-SESSION-ID"]).toMatch(/^[0-9a-f]{32}$/);
+  expect(JSON.stringify(result)).not.toContain(KA.access_token);
+  expect(JSON.stringify(result)).not.toMatch(/token|cookie|Basic /i);
+});
+
+test("edit_ad takes an ad URL and switches the price type when asked", async () => {
+  const state = { body: ownAdBody() };
+  const { service, calls } = await connected(adServer(state));
+  const result = await service.editAd("https://www.kleinanzeigen.de/s-anzeige/titel/3569691808-203-9655", 1450, "NEGOTIABLE", true);
+  expect(result).toMatchObject({ ok: true, ad_id: OWN_AD_ID, old_price: 1500, new_price: 1450, price_type: "NEGOTIABLE", old_price_type: "SPECIFIED_AMOUNT" });
+  const sent = calls.find((c) => c.method === "PUT")!.body[AD_KEY].value;
+  expect(sent.price.amount.value).toBe(1450);
+  expect(sent.price["price-type"].value).toBe("NEGOTIABLE");
+  expect(sent.price["currency-iso-code"]).toEqual(KA_AD[AD_KEY].value.price["currency-iso-code"]);
+});
+
+test("edit_ad sends nothing when the ad already has that price and type", async () => {
+  const { service, calls } = await connected(adServer({ body: ownAdBody() }));
+  expect(await service.editAd(OWN_AD_ID, 1500, "SPECIFIED_AMOUNT", true)).toMatchObject({ ok: true, old_price: 1500, new_price: 1500, changed: false });
+  expect(writes(calls)).toEqual([]);
+});
+
+test("edit_ad refuses an ad of another account, an ad without an owner and a different ad, and never writes", async () => {
+  const foreign = await connected(adServer({ body: ownAdBody((ad) => { ad["user-id"] = { value: "10000001" }; }) }));
+  await expect(foreign.service.editAd(OWN_AD_ID, 1400, undefined, true)).rejects.toThrow(/^Nothing was changed\. .*not confirmed as an ad of the connected Kleinanzeigen account/);
+  const unowned = await connected(adServer({ body: ownAdBody((ad) => { delete ad["user-id"]; }) }));
+  await expect(unowned.service.editAd(OWN_AD_ID, 1400, undefined, true)).rejects.toThrow(/not confirmed as an ad of the connected/);
+  const other = await connected(adServer({ body: ownAdBody((ad) => { ad.id = "3569691809"; }) }));
+  await expect(other.service.editAd(OWN_AD_ID, 1400, undefined, true)).rejects.toThrow(/different ad than 3569691808/);
+  const shapeless = await connected(adServer({ body: { unexpected: true } }));
+  await expect(shapeless.service.editAd(OWN_AD_ID, 1400, undefined, true)).rejects.toThrow(/expected shape/);
+  for (const { calls } of [foreign, unowned, other, shapeless]) expect(writes(calls)).toEqual([]);
+});
+
+test("edit_ad refuses a stored session without a user id and an ad id from another site", async () => {
+  const noUser = await connected(adServer({ body: ownAdBody() }), { ...KA, user_id: "" });
+  await expect(noUser.service.editAd(OWN_AD_ID, 1400, undefined, true)).rejects.toThrow(/^Nothing was changed\. .*no user id/);
+  expect(noUser.calls).toEqual([]);
+  const { service, calls } = await connected(adServer({ body: ownAdBody() }));
+  await expect(service.editAd("https://www.wg-gesucht.de/12345678.html", 1400, undefined, true)).rejects.toThrow(/ad must be a kleinanzeigen ad URL/);
+  await expect(service.editAd("abc", 1400, undefined, true)).rejects.toThrow(/ad must be a kleinanzeigen ad URL/);
+  expect(calls).toEqual([]);
+});
+
+test("edit_ad needs price_type for an ad whose type carries no price", async () => {
+  const state = { body: ownAdBody((ad) => { ad.price["price-type"] = { value: "GIVE_AWAY" }; ad.price.amount = {}; }) };
+  const { service, calls } = await connected(adServer(state));
+  await expect(service.editAd(OWN_AD_ID, 20, undefined, true)).rejects.toThrow(/^Nothing was changed\. .*GIVE_AWAY; pass price_type/);
+  expect(writes(calls)).toEqual([]);
+  expect(await service.editAd(OWN_AD_ID, 20, "FIXED", true)).toMatchObject({ ok: true, old_price: null, new_price: 20, price_type: "FIXED", old_price_type: "GIVE_AWAY" });
+});
+
+test("edit_ad names the HTTP status when the read or the write is refused", async () => {
+  const missing = await connected(() => ({ status: 404, json: { message: "ad not found" } }));
+  await expect(missing.service.editAd(OWN_AD_ID, 1400, undefined, true)).rejects.toThrow(/status 404.*ad not found/);
+  expect(writes(missing.calls)).toEqual([]);
+  const refused = await connected(adServer({ body: ownAdBody() }, (call) => (call.method === "PUT" ? { status: 422, json: { message: "price not allowed" } } : undefined)));
+  await expect(refused.service.editAd(OWN_AD_ID, 1400, undefined, true)).rejects.toThrow(/status 422.*price not allowed/);
+  const blocked = await connected(() => ({ status: 403, text: "<html>Access Denied</html>" }));
+  await expect(blocked.service.editAd(OWN_AD_ID, 1400, undefined, true)).rejects.toThrow(/block or captcha/);
+});
+
+test("edit_ad reports nothing changed when the read fails and outcome unknown when the write gets no clear answer", async () => {
+  const readDown = await connected(() => new Error("offline"));
+  await expect(readDown.service.editAd(OWN_AD_ID, 1400, undefined, true)).rejects.toThrow(/^Nothing was changed\. A step before the update failed/);
+  const readBroken = await connected(() => ({ status: 503, json: {} }));
+  await expect(readBroken.service.editAd(OWN_AD_ID, 1400, undefined, true)).rejects.toThrow(/^Nothing was changed\. .*503/);
+  const writeDown = await connected(adServer({ body: ownAdBody() }, (call) => (call.method === "PUT" ? new Error("offline") : undefined)));
+  await expect(writeDown.service.editAd(OWN_AD_ID, 1400, undefined, true)).rejects.toThrow(/^Outcome unknown: .*get_listing/);
+  const writeBroken = await connected(adServer({ body: ownAdBody() }, (call) => (call.method === "PUT" ? { status: 502, json: {} } : undefined)));
+  await expect(writeBroken.service.editAd(OWN_AD_ID, 1400, undefined, true)).rejects.toThrow(/^Outcome unknown: .*502/);
+});
+
+test("edit_ad does not report ok when the ad still shows the old price afterwards", async () => {
+  const { service } = await connected(adServer({ body: ownAdBody() }, (call) => (call.method === "PUT" ? { json: {} } : undefined)));
+  await expect(service.editAd(OWN_AD_ID, 1400, undefined, true)).rejects.toThrow(/without an error, but the ad still reads 1500 SPECIFIED_AMOUNT/);
+});
+
+test("edit_ad refuses an ad read without its title, description, category or address and never writes", async () => {
+  const slim: ((ad: any) => void)[] = [
+    (ad) => { delete ad.title; },
+    (ad) => { ad.description = { value: "  " }; },
+    (ad) => { ad.category = "203"; },
+    (ad) => { delete ad["ad-address"]; },
+  ];
+  for (const patch of slim) {
+    const { service, calls } = await connected(adServer({ body: ownAdBody(patch) }));
+    await expect(service.editAd(OWN_AD_ID, 1400, undefined, true)).rejects.toThrow(/^Nothing was changed\. .*title, description, category or address/);
+    expect(writes(calls)).toEqual([]);
+  }
+});
+
+test("edit_ad never reports ok when the title, description or pictures differ after the write", async () => {
+  const drifts: ((ad: any) => void)[] = [
+    (ad) => { ad.title = { value: "Anders" }; },
+    (ad) => { delete ad.description; },
+    (ad) => { ad.pictures.picture.pop(); },
+    (ad) => { ad.pictures.picture[0].link[0].href = "https://img.kleinanzeigen.de/other.JPG"; },
+    (ad) => { delete ad.pictures; },
+  ];
+  for (const drift of drifts) {
+    const state = { body: ownAdBody() };
+    const { service, calls } = await connected(adServer(state, (call) => {
+      if (call.method !== "PUT") return undefined;
+      const stored = structuredClone(call.body);
+      drift(stored[AD_KEY].value);
+      state.body = stored;
+      return { json: {} };
+    }));
+    const outcome = service.editAd(OWN_AD_ID, 1400, undefined, true);
+    await expect(outcome).rejects.toThrow(/price may have changed, but the ad's title, description or pictures now differ.*Check the ad on kleinanzeigen\.de now/);
+    await expect(outcome).rejects.not.toThrow(/Nothing was changed/);
+    expect(writes(calls)).toHaveLength(1);
+  }
+});
+
+test("edit_ad reports outcome unknown, never nothing changed, when the read after an accepted write fails", async () => {
+  const failures: (Answer | Error)[] = [
+    { json: { unexpected: true } },
+    { json: ownAdBody((ad) => { ad.id = "3569691809"; }) },
+    { status: 401, json: {} },
+    { status: 403, text: "<html>Access Denied</html>" },
+    { status: 404, json: { message: "ad not found" } },
+    { status: 429, json: {} },
+    { status: 503, json: {} },
+    new Error("offline"),
+  ];
+  for (const failure of failures) {
+    const state = { body: ownAdBody() };
+    const server = adServer(state);
+    let written = false;
+    const { service, calls } = await connected((call) => {
+      if (written) return failure;
+      if (call.method === "PUT") written = true;
+      return server(call);
+    });
+    const outcome = service.editAd(OWN_AD_ID, 1400, undefined, true);
+    await expect(outcome, JSON.stringify(failure)).rejects.toThrow(/^Outcome unknown: Kleinanzeigen accepted the update, but reading the ad afterwards failed\..*Check the ad .*before trying again/);
+    await expect(outcome).rejects.not.toThrow(/Nothing was (changed|sent)/);
+    expect(calls.filter((call) => call.method === "PUT")).toHaveLength(1);
+  }
+});
+
+test("edit_ad sets EUR when the ad names no currency and keeps an existing one", async () => {
+  for (const patch of [(ad: any) => { delete ad.price["currency-iso-code"]; }, (ad: any) => { ad.price["currency-iso-code"] = {}; }]) {
+    const { service, calls } = await connected(adServer({ body: ownAdBody(patch) }));
+    expect(await service.editAd(OWN_AD_ID, 1400, undefined, true)).toMatchObject({ ok: true, new_price: 1400 });
+    expect(calls.find((c) => c.method === "PUT")!.body[AD_KEY].value.price["currency-iso-code"]).toEqual({ value: { value: "EUR" } });
+  }
+});
+
+test("AccountService.editAd checks the price and the price type itself and calls nothing when they are wrong", async () => {
+  const { service, calls } = await connected(adServer({ body: ownAdBody() }));
+  for (const price of [14.5, 0, -3, 1_000_001, Number.NaN]) {
+    const outcome = service.editAd(OWN_AD_ID, price, undefined, true);
+    await expect(outcome, String(price)).rejects.toBeInstanceOf(AccountToolError);
+    await expect(outcome).rejects.toThrow(/^Nothing was changed\. price must be a whole number of euros from 1 to 1000000/);
+  }
+  const badType = service.editAd(OWN_AD_ID, 1400, "GIVE_AWAY" as any, true);
+  await expect(badType).rejects.toBeInstanceOf(AccountToolError);
+  await expect(badType).rejects.toThrow(/^Nothing was changed\. price_type must be FIXED, NEGOTIABLE or SPECIFIED_AMOUNT/);
+  expect(calls).toEqual([]);
+});
+
+test("edit_ad names a price of 0 when the ad reads differently after the write", async () => {
+  const state = { body: ownAdBody() };
+  const { service } = await connected(adServer(state, (call) => {
+    if (call.method !== "PUT") return undefined;
+    const stored = structuredClone(call.body);
+    stored[AD_KEY].value.price.amount.value = 0;
+    state.body = stored;
+    return { json: {} };
+  }));
+  await expect(service.editAd(OWN_AD_ID, 1400, undefined, true)).rejects.toThrow(/the ad still reads 0 SPECIFIED_AMOUNT\./);
+});
+
+test("edit_ad without a known account email names the app API requirement and calls nothing", async () => {
+  const { service, calls } = await connected(adServer({ body: ownAdBody() }), { ...KA, email: "a@b.de,access=evil" });
+  await expect(service.editAd(OWN_AD_ID, 1400, undefined, true)).rejects.toThrow(/does not name the account email, which the Kleinanzeigen app API requires\.$/);
+  expect(calls).toEqual([]);
+});
+
+test("edit_ad cleans the price type the site sends before it shows or returns it", async () => {
+  const dirty = `GIVE​_AWAY⁣ ${"x".repeat(80)}`;
+  const state = { body: ownAdBody((ad) => { ad.price["price-type"] = { value: dirty }; }) };
+  const { service } = await connected(adServer(state));
+  const refused = await service.editAd(OWN_AD_ID, 20, undefined, true).catch((error: Error) => error.message);
+  expect(refused).toContain(`price type is GIVE_AWAY ${"x".repeat(30)};`);
+  expect(refused).not.toMatch(/[​⁣]/);
+  const done = await service.editAd(OWN_AD_ID, 20, "FIXED", true);
+  expect(done.old_price_type).toBe(`GIVE_AWAY ${"x".repeat(30)}`);
+});
+
+test("edit_ad renews an ended token once and then writes", async () => {
+  const state = { body: ownAdBody() };
+  const fresh = fakeJwt({ exp: 9_999_999_999, n: 2 });
+  let renewed = false;
+  const server = adServer(state);
+  const { service, calls } = await connected((call) => {
+    if (call.url.endsWith("/auth/refresh")) {
+      renewed = true;
+      return { json: { accessToken: fresh, refreshToken: "ka-ref2", expiresInSeconds: 3600, user: { userId: "777" } } };
+    }
+    if (!renewed && call.url.includes("/ads/")) return { status: 401, json: {} };
+    return server(call);
+  });
+  expect(await service.editAd(OWN_AD_ID, 1400, undefined, true)).toMatchObject({ ok: true, new_price: 1400 });
+  expect(calls.filter((c) => c.method === "PUT")).toHaveLength(1);
+  expect(calls.find((c) => c.method === "PUT")!.headers["X-ECG-Authorization-User"]).toBe(`email=me@example.org,access=${fresh}`);
+});
+
+test("the edit_ad tool refuses without confirm, runs with it and returns the result as JSON text", async () => {
+  const registered = new Map<string, { config: any; handler: (input: any) => Promise<any> }>();
+  const server = { registerTool: (name: string, config: any, handler: (input: any) => Promise<any>) => registered.set(name, { config, handler }) };
+  const { service, calls } = await connected(adServer({ body: ownAdBody() }));
+  registerAccountTools(server as any, service, { probeAllowed: false });
+  const tool = registered.get("edit_ad")!;
+  expect(tool.config.annotations).toMatchObject({ readOnlyHint: false, idempotentHint: true, openWorldHint: true });
+  expect(tool.config.description).toMatch(/OWN/);
+  const refused = await tool.handler({ ad_id: OWN_AD_ID, price: 1400, price_type: null, confirm: false });
+  expect(refused.isError).toBe(true);
+  expect(refused.content[0].text).toMatch(/confirm=true/);
+  expect(calls).toHaveLength(0);
+  const done = await tool.handler({ ad_id: OWN_AD_ID, price: 1400, price_type: null, confirm: true });
+  expect(done.isError).toBeUndefined();
+  expect(JSON.parse(done.content[0].text)).toMatchObject({ ok: true, ad_id: OWN_AD_ID, old_price: 1500, new_price: 1400, price_type: "SPECIFIED_AMOUNT" });
+  const refusedForeign = await connected(adServer({ body: ownAdBody((ad) => { ad["user-id"] = { value: "1" }; }) }));
+  registered.clear();
+  registerAccountTools(server as any, refusedForeign.service, { probeAllowed: false });
+  const foreign = await registered.get("edit_ad")!.handler({ ad_id: OWN_AD_ID, price: 1400, confirm: true });
+  expect(foreign.isError).toBe(true);
+  expect(writes(refusedForeign.calls)).toEqual([]);
 });
