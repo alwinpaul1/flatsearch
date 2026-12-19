@@ -3,7 +3,8 @@ import {
   type Account, type BrowserIdentity, type ConversationDetail, type ConversationImage, type ConversationList, type Fetcher, type Is24State, type KaState, type WgState,
 } from "./accountSites";
 import { runIs24SessionProbes, runKaSessionProbes } from "./diagnostic";
-import { isPriceTypeInput, MAX_PRICE_EUR, type PriceTypeInput } from "./kaEdit";
+import type { NewAd } from "./kaCreate";
+import { isPriceTypeInput, MAX_PRICE_EUR, type PictureLink, type PriceTypeInput } from "./kaEdit";
 import { constantTimeEqual } from "./auth";
 import { appChallenge, is24AppCodeTokens, is24SignInProbe, type Is24AppChallenge } from "./is24SignIn";
 import { adRef, type SiteName } from "./sites";
@@ -466,6 +467,58 @@ export class AccountService {
         if (error instanceof NotAttempted) {
           throw new AccountToolError(`Nothing was changed. A step before the update failed: ${error.message} It is safe to try again.`);
         }
+        throw error;
+      }
+    });
+  }
+
+  private async kaAccount(): Promise<KaAccount> {
+    const account = await this.account("kleinanzeigen");
+    if (!(account instanceof KaAccount)) throw new AccountToolError("Kleinanzeigen is not connected.");
+    return account;
+  }
+
+  uploadAdPhoto(base64: string): Promise<{ photo: PictureLink[] }> {
+    return this.serial("kleinanzeigen", async () => ({ photo: await (await this.kaAccount()).uploadPhoto(base64) }));
+  }
+
+  addAdPhotos(adInput: string, photos: PictureLink[][], confirm: boolean): Promise<Record<string, unknown>> {
+    return this.serial("kleinanzeigen", async () => {
+      if (confirm !== true) throw new AccountToolError("Nothing was changed. Show the user the ad and the photos, wait for approval, then call again with confirm=true.");
+      const adId = this.adId("kleinanzeigen", adInput);
+      try {
+        return { ok: true, ad_id: adId, ...(await (await this.kaAccount()).addPhotos(adId, photos)) };
+      } catch (error) {
+        if (error instanceof TransportFailure || error instanceof ServerFailure || error instanceof EditUnverified) {
+          throw new SendUncertain(`Outcome unknown: ${error.message} The photos may or may not have been added. Read the ad with get_listing before trying again.`);
+        }
+        if (error instanceof NotAttempted) throw new AccountToolError(`Nothing was changed. A step before the update failed: ${error.message} It is safe to try again.`);
+        throw error;
+      }
+    });
+  }
+
+  createAd(ad: NewAd, confirm: boolean): Promise<Record<string, unknown>> {
+    return this.serial("kleinanzeigen", async () => {
+      if (confirm !== true) {
+        throw new AccountToolError("Nothing was posted. Show the user the exact title, text, price and photos, wait for approval, then call again with confirm=true.");
+      }
+      const key = `created:${await sha256(`${ad.title.trim()}|${ad.categoryId}`)}`;
+      const earlier = await this.deps.storage.get<number>(key);
+      if (earlier !== undefined && this.now() - earlier < DUPLICATE_WINDOW_MS) {
+        throw new AccountToolError("Nothing was posted. An ad with this title was already posted or attempted in the last 24 hours. Check the user's own ads first.");
+      }
+      const account = await this.kaAccount();
+      await this.deps.storage.put(key, this.now());
+      try {
+        return { posted: true, ...(await account.createAd(ad)) };
+      } catch (error) {
+        if (error instanceof TransportFailure || error instanceof ServerFailure || error instanceof EditUnverified) {
+          console.error("create uncertain site=kleinanzeigen");
+          throw new SendUncertain(`Outcome unknown: ${error.message} The ad may or may not be online. Check the user's own ads before posting again.`);
+        }
+        await this.deps.storage.delete(key);
+        if (error instanceof NotAttempted) throw new AccountToolError(`Nothing was posted. A step before the post failed: ${error.message} It is safe to try again.`);
         throw error;
       }
     });

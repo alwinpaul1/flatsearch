@@ -158,7 +158,7 @@ test("other hosts, origins, paths and methods are refused", async () => {
 test("oversized, deeply nested and oversized-batch bodies are refused before the session", async () => {
   const s = setup();
   const auth = { Authorization: `Bearer ${s.key}` };
-  expect((await handle(call(auth, { body: "x".repeat(300 * 1024) }), s.env, s.throttle)).status).toBe(413);
+  expect((await handle(call(auth, { body: "x".repeat(1600 * 1024) }), s.env, s.throttle)).status).toBe(413);
   expect((await handle(call({ ...auth, "Content-Length": "999999999" }), s.env, s.throttle)).status).toBe(413);
   expect((await handle(call(auth, { body: "[".repeat(5000) }), s.env, s.throttle)).status).toBe(400);
   expect((await handle(call(auth, { body: JSON.stringify(Array(50).fill({ jsonrpc: "2.0", id: 1, method: "ping" })) }), s.env, s.throttle)).status).toBe(400);

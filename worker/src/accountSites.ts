@@ -1,7 +1,10 @@
 import { DEFAULT_APP_VERSION } from "./kaApi";
 import {
-  buildAdXml, changedParts, KA_AD_CONTENT_TYPE, ownAdReport, readOwnAd, targetPriceType,
-  type AdParts, type OwnAd, type PriceEdit, type PriceType, type PriceTypeInput,
+  createdId, decodePhoto, MAX_AD_PHOTOS, photoForm, statusOf, uploadedLinks, wirePriceType, type CreatedAd, type NewAd,
+} from "./kaCreate";
+import {
+  AD_KEY, buildAdXml, changedParts, KA_AD_CONTENT_TYPE, ownAdReport, readOwnAd, targetPriceType,
+  type AdParts, type OwnAd, type PictureLink, type PriceEdit, type PriceType, type PriceTypeInput,
 } from "./kaEdit";
 import { dropElements, unescape, visible } from "./textutil";
 import { SiteBlocked, SiteError } from "./web";
@@ -160,14 +163,14 @@ export interface Reply {
 }
 
 export class RawBody {
-  constructor(readonly text: string, readonly contentType: string) {}
+  constructor(readonly content: string | Uint8Array, readonly contentType: string) {}
 }
 
 export async function exchange(fetcher: Fetcher, method: string, url: string, headers: Record<string, string>, payload?: unknown): Promise<Reply> {
   const init: RequestInit = { method, headers: { ...headers }, redirect: "manual", signal: AbortSignal.timeout(TIMEOUT_MS) };
   if (payload instanceof RawBody) {
     (init.headers as Record<string, string>)["Content-Type"] = payload.contentType;
-    init.body = payload.text;
+    init.body = payload.content as BodyInit;
   } else if (payload !== undefined) {
     (init.headers as Record<string, string>)["Content-Type"] = "application/json";
     init.body = JSON.stringify(payload);
@@ -1341,6 +1344,67 @@ export class KaAccount implements Account<KaState> {
       throw new SiteError(`Kleinanzeigen answered the update without an error, but the ad still reads ${shown}. Check the ad on kleinanzeigen.de before trying again.`);
     }
     return { ...before, new_price: after.price, price_type: after.priceType, changed: true };
+  }
+
+  async uploadPhoto(base64: string): Promise<PictureLink[]> {
+    const form = photoForm(decodePhoto(base64));
+    return uploadedLinks(await this.appCall("POST", "/api/pictures.json", new RawBody(form.body, form.contentType)));
+  }
+
+  async addPhotos(adId: string, photos: PictureLink[][]): Promise<{ photos_before: number; photos: number }> {
+    const path = this.ownAdPath(adId);
+    const current = readOwnAd(await beforeSend(() => this.appCall("GET", path)), adId, this.state.user_id);
+    const parts = current.parts!;
+    const type = current.priceType;
+    if (current.price === null || (type !== "SPECIFIED_AMOUNT" && type !== "NEGOTIABLE" && type !== "PLEASE_CONTACT")) {
+      throw new SiteError("Nothing was changed. The ad has no readable price, so it cannot be sent back whole.");
+    }
+    const before = parts.pictures.length;
+    if (before + photos.length > MAX_AD_PHOTOS) throw new SiteError(`Nothing was changed. The ad would have more than ${MAX_AD_PHOTOS} photos.`);
+    const next = { ...parts, pictures: [...parts.pictures, ...photos] };
+    const body = new RawBody(buildAdXml(next, await beforeSend(() => this.email()), current.price, type), KA_AD_CONTENT_TYPE);
+    await this.appCall("PUT", path, body, { "X-EBAYK-WENKSE-SESSION-ID": crypto.randomUUID().replace(/-/g, "") });
+    let stored: unknown;
+    let after: OwnAd;
+    try {
+      stored = await this.appCall("GET", path);
+      after = readOwnAd(stored, adId, this.state.user_id, false);
+    } catch {
+      throw new EditUnverified("Kleinanzeigen accepted the update, but reading the ad afterwards failed.");
+    }
+    const drifted = changedParts(current, after).filter((name) => name !== "pictures");
+    if (after.price !== current.price || after.priceType !== type) drifted.push("price");
+    if (drifted.length) throw new SiteError(`Kleinanzeigen accepted the update, but these parts of the ad now read differently than before: ${drifted.join(", ")}. Check the ad on kleinanzeigen.de now.`);
+    const count = ownAdReport(stored, adId, this.state.user_id).picture_count as number;
+    if (count !== next.pictures.length) throw new SiteError(`Kleinanzeigen accepted the update, but the ad shows ${count} photos instead of ${next.pictures.length}.`);
+    return { photos_before: before, photos: count };
+  }
+
+  async createAd(ad: NewAd): Promise<CreatedAd> {
+    if (!/^\d+$/.test(this.state.user_id)) throw new SiteError("The stored Kleinanzeigen session has no user id. Connect the account again.");
+    const priceType = wirePriceType(ad.priceType);
+    const parts: AdParts = {
+      title: ad.title, description: ad.description, contactName: ad.contactName, imprint: "", posterType: "PRIVATE", adType: "OFFERED",
+      categoryId: ad.categoryId, locationIds: [ad.locationId], pictures: ad.photos, attributes: ad.attributes, shippingIds: [], buyNow: false,
+    };
+    const body = new RawBody(buildAdXml(parts, await beforeSend(() => this.email()), ad.price, priceType), KA_AD_CONTENT_TYPE);
+    const reply = await this.appReply("POST", `/api/users/${this.state.user_id}/ads.json`, body, { "X-EBAYK-WENKSE-SESSION-ID": crypto.randomUUID().replace(/-/g, "") });
+    const answer = interpret(reply, "Kleinanzeigen");
+    const adId = createdId(reply.headers.get("location"), answer, AD_KEY);
+    if (!adId) throw new EditUnverified("Kleinanzeigen accepted the ad but did not name its id.");
+    const created = { ad_id: adId, url: `${KA_BASE}/s-anzeige/${adId}` };
+    try {
+      const stored = await this.appCall("GET", this.ownAdPath(adId));
+      const read = readOwnAd(stored, adId, this.state.user_id, false);
+      const photos = ownAdReport(stored, adId, this.state.user_id).picture_count as number;
+      return {
+        ...created, verified: read.price === ad.price && read.priceType === priceType && photos === ad.photos.length,
+        status: statusOf(stored, AD_KEY), price: read.price, price_type: read.priceType, photos,
+      };
+    } catch (error) {
+      if (!(error instanceof SiteError)) throw error;
+      return { ...created, verified: false, status: statusOf(answer, AD_KEY), price: null, price_type: null, photos: null };
+    }
   }
 
   async keepAlive(): Promise<void> {

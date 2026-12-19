@@ -4,11 +4,16 @@ import { z } from "zod";
 import { failureText, UNTRUSTED_NOTICE, type AccountService } from "./accounts";
 import { runProbes } from "./diagnostic";
 import type { ConversationImage, Fetcher } from "./accountSites";
+import { CREATE_PRICE_TYPES, isPhotoLink, MAX_AD_PHOTOS, MAX_PHOTO_BYTES } from "./kaCreate";
 import { MAX_PRICE_EUR, PRICE_TYPES } from "./kaEdit";
 
 const Site = z.enum(["kleinanzeigen", "wggesucht", "immoscout"]);
 const LoginSite = Site;
 const Text = z.string().min(1).max(5000).describe("The exact message text. Show it to the user and wait for approval before confirm=true.");
+
+const Photos = z.array(z.array(z.object({
+  rel: z.string().min(1).max(40), href: z.string().max(2048).refine(isPhotoLink, "must be a link returned by upload_ad_photo"),
+})).min(1).max(12)).min(1).max(MAX_AD_PHOTOS).describe("The photo value of each upload_ad_photo answer, in display order.");
 
 export const accountInputs = {
   status: z.object({}),
@@ -40,6 +45,27 @@ export const accountInputs = {
       .describe("SPECIFIED_AMOUNT (Festpreis, fixed price) or NEGOTIABLE (VB; not yet confirmed by a live edit). FIXED is accepted and sent as SPECIFIED_AMOUNT. "
         + "Omit to keep the ad's current type; an ad marked PLEASE_CONTACT or GIVE_AWAY then becomes SPECIFIED_AMOUNT."),
     confirm: z.boolean().default(false).describe("Must be true to change the ad. Only set it after the user approved this exact price."),
+  }),
+  photo: z.object({
+    image_base64: z.string().min(4).max(Math.ceil(MAX_PHOTO_BYTES / 3) * 4 + 4).describe("One JPEG as base64, at most 1 MB decoded."),
+  }),
+  addPhotos: z.object({
+    ad_id: z.string().min(1).max(2048).describe("Numeric id, or the URL, of one of the user's own Kleinanzeigen ads."),
+    photos: Photos,
+    confirm: z.boolean().default(false).describe("Must be true to change the ad. Only set it after the user approved these photos."),
+  }),
+  create: z.object({
+    title: z.string().trim().min(10).max(65),
+    description: z.string().trim().min(10).max(4000),
+    price: z.number().int().min(1).max(MAX_PRICE_EUR).describe("Price in whole euros."),
+    price_type: z.enum(CREATE_PRICE_TYPES).describe("SPECIFIED_AMOUNT (Festpreis) or NEGOTIABLE (VB)."),
+    category_id: z.string().regex(/^\d{1,6}$/).describe("Kleinanzeigen category id, e.g. 217 for bicycles."),
+    location_id: z.string().regex(/^\d{1,8}$/).describe("Kleinanzeigen location id, e.g. from find_kleinanzeigen_location."),
+    contact_name: z.string().trim().min(1).max(60).describe("The name shown on the ad."),
+    attributes: z.record(z.string().regex(/^[a-z0-9_.]{1,80}$/), z.string().min(1).max(100))
+      .describe("Category attributes by full name, e.g. fahrraeder.art=herren, fahrraeder.versand=nein."),
+    photos: Photos,
+    confirm: z.boolean().default(false).describe("Must be true to post. Only set it after the user approved this exact ad."),
   }),
   probe: z.object({}),
   threadProbe: z.object({ site: Site, id: z.string().min(1).max(120).describe("Conversation id from list_conversations.") }),
@@ -156,6 +182,35 @@ export function registerAccountTools(server: McpServer, service: AccountService,
     inputSchema: accountInputs.edit,
     annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true },
   }, ({ ad_id, price, price_type, confirm }) => respond(() => service.editAd(ad_id, price, price_type ?? undefined, confirm)));
+
+  server.registerTool("upload_ad_photo", {
+    title: "Upload a photo for a new ad",
+    description: "Upload one JPEG to Kleinanzeigen for use in create_ad. Returns photo, the list of links to pass on unchanged. It does not post anything.",
+    inputSchema: accountInputs.photo,
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
+  }, ({ image_base64 }) => respond(async () => ({ ...(await service.uploadAdPhoto(image_base64)) })));
+
+  server.registerTool("add_ad_photos", {
+    title: "Add photos to your own ad",
+    description: "Add photos after the existing ones on one of the user's OWN Kleinanzeigen ads. Upload them with upload_ad_photo first. "
+      + "Every other part of the ad, its price and its existing photos stay unchanged. It changes a live public ad: requires confirm=true after the user approved the photos. "
+      + "Returns ok, photos_before and photos. A network failure reports 'outcome unknown': read the ad with get_listing before trying again.",
+    inputSchema: accountInputs.addPhotos,
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
+  }, ({ ad_id, photos, confirm }) => respond(() => service.addAdPhotos(ad_id, photos, confirm)));
+
+  server.registerTool("create_ad", {
+    title: "Post a new ad",
+    description: "Post a new private OFFERED ad on Kleinanzeigen with the user's own account, without paid extras or shipping. Upload its photos with upload_ad_photo first. "
+      + "It publishes a public ad: requires confirm=true after the user approved the exact title, text, price and photos. "
+      + "Returns posted, ad_id, url, status and verified, which is true when the stored ad shows the same price, price type and photo count. "
+      + "The same title is refused for 24 hours. A network failure reports 'outcome unknown': check the user's own ads before posting again.",
+    inputSchema: accountInputs.create,
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
+  }, (ad) => respond(() => service.createAd({
+    title: ad.title, description: ad.description, price: ad.price, priceType: ad.price_type, categoryId: ad.category_id, locationId: ad.location_id,
+    contactName: ad.contact_name, attributes: Object.entries(ad.attributes).map(([name, value]) => ({ name, values: [value] })), photos: ad.photos,
+  }, ad.confirm)));
 
   if (options.probeAllowed) {
     server.registerTool("diagnostic_probe", {
