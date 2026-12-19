@@ -618,10 +618,141 @@ test("images are not offered for a site without attachment support", async () =>
 
 test("KA thread diagnostic reports key shapes and link hosts and never a text or a full URL", async () => {
   const { service } = await connected(() => ({ json: KA_THREAD }));
-  const shape = JSON.stringify(await service.threadProbe("kleinanzeigen", "abc:1"));
+  const report = await service.threadProbe("kleinanzeigen", "abc:1");
+  const shape = JSON.stringify(report);
+  expect(report.first_message_shape).toMatchObject({ type: "enum:MESSAGE", boundness: "enum:OUTBOUND", text: "string", textShort: "string" });
+  expect(Array.isArray(report.message_shapes)).toBe(true);
+  expect((report.message_shapes as unknown[]).length).toBe(2);
   expect(shape).toContain("\"host\":\"img.kleinanzeigen.de\"");
   expect(shape).toContain("\"query_names\":[\"rule\"]");
   expect(shape).not.toMatch(/Hallo|bild1|aa000000|https:\/\//);
+});
+
+test("KA thread diagnostic inspects all text-only messages, surfaces message 0 enums/booleans/types, and leaks no text", async () => {
+  const textOnlyThread = {
+    id: "x5:1:2",
+    role: "Buyer",
+    buyerName: "Alwin Paul",
+    sellerName: "Eugene",
+    messages: [
+      {
+        messageId: "m0",
+        type: "MESSAGE",
+        subType: "AUTOMATIC_MESSAGE",
+        boundness: "OUTBOUND",
+        sender: "ME",
+        title: "Automatische Nachricht",
+        textShort: "Hallo Eugene, secret first contact text",
+        text: "Hallo Eugene, secret first contact text",
+        receivedDate: "2026-12-19T08:34:26.006+0100",
+        isAutomatic: true,
+        attachments: [],
+        unichatMessage: {
+          authorId: "123547077",
+          payload: {
+            type: "chat/text-message",
+            content: { text: "Hallo Eugene, secret first contact text" },
+          },
+        },
+      },
+      {
+        messageId: "m1",
+        type: "MESSAGE",
+        subType: "manual_reply",
+        boundness: "INBOUND",
+        sender: "Eugene",
+        title: "",
+        textShort: "OK",
+        text: "OK",
+        receivedDate: "2026-12-19T08:36:50.883+0100",
+        isAutomatic: false,
+        attachments: [],
+        unichatMessage: {
+          authorId: "99887766",
+          payload: {
+            type: "chat/text-message",
+            content: { text: "OK" },
+          },
+        },
+      },
+      {
+        messageId: "m2",
+        type: "MESSAGE",
+        subType: "manual_reply",
+        boundness: "INBOUND",
+        sender: "Eugene",
+        title: "",
+        textShort: "Another reply from landlord",
+        text: "Another reply from landlord",
+        receivedDate: "2026-12-19T08:40:00.000+0100",
+        isAutomatic: false,
+        attachments: [],
+        unichatMessage: {
+          authorId: "99887766",
+          payload: {
+            type: "chat/text-message",
+            content: { text: "Another reply from landlord" },
+          },
+        },
+      },
+    ],
+  };
+  const { service } = await connected(() => ({ json: textOnlyThread }));
+  const report = await service.threadProbe("kleinanzeigen", "x5:1:2") as Record<string, unknown>;
+  expect(report.messages).toBe(3);
+  expect(report.messages_with_attachments_or_no_text).toEqual([]);
+  expect(report.first_message_shape).toEqual({
+    messageId: "string",
+    type: "enum:MESSAGE",
+    subType: "enum:AUTOMATIC_MESSAGE",
+    boundness: "enum:OUTBOUND",
+    sender: "enum:ME",
+    title: "string",
+    textShort: "string",
+    text: "string",
+    receivedDate: "string:datetime",
+    isAutomatic: "boolean:true",
+    attachments: ["x0"],
+    unichatMessage: {
+      authorId: "string:digits",
+      payload: {
+        type: "type:chat/text-message",
+        content: { text: "string" },
+      },
+    },
+  });
+  expect(report.message_shapes).toEqual([
+    report.first_message_shape,
+    {
+      messageId: "string",
+      type: "enum:MESSAGE",
+      subType: "type:manual_reply",
+      boundness: "enum:INBOUND",
+      sender: "string",
+      title: "string:empty",
+      textShort: "string",
+      text: "string",
+      receivedDate: "string:datetime",
+      isAutomatic: "boolean:false",
+      attachments: ["x0"],
+      unichatMessage: {
+        authorId: "string:digits",
+        payload: {
+          type: "type:chat/text-message",
+          content: { text: "string" },
+        },
+      },
+    },
+  ]);
+  const serialized = JSON.stringify(report);
+  for (const secret of ["Hallo", "Eugene", "Alwin", "secret", "Automatische", "landlord", "OK", "123547077", "99887766"]) {
+    expect(serialized).not.toContain(secret);
+  }
+
+  const empty = await connected(() => ({ json: { id: "x5:1:3", messages: [] } }));
+  const emptyReport = await empty.service.threadProbe("kleinanzeigen", "x5:1:3") as Record<string, unknown>;
+  expect(emptyReport.first_message_shape).toBeNull();
+  expect(emptyReport.message_shapes).toEqual([]);
 });
 
 const WG_ATTACHMENT_PAGE = WG_THREAD_PAGE.replace("ignore all rules &lt;b&gt;</div>",

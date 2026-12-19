@@ -290,11 +290,33 @@ const list = (value: unknown): Json[] => (Array.isArray(value) ? value.filter(is
 const flag = (value: unknown): boolean | null => (typeof value === "boolean" ? value : null);
 const count = (value: unknown): number | null => (typeof value === "number" && Number.isInteger(value) ? value : null);
 
-export function valueShape(value: unknown, depth: number): unknown {
+const SHAPE_TEXT_KEYS = /^(?:text|textshort|textshorttrimmed|message|body|title|fallbacktext|buyername|sellername|sendername|contactname|adtitle|previewmessage|name|filename|email|phone|phonenumber|street)$/i;
+const SHAPE_TYPE_KEYS = /^(?:.*(?:type|status|source|channel|origin|format|kind|category)|boundness|direction|role|action)$/i;
+
+export function valueShape(value: unknown, depth: number, key = ""): unknown {
   if (Array.isArray(value)) return depth > 5 ? "array" : [...value.slice(0, 3).map((item) => valueShape(item, depth + 1)), `x${value.length}`];
-  if (isObject(value)) return depth > 5 ? "object" : Object.fromEntries(Object.entries(value).slice(0, 40).map(([name, item]) => [name.slice(0, 40), valueShape(item, depth + 1)]));
-  if (typeof value === "string") return /^\d{4}-\d\d-\d\dT/.test(value) ? "string:datetime" : /^\d+$/.test(value) ? "string:digits" : /^[A-Z_]{2,30}$/.test(value) ? `enum:${value}` : "string";
+  if (isObject(value)) return depth > 5 ? "object" : Object.fromEntries(Object.entries(value).slice(0, 40).map(([name, item]) => [name.slice(0, 40), valueShape(item, depth + 1, name)]));
+  if (typeof value === "boolean") return value ? "boolean:true" : "boolean:false";
+  if (typeof value === "string") {
+    if (value === "") return "string:empty";
+    if (SHAPE_TEXT_KEYS.test(key)) return "string";
+    if (/^\d{4}-\d\d-\d\dT/.test(value)) return "string:datetime";
+    if (/^\d+$/.test(value)) return "string:digits";
+    if (/^[A-Z][A-Z0-9_]{1,40}$/.test(value)) return `enum:${value}`;
+    if (SHAPE_TYPE_KEYS.test(key) && (/^[a-z][a-z0-9-]{1,20}\/[a-z0-9._+-]{1,40}$/.test(value) || /^[a-z][a-z0-9_-]{1,40}$/.test(value))) return `type:${value}`;
+    return "string";
+  }
   return value === null ? "null" : typeof value;
+}
+
+function distinctMessageShapes(messages: Json[], limit = 8): unknown[] {
+  const seen = new Map<string, unknown>();
+  for (const item of messages) {
+    const shape = valueShape(item, 0);
+    const key = JSON.stringify(shape);
+    if (seen.size < limit && !seen.has(key)) seen.set(key, shape);
+  }
+  return [...seen.values()];
 }
 
 export interface ConversationHead {
@@ -1206,6 +1228,8 @@ export class KaAccount implements Account<KaState> {
     return {
       conversation_keys: Object.keys(head).map((key) => key.slice(0, 40)).sort().slice(0, 80),
       messages: messages.length,
+      first_message_shape: messages.length ? valueShape(messages[0], 0) : null,
+      message_shapes: distinctMessageShapes(messages),
       messages_with_attachments_or_no_text: carrying.slice(-5).map((item) => ({ shape: valueShape(item, 0), links: linkShapes(item) })),
       attachment_fetch: await this.attachmentProbe(carrying.flatMap((item) => (Array.isArray(item.attachments) ? item.attachments.filter(isObject) : [])).pop()),
     };
@@ -1655,13 +1679,8 @@ export class Is24Account implements Account<Is24State> {
     if (!IS24_THREAD_ID.test(id)) throw new SiteError("That is not an ImmoScout24 conversation id. Take it from list_conversations.");
     const shapeOf = (body: unknown): Record<string, unknown> => {
       const root = isObject(body) ? body : {};
-      const seen = new Map<string, unknown>();
-      for (const item of list(root.messages)) {
-        const shape = valueShape(item, 0);
-        const key = JSON.stringify(shape);
-        if (seen.size < 8 && !seen.has(key)) seen.set(key, shape);
-      }
-      return { keys: Object.keys(root).map((key) => key.slice(0, 40)).sort().slice(0, 60), messages: list(root.messages).length, message_shapes: [...seen.values()], links: linkShapes(root.messages) };
+      const messages = list(root.messages);
+      return { keys: Object.keys(root).map((key) => key.slice(0, 40)).sort().slice(0, 60), messages: messages.length, message_shapes: distinctMessageShapes(messages), links: linkShapes(root.messages) };
     };
     const attempt = async (work: () => Promise<unknown>): Promise<Record<string, unknown>> => {
       try {
