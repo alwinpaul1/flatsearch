@@ -341,7 +341,7 @@ const NAMESPACES = [
   ["pic", "picture"], ["medias", "media"], ["shipping", "shipping"], ["payment", "payment"],
 ].map(([prefix, schema]) => `xmlns:${prefix}="http://www.ebayclassifiedsgroup.com/schema/${schema}/v1"`).join(" ");
 
-export function buildAdXml(parts: AdParts, email: string, price: number, priceType: PriceType): string {
+export function buildAdXml(parts: AdParts, email: string, price: number, priceType: PriceType | "PLEASE_CONTACT"): string {
   const optional = (tag: string, value: string) => (value.trim() ? `<ad:${tag}>${xml(value)}</ad:${tag}>` : "");
   const pictures = parts.pictures
     .map((links) => `<pic:picture>${links.map((link) => `<pic:link rel="${xml(link.rel, true)}" href="${xml(link.href, true)}" />`).join("")}</pic:picture>`)

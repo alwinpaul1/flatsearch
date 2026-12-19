@@ -4,7 +4,7 @@ import { DurableObject } from "cloudflare:workers";
 import manifest from "../package.json";
 import { AccountService, type LoginRedeemed, type LoginResult } from "./accounts";
 import { LABEL_PATTERN, verify } from "./auth";
-import { bodyProblem, boundedBody, MAX_BODY_BYTES, SECURITY_HEADERS } from "./guard";
+import { bodyProblem, boundedBody, SECURITY_HEADERS } from "./guard";
 import { accessToken, authorize, AUTHORIZE_PATH, FINISH_PREFIX, isResourcePath, join, JOIN_PREFIX, MAX_OAUTH_BODY_BYTES, oauthRoute, resourceMetadataUrl, verifyAccess, type OAuthContext } from "./oauth";
 import * as immoscout from "./immoscout";
 import * as kaApi from "./kaApi";
@@ -19,6 +19,7 @@ import * as wggesucht from "./wggesucht";
 const ROUTE = "/mcp";
 const ACCOUNT_PREFIX = "/account/";
 const OWNER_HEADER = "X-Flatsearch-Owner";
+const MCP_MAX_BODY_BYTES = 1536 * 1024;
 const SETUP_MAX_BODY_BYTES = 384 * 1024;
 const FORWARDED_HEADERS = ["Content-Type", "Accept", "Mcp-Session-Id", "Mcp-Protocol-Version", "Mcp-Method", "Mcp-Name", "Last-Event-ID"];
 const LOCAL_HOSTS = ["localhost", "127.0.0.1", "[::1]"];
@@ -201,7 +202,7 @@ export async function handle(request: Request, env: Env, guard: FailedAuthThrott
   const answered = await oauthRoute(request, url, oauth);
   if (answered) return answered;
   if (!isResourcePath(url.pathname)) return reply(404, "not found");
-  if (Number(request.headers.get("Content-Length") ?? 0) > MAX_BODY_BYTES) return reply(413, "request body too large");
+  if (Number(request.headers.get("Content-Length") ?? 0) > MCP_MAX_BODY_BYTES) return reply(413, "request body too large");
   const wait = guard.retryAfter(client);
   if (wait) return reply(429, "too many failed attempts", { "Retry-After": String(wait) });
   const authorization = request.headers.get("Authorization");
@@ -213,7 +214,7 @@ export async function handle(request: Request, env: Env, guard: FailedAuthThrott
   }
   if (label === BROKER_LABEL) return reply(403, "this key cannot call tools");
   if (request.method !== "POST") return reply(405, "method not allowed", { Allow: "POST" });
-  const body = await boundedBody(request);
+  const body = await boundedBody(request, MCP_MAX_BODY_BYTES);
   if (body === null) return reply(413, "request body too large");
   const problem = bodyProblem(body);
   if (problem) return reply(400, problem);

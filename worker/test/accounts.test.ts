@@ -1466,3 +1466,66 @@ test("diagnostic_ka_own_ad names the same refusal edit_ad gives, without saying 
   expect(noUser.calls).toEqual([]);
 });
 
+
+const PHOTO = [{ rel: "thumbnail", href: "https://img.kleinanzeigen.de/api/v1/prod-ads/images/aa/a?rule=$_0.AUTO" }, { rel: "XXL", href: "https://img.kleinanzeigen.de/api/v1/prod-ads/images/aa/a?rule=$_57.AUTO" }];
+const PICTURE_KEY = "{http://www.ebayclassifiedsgroup.com/schema/picture/v1}picture";
+const NEW_AD = {
+  title: "Fahrrad & Licht", description: "Zeile 1\nZeile <2>", price: 150, priceType: "NEGOTIABLE" as const, categoryId: "217", locationId: "7750", contactName: "Me",
+  attributes: [{ name: "fahrraeder.art", values: ["herren"] }], photos: [PHOTO],
+};
+const storedNewAd = () => ownAdBody((ad) => {
+  ad.price = { amount: { value: 150 }, "price-type": { value: "PLEASE_CONTACT" } };
+  ad.pictures = { picture: [{ link: PHOTO }] };
+  ad["ad-status"] = { value: "PENDING" };
+});
+
+test("upload_ad_photo posts one JPEG as multipart and returns only Kleinanzeigen image links", async () => {
+  const jpeg = btoa("\xff\xd8\xff\xe0data");
+  const { service, calls } = await connected(() => ({ status: 201, json: { [PICTURE_KEY]: { value: { link: PHOTO } } } }));
+  expect(await service.uploadAdPhoto(jpeg)).toEqual({ photo: PHOTO });
+  expect(calls[0]).toMatchObject({ method: "POST", url: "https://api.kleinanzeigen.de/api/pictures.json" });
+  await expect(service.uploadAdPhoto(btoa("GIF89a"))).rejects.toThrow(/must be a JPEG/);
+  expect(calls).toHaveLength(1);
+  const foreign = await connected(() => ({ status: 201, json: { [PICTURE_KEY]: { value: { link: [{ rel: "XXL", href: "https://evil.example/a" }] } } } }));
+  await expect(foreign.service.uploadAdPhoto(jpeg)).rejects.toThrow(/expected shape/);
+});
+
+test("create_ad posts nothing without confirm, then posts a VB ad once and reads it back", async () => {
+  const { service, calls } = await connected((call: Call) => (call.method === "POST" ? { status: 201, json: { [AD_KEY]: { value: { id: OWN_AD_ID } } } } : { json: storedNewAd() }));
+  await expect(service.createAd(NEW_AD, false)).rejects.toThrow(/^Nothing was posted\. .*confirm=true/);
+  expect(calls).toHaveLength(0);
+  expect(await service.createAd(NEW_AD, true)).toEqual({
+    posted: true, ad_id: OWN_AD_ID, url: `https://www.kleinanzeigen.de/s-anzeige/${OWN_AD_ID}`, verified: true, status: "PENDING", price: 150, price_type: "PLEASE_CONTACT", photos: 1,
+  });
+  expect(calls[0]).toMatchObject({ method: "POST", url: "https://api.kleinanzeigen.de/api/users/777/ads.json" });
+  const sent = calls[0].body as string;
+  expect(sent).toContain("<types:value>PLEASE_CONTACT</types:value></types:price-type><types:amount>150</types:amount>");
+  expect(sent).toContain("<ad:title>Fahrrad &amp; Licht</ad:title>");
+  expect(sent).toContain('<loc:location id="7750" />');
+  await expect(service.createAd(NEW_AD, true)).rejects.toThrow(/already posted or attempted/);
+  expect(writes(calls)).toHaveLength(1);
+});
+
+test("create_ad keeps the duplicate guard after an unclear answer and frees it after a refusal", async () => {
+  const unclear = await connected(() => ({ status: 500, json: {} }));
+  await expect(unclear.service.createAd(NEW_AD, true)).rejects.toThrow(/^Outcome unknown/);
+  await expect(unclear.service.createAd(NEW_AD, true)).rejects.toThrow(/already posted or attempted/);
+  const refused = await connected(() => ({ status: 422, json: { message: "bad attribute" } }));
+  await expect(refused.service.createAd(NEW_AD, true)).rejects.toThrow(/422.*bad attribute/);
+  await expect(refused.service.createAd(NEW_AD, true)).rejects.toThrow(/422/);
+});
+
+test("create_ad input refuses photo links from another host", () => {
+  const input = { title: "Fahrrad mit Licht", description: "Ein gutes Fahrrad.", price: 150, price_type: "NEGOTIABLE", category_id: "217", location_id: "7750", contact_name: "Me", attributes: { "fahrraeder.art": "herren" } };
+  expect(accountInputs.create.parse({ ...input, photos: [PHOTO] }).confirm).toBe(false);
+  expect(accountInputs.create.safeParse({ ...input, photos: [[{ rel: "XXL", href: "https://evil.example/a" }]] }).success).toBe(false);
+});
+
+test("add_ad_photos appends photos, keeps a VB price and changes nothing without confirm", async () => {
+  const { service, calls } = await connected(adServer({ body: storedNewAd() }));
+  await expect(service.addAdPhotos(OWN_AD_ID, [PHOTO], false)).rejects.toThrow(/^Nothing was changed\. .*confirm=true/);
+  expect(calls).toHaveLength(0);
+  expect(await service.addAdPhotos(OWN_AD_ID, [PHOTO], true)).toEqual({ ok: true, ad_id: OWN_AD_ID, photos_before: 1, photos: 2 });
+  expect(sentXml(calls)).toContain("<types:value>PLEASE_CONTACT</types:value></types:price-type><types:amount>150</types:amount>");
+  expect(sentXml(calls).match(/<pic:picture>/g)).toHaveLength(2);
+});
