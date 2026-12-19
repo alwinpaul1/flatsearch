@@ -322,6 +322,43 @@ function distinctMessageShapes(messages: Json[], limit = 8): unknown[] {
   return [...seen.values()];
 }
 
+type KaTitleKind = "empty" | "equals_ad_title" | "contains_ad_title" | "auto_label" | "other";
+
+function kaTitleSummary(messages: Json[], adTitle: string): Record<string, unknown>[] {
+  const cleanAd = adTitle.trim();
+  const first = messages.length && typeof messages[0].title === "string" ? messages[0].title : null;
+  return messages.slice(0, 20).map((item, index) => {
+    const raw = typeof item.title === "string" ? item.title : "";
+    const trimmed = visible(raw).trim();
+    let kind: KaTitleKind = "other";
+    if (!trimmed) kind = "empty";
+    else if (/automatisch|automatic/i.test(trimmed)) kind = "auto_label";
+    else if (cleanAd && trimmed === cleanAd) kind = "equals_ad_title";
+    else if (cleanAd && trimmed.includes(cleanAd)) kind = "contains_ad_title";
+    return {
+      index,
+      boundness: clean(item.boundness, 20).toUpperCase() || null,
+      kind,
+      same_as_first: first !== null && raw === first,
+      length: raw.length,
+    };
+  });
+}
+
+function simpleContactName(payload: Json): string | null {
+  const keys = Object.keys(payload);
+  if (keys.length !== 3 || !keys.every((k) => k === "contactName" || k === "message" || k === "adId")) return null;
+  const name = typeof payload.contactName === "string" ? payload.contactName.trim() : "";
+  return name || null;
+}
+
+function kaConversationId(body: unknown): string | null {
+  if (!isObject(body)) return null;
+  const nested = isObject(body.data) ? body.data : null;
+  const found = clean(body.conversationId ?? body.id ?? nested?.conversationId ?? nested?.id, 120);
+  return found && KA_ID.test(found) ? found : null;
+}
+
 export interface ConversationHead {
   site: "kleinanzeigen" | "wggesucht" | "immoscout";
   id: string;
@@ -1230,9 +1267,11 @@ export class KaAccount implements Account<KaState> {
     const carrying = messages.filter((item) => (Array.isArray(item.attachments) && item.attachments.length > 0) || !clean(item.text ?? item.textShort ?? item.title));
     return {
       conversation_keys: Object.keys(head).map((key) => key.slice(0, 40)).sort().slice(0, 80),
+      tags_shape: head.tags === undefined ? null : valueShape(head.tags, 0),
       messages: messages.length,
       first_message_shape: messages.length ? valueShape(messages[0], 0) : null,
       message_shapes: distinctMessageShapes(messages),
+      title_summary: kaTitleSummary(messages, clean(head.adTitle, 300)),
       messages_with_attachments_or_no_text: carrying.slice(-5).map((item) => ({ shape: valueShape(item, 0), links: linkShapes(item) })),
       attachment_fetch: await this.attachmentProbe(carrying.flatMap((item) => (Array.isArray(item.attachments) ? item.attachments.filter(isObject) : [])).pop()),
     };
@@ -1287,11 +1326,48 @@ export class KaAccount implements Account<KaState> {
     return parseContactFields(await this.appCall("GET", `/api/users/${this.state.user_id}/ad-metadata/${adId}/contact-fields-v2`));
   }
 
-  async contact(adId: string, text: string, fields: Record<string, string>): Promise<string | null> {
-    const payload = contactPayload(await beforeSend(() => this.contactFields(adId)), fields, text, adId);
+  private async legacyContact(payload: Json): Promise<string | null> {
     const body = await this.appCall("POST", `/api/users/${this.state.user_id}/conversations`, payload,
       { "X-EBAYK-WENKSE-SESSION-ID": crypto.randomUUID().replace(/-/g, "") });
-    return isObject(body) ? clean(body.conversationId ?? body.id, 120) || null : null;
+    return kaConversationId(body);
+  }
+
+  private async startConversation(adId: string, contactName: string): Promise<{ fallback: true } | { fallback: false; id: string }> {
+    const path = `/api/users/${this.state.user_id}/create-conversation/${adId}?${new URLSearchParams({ contactName })}`;
+    let reply: Reply;
+    try {
+      reply = await this.appReply("POST", path, undefined, { "X-EBAYK-WENKSE-SESSION-ID": crypto.randomUUID().replace(/-/g, "") });
+    } catch (error) {
+      if (error instanceof NotLoggedIn) return { fallback: true };
+      throw error;
+    }
+    if (reply.status === 404 || reply.status === 405) return { fallback: true };
+    if (reply.status === 403 && (reply.json !== undefined || !reply.text.trim())) return { fallback: true };
+    const body = interpret(reply, "Kleinanzeigen");
+    const id = kaConversationId(body);
+    if (!id) throw new ServerFailure("Kleinanzeigen created the conversation without returning its id.");
+    return { fallback: false, id };
+  }
+
+  async contact(adId: string, text: string, fields: Record<string, string>): Promise<string | null> {
+    const payload = contactPayload(await beforeSend(() => this.contactFields(adId)), fields, text, adId);
+    const contactName = simpleContactName(payload);
+    if (contactName) {
+      const started = await this.startConversation(adId, contactName);
+      if (!started.fallback) {
+        try {
+          await this.reply(started.id, text);
+          return started.id;
+        } catch (error) {
+          const detail = error instanceof Error ? error.message : "Sending the first message failed.";
+          if (error instanceof TransportFailure) throw new TransportFailure(`Conversation ${started.id} was created, but sending the first message failed: ${detail}`);
+          if (error instanceof ServerFailure) throw new ServerFailure(`Conversation ${started.id} was created, but sending the first message failed: ${detail}`);
+          if (error instanceof NotLoggedIn) throw new NotLoggedIn(`Conversation ${started.id} was created, but sending the first message failed: ${detail}`);
+          throw new SiteError(`Conversation ${started.id} was created, but sending the first message failed: ${detail}`);
+        }
+      }
+    }
+    return this.legacyContact(payload);
   }
 
   private ownAdPath(adId: string): string {
