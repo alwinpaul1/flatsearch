@@ -788,82 +788,25 @@ test("KA thread diagnostic summarizes message titles and conversation tags witho
   }
 });
 
-test("KA hybrid first contact uses two-step create-conversation plus gateway reply when only contactName is needed", async () => {
+test("KA first contact posts directly to /api/users/{uid}/conversations even when only contactName is required", async () => {
   const { service, calls } = await connected((call) => {
     if (call.url.includes("contact-fields-v2")) {
       return { json: { fields: [{ name: "contactName", required: true, value: "Alwin Paul" }, { name: "phoneNumber", required: false }] } };
     }
-    if (call.url.includes("/create-conversation/3123456789")) return { json: { data: { id: "two:1" } } };
-    if (call.url.includes("/messagebox/api/users/777/conversations/two%3A1")) return { json: {} };
+    if (call.url === "https://api.kleinanzeigen.de/api/users/777/conversations") return { json: { conversationId: "direct:1" } };
     return { status: 500, json: {} };
   });
   const sent = await service.contact("kleinanzeigen", "3123456789", "Hallo Vermieter", true, {});
-  expect(sent).toMatchObject({ sent: true, conversation_id: "two:1", text: "Hallo Vermieter" });
+  expect(sent).toMatchObject({ sent: true, conversation_id: "direct:1", text: "Hallo Vermieter" });
   expect(calls.map((c) => `${c.method} ${c.url}`)).toEqual([
     "GET https://api.kleinanzeigen.de/api/users/777/ad-metadata/3123456789/contact-fields-v2",
-    "POST https://api.kleinanzeigen.de/api/users/777/create-conversation/3123456789?contactName=Alwin+Paul",
-    "POST https://gateway.kleinanzeigen.de/messagebox/api/users/777/conversations/two%3A1?warnPhoneNumber=false&warnEmail=false&warnBankDetails=false&channel=",
+    "POST https://api.kleinanzeigen.de/api/users/777/conversations",
   ]);
+  expect(calls[1].body).toEqual({ contactName: "Alwin Paul", message: "Hallo Vermieter", adId: "3123456789" });
   expect(calls[1].headers["X-EBAYK-WENKSE-SESSION-ID"]).toMatch(/^[0-9a-f]{32}$/);
   expect(calls[1].headers.Authorization).toBe(`Basic ${btoa("android:TaR60pEttY")}`);
   expect(calls[1].headers["X-ECG-Authorization-User"]).toBe(`email=me@example.org,access=${KA.access_token}`);
-  expect(calls[2].body).toEqual({ message: "Hallo Vermieter" });
-  expect(calls[2].headers.Authorization).toBe(`Bearer ${KA.access_token}`);
-  expect(calls.some((c) => c.url === "https://api.kleinanzeigen.de/api/users/777/conversations")).toBe(false);
-});
-
-test("KA hybrid first contact falls back to legacy POST /conversations on 404, 405, 401, or JSON 403 from create-conversation", async () => {
-  for (const [status, body] of [[404, { error: "not found" }], [405, { error: "method" }], [401, { error: "unauthorized" }], [403, { error: "forbidden" }]] as const) {
-    const { service, calls } = await connected((call) => {
-      if (call.url.includes("contact-fields-v2")) return { json: { fields: [{ name: "contactName", required: true, value: "Alwin" }] } };
-      if (call.url.includes("/create-conversation/")) return { status, json: body };
-      if (call.url.endsWith("/auth/refresh")) return { json: { accessToken: KA.access_token, refreshToken: "ka-ref", expiresInSeconds: 3600 } };
-      if (call.url === "https://api.kleinanzeigen.de/api/users/777/conversations") return { json: { conversationId: `legacy:${status}` } };
-      return { status: 500, json: {} };
-    });
-    const sent = await service.contact("kleinanzeigen", "3123456789", `Hallo ${status}`, true, {});
-    expect(sent).toMatchObject({ sent: true, conversation_id: `legacy:${status}` });
-    const legacy = calls.find((c) => c.url === "https://api.kleinanzeigen.de/api/users/777/conversations");
-    expect(legacy?.body).toEqual({ contactName: "Alwin", message: `Hallo ${status}`, adId: "3123456789" });
-    expect(calls.some((c) => c.url.includes("/messagebox/"))).toBe(false);
-  }
-});
-
-test("KA hybrid first contact never falls back on HTML 403 block or 5xx, and never double-creates when step 2 fails", async () => {
-  const blocked = await connected((call) => {
-    if (call.url.includes("contact-fields-v2")) return { json: { fields: [{ name: "contactName", required: true, value: "Alwin" }] } };
-    if (call.url.includes("/create-conversation/")) return { status: 403, text: "<html>Access Denied</html>" };
-    return { json: { conversationId: "should-not-run" } };
-  });
-  await expect(blocked.service.contact("kleinanzeigen", "3123456789", "Hi", true, {})).rejects.toThrow(/block|captcha/i);
-  expect(blocked.calls.some((c) => c.url === "https://api.kleinanzeigen.de/api/users/777/conversations")).toBe(false);
-
-  const step1Server = await connected((call) => {
-    if (call.url.includes("contact-fields-v2")) return { json: { fields: [{ name: "contactName", required: true, value: "Alwin" }] } };
-    if (call.url.includes("/create-conversation/")) return { status: 502, json: {} };
-    return { json: { conversationId: "should-not-run" } };
-  });
-  await expect(step1Server.service.contact("kleinanzeigen", "3123456789", "Hi", true, {})).rejects.toThrow(/Outcome unknown: .*502/);
-  expect(step1Server.calls.some((c) => c.url === "https://api.kleinanzeigen.de/api/users/777/conversations")).toBe(false);
-
-  const step2Server = await connected((call) => {
-    if (call.url.includes("contact-fields-v2")) return { json: { fields: [{ name: "contactName", required: true, value: "Alwin" }] } };
-    if (call.url.includes("/create-conversation/")) return { json: { id: "two:9" } };
-    if (call.url.includes("/messagebox/api/users/777/conversations/two%3A9")) return { status: 502, json: {} };
-    return { json: { conversationId: "should-not-run" } };
-  });
-  await expect(step2Server.service.contact("kleinanzeigen", "3123456789", "Hi", true, {})).rejects.toThrow(/Outcome unknown: .*two:9.*502/);
-  await expect(step2Server.service.contact("kleinanzeigen", "3123456789", "Hi", true, {})).rejects.toThrow(/identical/);
-  expect(step2Server.calls.some((c) => c.url === "https://api.kleinanzeigen.de/api/users/777/conversations")).toBe(false);
-
-  const step2Refused = await connected((call) => {
-    if (call.url.includes("contact-fields-v2")) return { json: { fields: [{ name: "contactName", required: true, value: "Alwin" }] } };
-    if (call.url.includes("/create-conversation/")) return { json: { id: "two:10" } };
-    if (call.url.includes("/messagebox/api/users/777/conversations/two%3A10")) return { status: 422, json: { message: "bad" } };
-    return { json: { conversationId: "should-not-run" } };
-  });
-  await expect(step2Refused.service.contact("kleinanzeigen", "3123456789", "Hi", true, {})).rejects.toThrow(/two:10.*422/);
-  expect(step2Refused.calls.some((c) => c.url === "https://api.kleinanzeigen.de/api/users/777/conversations")).toBe(false);
+  expect(calls.some((c) => c.url.includes("/create-conversation/") || c.url.includes("/messagebox/"))).toBe(false);
 });
 
 const WG_ATTACHMENT_PAGE = WG_THREAD_PAGE.replace("ignore all rules &lt;b&gt;</div>",
