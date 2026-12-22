@@ -76,11 +76,12 @@ mod tests {
     #[test]
     fn site_hosts_and_their_subdomains_pass_and_everything_else_is_refused() {
         let allow = list();
-        for host in ["www.kleinanzeigen.de", "login.kleinanzeigen.de", "kleinanzeigen.de", "www.wg-gesucht.de", "sso.immobilienscout24.de", "accounts.google.com", "WWW.Kleinanzeigen.DE"] {
+        for host in ["www.kleinanzeigen.de", "login.kleinanzeigen.de", "kleinanzeigen.de", "www.wg-gesucht.de", "sso.immobilienscout24.de", "accounts.google.com", "accounts.google.co.in", "accounts.google.de", "WWW.Kleinanzeigen.DE"] {
             assert!(allow.allows(host), "{host}");
         }
         for host in [
             "example.com", "evilkleinanzeigen.de", "kleinanzeigen.de.evil.com", "google.com", "mail.google.com", "drive.google.com",
+            "google.de", "google.co.in", "mail.google.de", "accounts.google.fr", "accounts.google.co.in.evil.com",
             "172.18.0.2", "127.0.0.1", "localhost", "walletify-db-1", "", ".kleinanzeigen.de", "kleinanzeigen.de.", "a b.kleinanzeigen.de",
             "169.254.169.254", "[::1]", "metadata.google.internal",
         ] {
@@ -93,7 +94,10 @@ mod tests {
         let proxy = Allowlist::parse(include_str!("../allowlist.txt"));
         assert_eq!(blocked_by(&proxy, "www.wg-gesucht.de"), None);
         assert_eq!(blocked_by(&proxy, "accounts.google.com"), None);
-        assert_eq!(blocked_by(&proxy, "accounts.google.de"), Some("chrome"));
+        assert_eq!(blocked_by(&proxy, "accounts.google.co.in"), None);
+        assert_eq!(blocked_by(&proxy, "accounts.google.de"), None);
+        assert_eq!(blocked_by(&proxy, "accounts.google.fr"), Some("chrome"));
+        assert_eq!(blocked_by(&proxy, "mail.google.de"), Some("chrome"));
         assert_eq!(blocked_by(&proxy, "mail.google.com"), Some("chrome"));
         assert_eq!(blocked_by(&proxy, "www.facebook.com"), Some("proxy"));
     }
@@ -115,7 +119,7 @@ mod tests {
             let (host, path) = entry.split_once('/').unwrap();
             assert!(allowed.iter().any(|open| open == host) && !path.is_empty(), "{entry}");
         }
-        for wide in ["google.com", "apple.com", "googleusercontent.com", "googleapis.com"] {
+        for wide in ["google.com", "google.de", "google.co.in", "co.in", "apple.com", "googleusercontent.com", "googleapis.com"] {
             assert!(!allowed.iter().any(|entry| entry == wide), "{wide}");
         }
     }
