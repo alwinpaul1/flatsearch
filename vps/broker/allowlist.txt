@@ -6,6 +6,8 @@ is24-static.com
 oktacdn.com
 awswaf.com
 accounts.google.com
+accounts.google.co.in
+accounts.google.de
 accounts.youtube.com
 www.google.com
 ssl.gstatic.com
