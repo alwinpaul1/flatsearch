@@ -228,6 +228,24 @@ test("kleinanzeigen and immoscout results are checked against the site before th
   expect((await is24.service.status() as any).sites.immoscout).toMatchObject({ connected: true, ends_on: null, first_contact: false });
 });
 
+test("kleinanzeigen: when the website refuses this server, the inbox confirms the sign-in and names no expired session", async () => {
+  const kaCookies = (claims: Record<string, unknown>) => [cookie("access_token", fakeJwt({ exp: 2_000_000_000, ...claims }), ".kleinanzeigen.de")];
+  const run = async (inbox: number, claims: Record<string, unknown>) => {
+    const made = setup((call) => (call.url.includes("gateway.kleinanzeigen.de") ? { status: inbox, json: {} } : { status: 403, text: "<h1>Zugriff verweigert</h1>" }));
+    const { hash } = await ticketFor(made.service, "kleinanzeigen");
+    await made.service.redeemLogin(hash);
+    return { ...made, result: await made.service.completeLogin(hash, "kleinanzeigen", kaCookies(claims), CHROME) };
+  };
+  const good = await run(200, { preferred_username: "777" });
+  expect(good.result).toEqual({ ok: true });
+  expect(good.calls.at(-1)!.url).toBe("https://gateway.kleinanzeigen.de/messagebox/api/users/777/conversations?page=0&size=1");
+  expect((await good.service.status() as any).sites.kleinanzeigen).toMatchObject({ connected: true, user_id: "777" });
+  for (const bad of [await run(401, { preferred_username: "777" }), await run(200, {})]) {
+    expect(bad.result).toMatchObject({ ok: false, message: expect.stringContaining("refused this server") });
+    expect(await bad.storage.get("vault:kleinanzeigen")).toBeUndefined();
+  }
+});
+
 test("in the onboarding chain one ticket covers every open site, takes one result per site and names the way onward", async () => {
   const { service, storage } = setup((call) => (call.url.endsWith("/m-mein-profil.json") ? { json: { userId: 777 } } : { status: 500 }));
   const first = await service.onboarding();

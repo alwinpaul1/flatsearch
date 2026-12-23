@@ -471,6 +471,13 @@ test("KA website renewal without a token in the answer asks to connect again", a
   expect(calls.some((c) => c.url.includes("gateway.kleinanzeigen.de"))).toBe(false);
 });
 
+test("KA renewal names a refusal of this server instead of an ended session when the home page is refused too", async () => {
+  const { service } = await kaWebsiteSession(() => ({ status: 403, text: "<h1>Zugriff verweigert</h1>" }));
+  await expect(service.listConversations("kleinanzeigen", 1, 25)).rejects.toThrow(/refused this server/);
+  const ended = await kaWebsiteSession((call) => (call.url.endsWith("/m-access-token.json") ? { status: 403, text: "" } : { text: "<html></html>" }));
+  await expect(ended.service.listConversations("kleinanzeigen", 1, 25)).rejects.toThrow(/ended the website session/);
+});
+
 test("KA with an expired website token loads the home page for a new access_token cookie, then takes the token", async () => {
   const fresh = fakeJwt({ exp: 5_003_600 });
   const { service, storage, calls } = await kaWebsiteSession((call) => {

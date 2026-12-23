@@ -697,9 +697,25 @@ export function wgClaimedUserId(access: string): string {
   return "";
 }
 
+const KA_REFUSED = "Kleinanzeigen refused this server's website request (status 403), so the session could not be checked or renewed. "
+  + "The sign-in itself may be fine. Wait before trying again; this server never bypasses a block.";
+
+async function kaUserIdFromInbox(io: Io, version: string | undefined, access: string): Promise<string> {
+  const id = kaClaimedUserId(access);
+  if (!id) return "";
+  const reply = await exchange(io.fetcher, "GET", `${KA_GATEWAY}/messagebox/api/users/${id}/conversations?page=0&size=1`,
+    { ...kaHeaders(version), Authorization: `Bearer ${access}` });
+  return reply.status === 200 && isObject(reply.json) ? id : "";
+}
+
 export async function kaFetchUserId(io: Io, version: string | undefined, jar: CookieJar): Promise<string> {
   const reply = await exchange(io.fetcher, "GET", `${KA_BASE}/m-mein-profil.json`, { ...kaHeaders(version), Cookie: jar.header });
-  if (reply.status === 401 || reply.status === 403) {
+  if (reply.status === 403) {
+    const claimed = await kaUserIdFromInbox(io, version, jar.get("access_token"));
+    if (claimed) return claimed;
+    throw new SiteBlocked(KA_REFUSED);
+  }
+  if (reply.status === 401) {
     throw new SiteError("The uploaded Kleinanzeigen session is not valid, or has expired. Sign in again and export fresh cookies.");
   }
   const body = interpret(reply, "Kleinanzeigen");
@@ -1111,29 +1127,33 @@ export class KaAccount implements Account<KaState> {
     return { reply, header: reply.status === 200 ? (reply.headers.get("authorization") ?? "") : "" };
   }
 
-  private async loadHomePage(cookies: string): Promise<string> {
+  private async loadHomePage(cookies: string): Promise<{ jar: string; refused: boolean }> {
     let jar = cookies;
+    let refused = false;
     let next = `${KA_BASE}/`;
     for (let hop = 0; hop < KA_PAGE_HOPS && next; hop++) {
       const reply = await exchange(this.io.fetcher, "GET", next, { Accept: "text/html", "User-Agent": pageUserAgent(this.state), Cookie: jar });
       jar = mergeCookies(jar, reply.setCookies);
+      refused = reply.status === 403;
       const location = reply.status >= 300 && reply.status < 400 ? reply.headers.get("location") : null;
       const target = location ? new URL(location, next) : null;
       next = target && target.host === KA_HOST ? target.toString() : "";
     }
-    return jar;
+    return { jar, refused };
   }
 
   private async renewFromWebsite(): Promise<void> {
     let cookies = this.state.cookies ?? "";
+    let refused = false;
     let { reply, header } = await this.websiteToken(cookies);
     if (!header && reply.status !== 429 && reply.status < 500) {
-      cookies = await this.loadHomePage(mergeCookies(cookies, reply.setCookies));
+      ({ jar: cookies, refused } = await this.loadHomePage(mergeCookies(cookies, reply.setCookies)));
       ({ reply, header } = await this.websiteToken(cookies));
     }
     if (!header) {
       if (reply.status === 429) throw new SiteError("Kleinanzeigen is rate limiting this server. Wait before trying again.");
       if (reply.status >= 500) throw new ServerFailure(`Kleinanzeigen answered with status ${reply.status}.`);
+      if (refused && reply.status === 403) throw new SiteBlocked(KA_REFUSED);
       throw new NotLoggedIn(`Kleinanzeigen ended the website session. ${LOGIN_HINT}`);
     }
     const access = tokenText(header, "access token");

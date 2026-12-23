@@ -166,7 +166,7 @@ async function brokerRoute(request: Request, env: Env, url: URL, guard: FailedAu
     : session.loginResult(label, hash, message.site, message.cookies, message.user_agent));
   if (!result) return reply(404, "unknown ticket");
   const firstContact = result.first_contact === undefined ? "" : ` first_contact=${result.first_contact ? "yes" : "no"}`;
-  console.log(`key=${label} browser sign-in site=${message.site} ${result.ok ? "stored" : "rejected"}${firstContact}`);
+  console.log(`key=${label} browser sign-in site=${message.site} ${result.ok ? "stored" : `rejected reason=${result.message ?? "none"}`}${firstContact}`);
   return Response.json(result, { status: result.ok ? 200 : 422, headers: SECURITY_HEADERS });
 }
 
