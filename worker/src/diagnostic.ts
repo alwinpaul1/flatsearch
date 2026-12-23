@@ -237,7 +237,11 @@ export interface KaSessionRow {
   setCookieNames: string[];
   authorization: boolean;
   expiresInMinutes: number | null;
+  refusal?: string;
 }
+
+const refusalText = (html: string): string =>
+  html.slice(0, 20000).replace(/<(script|style)\b[\s\S]*?<\/\1>/gi, " ").replace(/<[^>]*>/g, " ").replace(/\b\d{1,3}(?:\.\d{1,3}){3}\b/g, "[ip]").replace(/\s+/g, " ").trim().slice(0, 300);
 
 const cookieNames = (header: string): string[] =>
   header.split(";").map((part) => part.split("=")[0].trim()).filter(Boolean);
@@ -266,6 +270,7 @@ export async function runKaSessionProbes(fetcher: Fetcher, cookies: string, now:
       rows.push({
         label, status: reply.status, location: safeLocation(location, url), setCookieNames: reply.setCookies.map(setCookieName),
         authorization: Boolean(reply.headers.get("authorization")), expiresInMinutes: expiration === null ? null : Math.round((expiration - now) / 60000),
+        ...(reply.status >= 400 ? { refusal: refusalText(reply.text) } : {}),
       });
       return location ? new URL(location, url).toString() : "";
     } catch {
