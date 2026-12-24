@@ -2,7 +2,9 @@ export const INSTRUCTIONS = `Searches rental flats in Germany on Kleinanzeigen, 
 
 The server holds no search criteria of its own. Take budget, size, commute and lease rules from the user and apply them yourself to the data these tools return.
 
-Typical flow: search_listings on Kleinanzeigen, WG-Gesucht and ImmoScout24 for result cards, get_listing for each promising card (cards carry only headline data), commute or commute_many from the ad to the place the user names, then set_listing_status to remember the outcome.
+Typical flow: search_listings on Kleinanzeigen, WG-Gesucht and ImmoScout24 for result cards, get_listing for each promising card (cards carry only headline data), commute or commute_many from the ad to the place the user names.
+
+Keep your own memory of the ads you have seen and of what happened with each one, outside this server. Several agents or devices can use the same access key, so the server's records are shared between all of them. Pass the ads you already know as exclude_ids to search_listings; that list is used for that one call and is never stored. set_listing_status, list_listing_statuses, clear_listing_status, only_new and is_new are deprecated: they keep working for existing users, but do not build new work on them. To move to your own memory, call list_listing_statuses without a status filter and keep its entries; the export is complete when entries has total_tracked items.
 
 Every distance and travel time you report must come from commute or commute_many: mode transit for public transport, walk or bike for short ways such as flat to a landmark. Pass the coordinates field of get_listing as the origin, or the ad's address. Never report a straight-line distance, and never estimate one from map pins, coordinates or district names. Use commute_many when several ads share one destination.
 
@@ -69,7 +71,7 @@ Where to search:
 
 Steps:
 1. If an id is unknown, find it first: find_kleinanzeigen_location for Kleinanzeigen, find_wggesucht_location for WG-Gesucht and find_immoscout_location for ImmoScout24. Search every site.
-2. Call search_listings with only_new=true and one result page per site. Translate my criteria into the filters the tool offers and keep the rest for step 3.
+2. Call search_listings with one result page per site, and pass the ads you already know from your own memory as exclude_ids. Translate my criteria into the filters the tool offers and keep the rest for step 3.
 3. Drop cards that clearly fail from their headline data. For the others call get_listing. Where my criteria mention travel time or distance to a place, call commute_many with the listings' coordinates or addresses (mode transit, walk or bike) and report its minutes and route distance. Never report a straight-line distance or a guess from the map.
 4. Report each remaining listing with a verdict (pass, ask or drop), its reasons, and the questions to put to the advertiser.
 

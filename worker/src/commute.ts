@@ -60,6 +60,7 @@ export type FetchJson = (path: string, params: Record<string, string>) => Promis
 
 export interface CommuteDeps {
   fetchJson: FetchJson;
+  scope?: string;
   cacheGet(key: string): Promise<Record<string, unknown> | null>;
   cachePut(key: string, value: Record<string, unknown>): Promise<void>;
   pause?(ms: number): Promise<void>;
@@ -326,10 +327,12 @@ const unanswered = (error: TransitError): TransitError => {
   return new TransitError(`no transit provider could answer: ${reason}`);
 };
 
+const scoped = (deps: CommuteDeps): { scope: string }[] => (deps.scope === undefined ? [] : [{ scope: deps.scope }]);
+
 export async function commute(deps: CommuteDeps, origin: string, destination: string, time: string, timeIs: string,
   dates: string[], mode: Mode = "transit"): Promise<Record<string, unknown>> {
   const timed = mode === "transit" ? [time, timeIs, dates] : [];
-  const key = `commute.${await sha256Hex(JSON.stringify([CACHE_VERSION, PROVIDER.url, mode, origin, destination, ...timed]))}`;
+  const key = `commute.${await sha256Hex(JSON.stringify([CACHE_VERSION, PROVIDER.url, ...scoped(deps), mode, origin, destination, ...timed]))}`;
   const cached = await deps.cacheGet(key).catch(() => null);
   if (cached) return { ...cached, cached: true };
   let result: Record<string, unknown>;
@@ -416,7 +419,7 @@ export async function commuteMany(deps: CommuteDeps, origins: string[], destinat
   const shared: CommuteDeps = { ...deps, fetchJson: sharedLookups(deps.fetchJson) };
   const frame = { mode, time: time.slice(0, 5), time_is: timeIs, date, source: PROVIDER.name, attribution: ATTRIBUTION };
   if (mode !== "transit") {
-    const key = `commute.many.${await sha256Hex(JSON.stringify([CACHE_VERSION, PROVIDER.url, mode, wanted, destination]))}`;
+    const key = `commute.many.${await sha256Hex(JSON.stringify([CACHE_VERSION, PROVIDER.url, ...scoped(deps), mode, wanted, destination]))}`;
     const cached = await deps.cacheGet(key).catch(() => null);
     if (cached) return { ...cached, ...frame, results: (cached.results as ManyRow[]).map((row) => ({ ...row, cached: true })) };
     let answer: { destination: Place; results: ManyRow[] };

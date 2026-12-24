@@ -33,8 +33,8 @@ export const ListingCard = z.looseObject({
   provider: z.string().default("").describe(`Name of the advertiser as printed on the card. ${UNTRUSTED_TEXT}`),
   online_viewing: nullable(z.boolean()),
   contact: nullable(ContactAccess).describe("ImmoScout24 only. plus_only: the advertiser asks the contacter to hold a MieterPlus membership; contact_listing still tries it and ImmoScout24 rejects the send when the account is not eligible. Null when the card does not say; get_listing tells."),
-  is_new: z.boolean().describe("True when no earlier search with this access key returned this ad."),
-  status: nullable(TrackedStatus).describe("Status recorded earlier with set_listing_status."),
+  is_new: z.boolean().describe("Deprecated: keep your own record of the ads you have seen. True when no earlier search with this access key returned this ad; every agent and device that uses the same key shares it."),
+  status: nullable(TrackedStatus).describe("Deprecated: keep your own record of each ad's outcome. Status recorded earlier with set_listing_status."),
 });
 
 export const SiteReport = z.looseObject({
@@ -50,7 +50,7 @@ export const SiteReport = z.looseObject({
 
 export const SearchResult = z.looseObject({
   listings: z.array(ListingCard),
-  excluded_count: int().describe("Cards dropped by only_new or exclude_keywords."),
+  excluded_count: int().describe("Cards dropped by exclude_ids, exclude_keywords or only_new."),
   sites: z.array(SiteReport),
 });
 
@@ -185,7 +185,10 @@ export const CityMatch = z.looseObject({
 
 export const CityResult = z.looseObject({ query: z.string(), matches: z.array(CityMatch) });
 
-export const StatusList = z.looseObject({ entries: z.array(TrackedStatus) });
+export const StatusList = z.looseObject({
+  entries: z.array(TrackedStatus),
+  total_tracked: int().describe("How many ads have a stored status for this access key, whatever the filter. An export is complete when entries has this many items without a filter."),
+});
 
 export const StatusChange = z.looseObject({
   site: SiteName,

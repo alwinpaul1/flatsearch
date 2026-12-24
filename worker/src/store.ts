@@ -72,6 +72,11 @@ export class Store {
     return row ? tracked(row) : null;
   }
 
+  async countStatus(): Promise<number> {
+    const row = await this.db.prepare("SELECT COUNT(*) AS n FROM ad_status WHERE owner = ?").bind(this.owner).first<{ n: number }>();
+    return Number(row?.n ?? 0);
+  }
+
   async allStatus(status: string | null = null): Promise<TrackedStatus[]> {
     const rows = await this.db.prepare("SELECT site, id, status, note, updated FROM ad_status WHERE owner = ? ORDER BY updated DESC LIMIT ?")
       .bind(this.owner, MAX_STATUSES).all<StatusRow>();
