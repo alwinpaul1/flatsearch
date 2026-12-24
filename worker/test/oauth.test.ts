@@ -346,7 +346,7 @@ test("a taken, revoked, reserved or empty name is refused and the invite use is 
   s.addKey("taken");
   s.addKey("former", "2026-02-01T00:00:00Z");
   const invite = s.addInvite();
-  for (const [name, status] of [["Taken", 409], ["former", 409], ["ALWIN", 409], ["!!!", 400]] as const) {
+  for (const [name, status] of [["Taken", 409], ["  TÄKEN ", 409], ["täken!", 409], ["former", 409], ["Förmer", 409], ["ALWIN", 409], ["!!!", 400]] as const) {
     const { answer } = await s.signIn(name, invite);
     expect(answer.status, name).toBe(status);
     expect(s.uses(invite)).toBe(0);
@@ -539,6 +539,11 @@ test("the admin script creates, lists and revokes invites the Worker accepts, an
   expect(s.store.raw.prepare("SELECT COUNT(*) AS n FROM oauth_tokens t JOIN api_keys k ON k.id = t.key_id WHERE k.label = 'anna'").get()).toEqual({ n: 0 });
   const key = run("add", "dora");
   expect((await s.mcp(key)).status).toBe(200);
+  expect(() => run("add", "anna")).toThrow();
+  expect(() => run("add", "erin", "--rotate")).toThrow();
+  const rotated = run("add", "anna", "--rotate");
+  expect((await s.mcp(rotated)).status).toBe(200);
+  expect(s.store.raw.prepare("SELECT COUNT(*) AS n FROM api_keys WHERE label = 'anna'").get()).toEqual({ n: 2 });
 }, 60_000);
 
 test("with account storage configured, the client gets its code at once and the site steps run beside it for the new label", async () => {

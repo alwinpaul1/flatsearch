@@ -15,12 +15,13 @@ const VALUE_FLAGS = ["--uses", "--expires", "--label"];
 const DEFAULT_USES = 1;
 const DEFAULT_EXPIRES_DAYS = 7;
 const USAGE = [
-  "usage: npm run keys -- add <label> | revoke <label> | list",
+  "usage: npm run keys -- add <label> [--rotate] | revoke <label> | list",
   "       npm run keys -- invite create [--uses N] [--expires DAYS] [--label <existing label>]",
   "       npm run keys -- invite list | invite revoke <id>",
   `  --uses N        sign-ins the code allows, 0 for no limit (default ${DEFAULT_USES})`,
   `  --expires DAYS  days until the code expires, 0 for never (default ${DEFAULT_EXPIRES_DAYS})`,
   "  --label L       the code signs in to the existing key label L instead of creating a new one",
+  "  --rotate        give a revoked label a new key; it keeps that label's statuses and site sessions, so use it only for the same person",
   "  append --local for the wrangler dev database",
 ].join("\n");
 
@@ -36,6 +37,10 @@ const words = [];
 for (let at = 0; at < args.length; at++) {
   const arg = args[at];
   if (arg === "--local") continue;
+  if (arg === "--rotate") {
+    flags.rotate = true;
+    continue;
+  }
   if (VALUE_FLAGS.includes(arg)) flags[arg.slice(2)] = args[++at] ?? "";
   else if (arg.startsWith("--")) fail(USAGE);
   else words.push(arg);
@@ -113,6 +118,11 @@ if (command === "add") {
   if (sql(`SELECT 1 FROM api_keys WHERE label = '${name}' AND revoked IS NULL`).results.length) {
     fail(`an active key labelled '${name}' exists; revoke it first`);
   }
+  const used = sql(`SELECT 1 FROM api_keys WHERE label = '${name}'`).results.length > 0;
+  if (used && !flags.rotate) {
+    fail(`the label '${name}' was used before and still holds that person's statuses and site sessions; pass --rotate only to give the same person a new key, or choose another label`);
+  }
+  if (!used && flags.rotate) fail(`no earlier key labelled '${name}' to rotate`);
   const key = `fsk_${randomBytes(32).toString("base64url")}`;
   const salt = randomBytes(16).toString("hex");
   const hash = createHash("sha256").update(Buffer.from(salt, "hex")).update(key).digest("hex");

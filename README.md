@@ -52,7 +52,7 @@ The plain address `https://flatsearch.alwinpaul.me/mcp` also works. The sign-in 
 2. The next pages connect your accounts. Press Sign in in a secure browser window, and Kleinanzeigen, WG-Gesucht and ImmoScout24 open as tabs, each on its own sign-in page. Sign in on each one, with Google if you use it, and press Done. On the ImmoScout24 tab the window then asks ImmoScout24 for its app sign-in, which is what allows first messages; if the window asks, press Continue with Google or Continue with Apple, whichever you use for ImmoScout24, or use your email and password, or press Skip. Press Skip for now to connect a site later with `account_login`.
 3. The browser returns you to your client.
 
-Each person has their own label. Saved statuses, seen ads and site sessions belong to that label, and nobody else can read them.
+Each person has their own label. Saved statuses, seen ads and site sessions belong to that label, and nobody else can read them. Every agent or device that uses the same key or label shares them, so an agent should keep its own memory of the ads it has seen (see `exclude_ids` below).
 
 The owner can connect with a personal `fsk_` key instead. Friends do not need a key.
 
@@ -67,9 +67,9 @@ The owner can connect with a personal `fsk_` key instead. Friends do not need a 
 | `find_kleinanzeigen_location` | Returns Kleinanzeigen location ids for a place name or postcode |
 | `find_wggesucht_location` | Returns WG-Gesucht city ids for a city name, with state and country |
 | `find_immoscout_location` | Returns ImmoScout24 geocodes for a city, district or postcode |
-| `set_listing_status` | Saves a label and a note for an ad |
-| `clear_listing_status` | Deletes that label |
-| `list_listing_statuses` | Lists every ad that has a label |
+| `set_listing_status` | Deprecated. Saves a label and a note for an ad |
+| `clear_listing_status` | Deprecated. Deletes that label |
+| `list_listing_statuses` | Deprecated. Lists every ad that has a label, with `total_tracked` for an export check |
 | `account_status` | Shows which sites have a stored session and what each one can do |
 | `account_login` | Returns a single-use link to the page that connects one site |
 | `account_logout` | Deletes the stored session of one site |
@@ -99,12 +99,15 @@ The tool searches each site whose location you give. Every filter is optional.
 | `seller_type` (`any`, `private`, `commercial`) | `any` | yes | ignored | ignored |
 | `sort` (`newest`, `price_asc`) | `newest` | yes | yes | yes |
 | `pages` (1 to 5) | 1 | yes | yes | yes |
-| `only_new` | `false` | yes | yes | yes |
+| `only_new` (deprecated) | `false` | yes | yes | yes |
+| `exclude_ids` (up to 1,000 `{site, id}`) | none | yes | yes | yes |
 | `exclude_keywords` | none | title | title and advertiser | title and advertiser |
 
 The result holds `listings`, `excluded_count` and one report per site in `sites`. A report's `notes` name the filters that site could not apply. When a site fails, its report carries `error_kind` (`captcha`, `blocked` or `error`), and the cards from the other sites still come back. The call fails only when every site fails.
 
-Each card has `is_new`, which is true when no earlier search with the same key returned the ad.
+`exclude_ids` leaves out the ads an agent already knows from its own memory. Each entry is a site and the ad number of a card, 6 to 12 digits. The list is used for that one call and is never stored or logged.
+
+Each card has `is_new`, which is true when no earlier search with the same key returned the ad. `is_new`, `only_new` and the status tools are deprecated: they keep working, but the record is shared by everyone who uses the key, and it holds at most 1,000 statuses per key. To move to an agent's own memory, call `list_listing_statuses` without a filter and keep the entries; the export is complete when `entries` has `total_tracked` items. Nothing stored is deleted by this.
 
 An ImmoScout24 card with `contact: "plus_only"` belongs to an advertiser who accepts messages only from paying MieterPlus members. `contact_listing` still tries it, and ImmoScout24 refuses the send when the account is not a member.
 
@@ -311,10 +314,13 @@ Set the action to Block. A request with a malformed key then gets Cloudflare's 4
 Run these in `worker/`, logged in to the same Cloudflare account.
 
 ```sh
-npm run keys -- add <label>         # prints the key once
+npm run keys -- add <label>         # prints the key once; refuses a label that was ever used
+npm run keys -- add <label> --rotate  # a new key for a revoked label, for the same person only
 npm run keys -- list
 npm run keys -- revoke <label>
 ```
+
+A label owns its statuses, seen ads and site sessions, and revoking its key deletes none of them. So `add` refuses a label that was used before, and `--rotate` gives the same person a new key for their old label. A revoked label's setup links and sign-in tickets stop working, and its keepalive stops refreshing its site sessions.
 
 A key is 32 random bytes with the prefix `fsk_`. D1 stores only a salted SHA-256 hash, and the Worker compares hashes in constant time. A change applies from the next request. Logs show the label and never the key.
 

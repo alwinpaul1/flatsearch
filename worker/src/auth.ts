@@ -48,3 +48,8 @@ export async function verify(db: D1Database, header: string | null): Promise<str
   const rows = await db.prepare("SELECT label, salt, sha256 FROM api_keys WHERE revoked IS NULL").all<KeyEntry>();
   return matchKey(rows.results, key);
 }
+
+export async function labelActive(db: D1Database, label: string): Promise<boolean> {
+  if (!LABEL_PATTERN.test(label)) return false;
+  return (await db.prepare("SELECT 1 AS active FROM api_keys WHERE label = ? AND revoked IS NULL").bind(label).first()) !== null;
+}

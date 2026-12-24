@@ -3,7 +3,7 @@ import { DurableObject } from "cloudflare:workers";
 
 import manifest from "../package.json";
 import { AccountService, type LoginRedeemed, type LoginResult } from "./accounts";
-import { LABEL_PATTERN, verify } from "./auth";
+import { LABEL_PATTERN, labelActive, verify } from "./auth";
 import { bodyProblem, boundedBody, SECURITY_HEADERS } from "./guard";
 import { accessToken, authorize, AUTHORIZE_PATH, FINISH_PREFIX, isResourcePath, join, JOIN_PREFIX, MAX_OAUTH_BODY_BYTES, oauthRoute, resourceMetadataUrl, verifyAccess, type OAuthContext } from "./oauth";
 import * as immoscout from "./immoscout";
@@ -54,6 +54,18 @@ export class FlatsearchSession extends DurableObject<Env> {
     });
   }
 
+  private async ownedBy(owner: string): Promise<boolean> {
+    if (!LABEL_PATTERN.test(owner)) return false;
+    const stored = await this.ctx.storage.get<string>(OWNER_KEY);
+    if (stored === owner) return true;
+    if (stored === undefined) {
+      await this.ctx.storage.put(OWNER_KEY, owner);
+      return true;
+    }
+    console.error("session refused a request for another key label");
+    return false;
+  }
+
   private async armKeepAlive(owner: string): Promise<void> {
     if ((await this.ctx.storage.get(OWNER_KEY)) !== owner) await this.ctx.storage.put(OWNER_KEY, owner);
     const stored = await this.ctx.storage.list({ prefix: "vault:", limit: 1 });
@@ -63,23 +75,27 @@ export class FlatsearchSession extends DurableObject<Env> {
   override async alarm(): Promise<void> {
     const owner = await this.ctx.storage.get<string>(OWNER_KEY);
     if (!owner || !LABEL_PATTERN.test(owner)) return;
+    if (!(await labelActive(this.env.DB, owner))) {
+      console.log(`keepalive key=${owner} stopped: no active key`);
+      return;
+    }
     const results = await this.accounts(owner).keepAlive();
     console.log(`keepalive key=${owner} ${Object.entries(results).map(([site, result]) => `${site}=${result}`).join(" ") || "no sessions"}`);
     if (Object.values(results).some((result) => result !== "ended")) await this.ctx.storage.setAlarm(Date.now() + KEEPALIVE_MS);
   }
 
   async onboarding(owner: string): Promise<string | null> {
-    if (!LABEL_PATTERN.test(owner)) return null;
+    if (!(await this.ownedBy(owner))) return null;
     return this.accounts(owner).onboarding();
   }
 
   async loginRedeem(owner: string, ticketHash: string): Promise<LoginRedeemed | null> {
-    if (!LABEL_PATTERN.test(owner)) return null;
+    if (!(await this.ownedBy(owner))) return null;
     return this.accounts(owner).redeemLogin(ticketHash);
   }
 
   async loginResult(owner: string, ticketHash: string, site: LoginSite, cookies: unknown[], userAgent: unknown, app?: AppCallback): Promise<LoginResult | null> {
-    if (!LABEL_PATTERN.test(owner)) return null;
+    if (!(await this.ownedBy(owner))) return null;
     const result = await this.accounts(owner).completeLogin(ticketHash, site, cookies, userAgent, app);
     if (result?.ok) await this.armKeepAlive(owner);
     return result;
@@ -88,7 +104,7 @@ export class FlatsearchSession extends DurableObject<Env> {
   override async fetch(request: Request): Promise<Response> {
     try {
       const owner = request.headers.get(OWNER_HEADER) ?? "";
-      if (!LABEL_PATTERN.test(owner)) return reply(500, "internal error");
+      if (!(await this.ownedBy(owner))) return reply(500, "internal error");
       const path = new URL(request.url).pathname;
       if (path.startsWith(ACCOUNT_PREFIX)) {
         const page = await this.accounts(owner).setupPage(request, path.slice(ACCOUNT_PREFIX.length));
@@ -116,7 +132,7 @@ async function setupRoute(request: Request, env: Env, url: URL, guard: FailedAut
   if (url.pathname === DONE_PATH) return request.method === "GET" ? donePage() : reply(405, "method not allowed", { Allow: "GET" });
   const token = url.pathname.slice(ACCOUNT_PREFIX.length);
   const label = TOKEN_PATTERN.test(token) ? await lookupLabel(d1LinkIndex(env.DB), token) : null;
-  if (label === null || !LABEL_PATTERN.test(label)) return reply(404, "not found");
+  if (label === null || !LABEL_PATTERN.test(label) || !(await labelActive(env.DB, label))) return reply(404, "not found");
   const headers = new Headers({ [OWNER_HEADER]: label });
   const type = request.headers.get("Content-Type");
   if (type) headers.set("Content-Type", type);
@@ -152,7 +168,7 @@ async function brokerRoute(request: Request, env: Env, url: URL, guard: FailedAu
   if (!message) return refuse(401, "unauthorized");
   const hash = await hashToken(message.ticket);
   const label = await ticketLabel(d1LinkIndex(env.DB), hash);
-  if (label === null || !LABEL_PATTERN.test(label) || label === BROKER_LABEL) return reply(404, "unknown ticket");
+  if (label === null || !LABEL_PATTERN.test(label) || label === BROKER_LABEL || !(await labelActive(env.DB, label))) return reply(404, "unknown ticket");
   const session = env.SESSIONS.get(env.SESSIONS.idFromName(label)) as unknown as LoginSession;
   if (url.pathname === REDEEM_PATH) {
     if (message.site !== null) return reply(400, "unexpected site");
