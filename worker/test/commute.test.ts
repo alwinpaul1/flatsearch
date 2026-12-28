@@ -207,7 +207,7 @@ test("a failing cache never fails the commute", async () => {
 });
 
 const STADTHALLE = "51.761242,14.329633";
-const HOME = "51.759322,14.3298204";
+const STATION = "51.75047,14.327465";
 
 function street(route: (path: string, params: Record<string, string>) => unknown = () => null) {
   const calls: { path: string; params: Record<string, string> }[] = [];
@@ -260,57 +260,57 @@ test("an encoded path is measured along its points and a broken one is refused",
 
 test("walk mode asks for the routed walk only and reports minutes and metres", async () => {
   const { deps, calls } = street();
-  const result: any = await commute.commute(deps, HOME, STADTHALLE, "08:00", "departure", ["2026-12-02", "2026-12-03"], "walk");
+  const result: any = await commute.commute(deps, STATION, STADTHALLE, "08:00", "departure", ["2026-12-02", "2026-12-03"], "walk");
   expect(calls).toHaveLength(1);
   expect(calls[0].path).toBe("/api/v5/plan");
   expect(calls[0].params).toMatchObject({ transitModes: "", directModes: "WALK", maxDirectTime: "7200", detailedLegs: "false" });
   expect(result.days).toHaveLength(1);
   const journey = result.days[0].journey;
-  expect([result.mode, journey.kind, journey.minutes, journey.distance_km, journey.walking_m]).toEqual(["walk", "walk", 5, 0.33, 329]);
-  expect(journey.legs).toEqual(["walk 329 m"]);
-  expect([result.fastest_minutes, result.distance_km]).toEqual([5, 0.33]);
+  expect([result.mode, journey.kind, journey.minutes, journey.distance_km, journey.walking_m]).toEqual(["walk", "walk", 20, 1.43, 1429]);
+  expect(journey.legs).toEqual(["walk 1429 m"]);
+  expect([result.fastest_minutes, result.distance_km]).toEqual([20, 1.43]);
 });
 
 test("bike mode asks for the routed ride and counts no walking", async () => {
   const { deps, calls } = street();
-  const result: any = await commute.commute(deps, HOME, STADTHALLE, "08:00", "departure", ["2026-12-02"], "bike");
+  const result: any = await commute.commute(deps, STATION, STADTHALLE, "08:00", "departure", ["2026-12-02"], "bike");
   expect(calls[0].params.directModes).toBe("BIKE");
   const journey = result.days[0].journey;
-  expect([journey.kind, journey.minutes, journey.distance_km, journey.walking_m, journey.transfers]).toEqual(["bike", 2, 0.33, 0, 0]);
-  expect(journey.legs).toEqual(["bike 329 m"]);
+  expect([journey.kind, journey.minutes, journey.distance_km, journey.walking_m, journey.transfers]).toEqual(["bike", 8, 1.9, 0, 0]);
+  expect(journey.legs).toEqual(["bike 1900 m"]);
 });
 
 test("a walk with no route says so", async () => {
   const { deps } = street((path) => (path === "/api/v5/plan" ? { direct: [], itineraries: [] } : null));
-  await expect(commute.commute(deps, HOME, STADTHALLE, "08:00", "departure", ["2026-12-02"], "walk"))
+  await expect(commute.commute(deps, STATION, STADTHALLE, "08:00", "departure", ["2026-12-02"], "walk"))
     .rejects.toThrow("no walking route found within 120 minutes");
 });
 
 test("each mode has its own cache entry and walk ignores the time", async () => {
   const { deps, calls, cache } = street();
-  const args: [string, string, string, string, string[]] = [HOME, STADTHALLE, "08:00", "departure", ["2026-12-02"]];
+  const args: [string, string, string, string, string[]] = [STATION, STADTHALLE, "08:00", "departure", ["2026-12-02"]];
   await commute.commute(deps, ...args, "transit");
   await commute.commute(deps, ...args, "walk");
   await commute.commute(deps, ...args, "bike");
   expect(cache.size).toBe(3);
-  const later: any = await commute.commute(deps, HOME, STADTHALLE, "19:30", "arrival", ["2026-12-09"], "walk");
+  const later: any = await commute.commute(deps, STATION, STADTHALLE, "19:30", "arrival", ["2026-12-09"], "walk");
   expect(later.cached).toBe(true);
   expect(calls).toHaveLength(3);
 });
 
 test("several origins on foot take one routing request and keep their order", async () => {
   const { deps, calls } = street();
-  const origins = [HOME, "51.7448,14.3212", "51.7702,14.3401"];
+  const origins = [STATION, "51.7448,14.3212", "51.7702,14.3401"];
   const result: any = await commute.commuteMany(deps, origins, STADTHALLE, "08:00", "departure", "2026-12-02", "walk");
   expect(calls.map((c) => c.path)).toEqual(["/api/v1/one-to-many"]);
   expect(calls[0].params).toEqual({
-    one: "51.761242;14.329633", many: "51.759322;14.3298204,51.7448;14.3212,51.7702;14.3401", mode: "WALK", max: "7200",
+    one: "51.761242;14.329633", many: "51.75047;14.327465,51.7448;14.3212,51.7702;14.3401", mode: "WALK", max: "7200",
     maxMatchingDistance: "250", arriveBy: "true", withDistance: "true",
   });
   expect(result.results.map((r: any) => [r.origin, r.kind, r.minutes, r.distance_km, r.walking_m, r.error])).toEqual([
-    [HOME, "walk", 5, 0.33, 330, null], ["51.7448,14.3212", "walk", 34, 2.44, 2442, null], ["51.7702,14.3401", "walk", 21, 1.45, 1450, null],
+    [STATION, "walk", 20, 1.43, 1430, null], ["51.7448,14.3212", "walk", 34, 2.44, 2442, null], ["51.7702,14.3401", "walk", 21, 1.45, 1450, null],
   ]);
-  expect(result.results[0].legs).toEqual(["walk 330 m"]);
+  expect(result.results[0].legs).toEqual(["walk 1430 m"]);
   expect(CommuteManyResult.parse(result).results).toHaveLength(3);
   const again: any = await commute.commuteMany(deps, origins, STADTHALLE, "09:00", "arrival", "2026-12-05", "walk");
   expect(again.results.every((r: any) => r.cached)).toBe(true);
@@ -320,15 +320,15 @@ test("several origins on foot take one routing request and keep their order", as
 test("an origin that cannot be found or routed carries an error and the others are answered", async () => {
   const { deps, calls, cache } = street((path, params) => {
     if (path === "/api/v1/geocode") return params.text === "Nirgendwo 1" ? [] : fixture("motis_geocode.json");
-    if (path === "/api/v1/one-to-many") return [{ duration: 290, distance: 330.2 }, {}];
+    if (path === "/api/v1/one-to-many") return [{ duration: 1185, distance: 1430.4 }, {}];
     return null;
   });
-  const result: any = await commute.commuteMany(deps, [HOME, "Nirgendwo 1", "51.9,14.9"], "Stadthalle Cottbus", "08:00", "departure", "2026-12-02", "bike");
+  const result: any = await commute.commuteMany(deps, [STATION, "Nirgendwo 1", "51.9,14.9"], "Stadthalle Cottbus", "08:00", "departure", "2026-12-02", "bike");
   expect(result.results.map((r: any) => [r.minutes, r.error])).toEqual([
-    [5, null], [null, "no place found for 'Nirgendwo 1'"], [null, "no cycling route found within 120 minutes"],
+    [20, null], [null, "no place found for 'Nirgendwo 1'"], [null, "no cycling route found within 120 minutes"],
   ]);
   expect(result.results[0].walking_m).toBe(0);
-  expect(calls.filter((c) => c.path === "/api/v1/one-to-many")[0].params.many).toBe("51.759322;14.3298204,51.9;14.9");
+  expect(calls.filter((c) => c.path === "/api/v1/one-to-many")[0].params.many).toBe("51.75047;14.327465,51.9;14.9");
   expect(cache.size).toBe(0);
 });
 
@@ -353,7 +353,7 @@ test("a failed street routing request fails the whole multi-origin call with the
     if (path === "/api/v1/one-to-many") throw new commute.TransitError("transitous: HTTP 500");
     return null;
   });
-  await expect(commute.commuteMany(deps, [HOME], STADTHALLE, "08:00", "departure", "2026-12-02", "walk")).rejects.toThrow("transitous: HTTP 500");
+  await expect(commute.commuteMany(deps, [STATION], STADTHALLE, "08:00", "departure", "2026-12-02", "walk")).rejects.toThrow("transitous: HTTP 500");
   await expect(commute.commuteMany(deps, [" "], STADTHALLE, "08:00", "departure", "2026-12-02", "walk")).rejects.toThrow("at least one origin");
 });
 
@@ -366,6 +366,6 @@ test("the guidance tells agents to route every distance instead of estimating it
 
 test("a transit search that is faster on foot answers with the same minutes as walk mode", async () => {
   const { deps } = street((path, params) => (path === "/api/v5/plan" && !params.directModes ? fixture("motis_plan_walk.json") : null));
-  const result: any = await commute.commute(deps, HOME, STADTHALLE, "08:00", "departure", ["2026-12-02"]);
-  expect([result.mode, result.days[0].journey.kind, result.fastest_minutes, result.distance_km]).toEqual(["transit", "walk", 5, 0.33]);
+  const result: any = await commute.commute(deps, STATION, STADTHALLE, "08:00", "departure", ["2026-12-02"]);
+  expect([result.mode, result.days[0].journey.kind, result.fastest_minutes, result.distance_km]).toEqual(["transit", "walk", 20, 1.43]);
 });
