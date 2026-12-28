@@ -87,6 +87,7 @@ struct Guest<'a> {
     height: u32,
     secrets: Option<(&'a str, &'a str)>,
     host_ip: Option<Ipv4Addr>,
+    tailnet_ip: Option<Ipv4Addr>,
 }
 
 fn parse(line: &str) -> Option<Request> {
@@ -320,6 +321,9 @@ fn guest_settings(index: usize, mode: Mode, guest: &Guest) -> Vec<u8> {
     if let Some(ip) = guest.host_ip {
         text.push_str(&format!("FSB_HOST_IP={ip}\n"));
     }
+    if let Some(ip) = guest.tailnet_ip {
+        text.push_str(&format!("FSB_TAILNET_IP={ip}\n"));
+    }
     let mut bytes = text.into_bytes();
     bytes.resize(CONF_BYTES, 0);
     bytes
@@ -438,7 +442,7 @@ fn refused(reason: &str) -> CtlReply {
 }
 
 fn start(id: &str, mode: Mode, width: u32, height: u32, secrets: Option<(&str, &str)>) -> CtlReply {
-    match launch(id, mode, &Guest { width, height, secrets, host_ip: None }) {
+    match launch(id, mode, &Guest { width, height, secrets, host_ip: None, tailnet_ip: None }) {
         Ok(index) => CtlReply { ok: true, ip: Some(address(index).to_string()), ..CtlReply::default() },
         Err(reason) => refused(reason),
     }
@@ -601,9 +605,10 @@ fn verify(spare: bool) -> bool {
     const ALNUM: &[u8] = b"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789ab";
     let (Some(id), Some(token), Some(password)) = (random_text(16, HEX), random_text(32, ALNUM), random_text(8, ALNUM)) else { return false };
     let host_ip = std::env::var("FSB_HOST_IP").ok().and_then(|text| text.parse().ok());
+    let tailnet_ip = std::env::var("FSB_TAILNET_IP").ok().and_then(|text| text.parse().ok());
     let began = Instant::now();
     let secrets = (!spare).then_some((token.as_str(), password.as_str()));
-    let index = match launch(&id, Mode::Verify, &Guest { width: 1280, height: 800, secrets, host_ip }) {
+    let index = match launch(&id, Mode::Verify, &Guest { width: 1280, height: 800, secrets, host_ip, tailnet_ip }) {
         Ok(index) => index,
         Err(reason) => {
             println!("FAIL the check microVM did not start: {reason}");
@@ -699,7 +704,7 @@ mod tests {
     const OTHER: &str = "fedcba9876543210";
 
     fn guest<'a>() -> Guest<'a> {
-        Guest { width: 1280, height: 800, secrets: Some(("tttttttttttttttttttttttttttttttt", "Ab3dEf9h")), host_ip: None }
+        Guest { width: 1280, height: 800, secrets: Some(("tttttttttttttttttttttttttttttttt", "Ab3dEf9h")), host_ip: None, tailnet_ip: None }
     }
 
     #[test]
@@ -729,7 +734,7 @@ mod tests {
     fn every_trace_of_a_microvm_counts_as_one() {
         let records = vec![format!("vm-{ID}.env"), format!("vm-{ID}.log"), "lock".to_string(), "vm-nothex.env".to_string()];
         let jails = vec![OTHER.to_string(), "..".to_string()];
-        let spaces = vec![format!("fsb-{ID}"), "walletify".to_string()];
+        let spaces = vec![format!("fsb-{ID}"), "otherapp".to_string()];
         let units = "fsb-vm@aaaaaaaaaaaaaaaa.service loaded failed failed flatsearch\nfsb-vm@../x.service loaded\nfsb-spare@bbbbbbbbbbbbbbbb.service loaded active running\nfsb-cap-cccccccccccccccc.timer loaded";
         assert_eq!(traces(&records, &jails, &spaces, units), vec![ID.to_string(), "aaaaaaaaaaaaaaaa".to_string(), "bbbbbbbbbbbbbbbb".to_string(), OTHER.to_string()]);
         assert!(traces(&[], &[], &[], "").is_empty());
@@ -791,9 +796,9 @@ mod tests {
         assert_eq!(bytes.len(), CONF_BYTES);
         let text = String::from_utf8(bytes.into_iter().filter(|byte| *byte != 0).collect()).unwrap();
         assert!(text.contains("FSB_ADDRESS=172.31.250.101\n") && text.contains("FSB_PROXY=172.31.250.2:3128\n") && text.contains("FSB_MODE=session\n"));
-        assert!(!text.contains("FSB_HOST_IP"));
-        let probe = Guest { host_ip: Some(Ipv4Addr::new(203, 0, 113, 7)), ..guest() };
-        assert!(String::from_utf8_lossy(&guest_settings(0, Mode::Verify, &probe)).contains("FSB_MODE=verify\nFSB_HOST_IP=203.0.113.7\n"));
+        assert!(!text.contains("FSB_HOST_IP") && !text.contains("FSB_TAILNET_IP"));
+        let probe = Guest { host_ip: Some(Ipv4Addr::new(203, 0, 113, 7)), tailnet_ip: Some(Ipv4Addr::new(100, 64, 0, 7)), ..guest() };
+        assert!(String::from_utf8_lossy(&guest_settings(0, Mode::Verify, &probe)).contains("FSB_MODE=verify\nFSB_HOST_IP=203.0.113.7\nFSB_TAILNET_IP=100.64.0.7\n"));
     }
 
     #[test]
