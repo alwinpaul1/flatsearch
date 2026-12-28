@@ -47,7 +47,7 @@ function setup(path?: string, secret: string | undefined = undefined) {
     storage: storageOf(label), index, label, secret, baseUrl: BASE, fetcher: scriptedFetch(() => ({ status: 500 })).fetcher,
   });
   const env = {
-    DB: store.db, ALLOWED_HOSTS: HOST, DIAGNOSTIC_KEYS: "alwin",
+    DB: store.db, ALLOWED_HOSTS: HOST, DIAGNOSTIC_KEYS: "ada",
     SESSIONS: {
       idFromName: (name: string) => name,
       get: (label: string) => ({
@@ -257,7 +257,7 @@ test("a broken authorization request gets an error page and is never redirected"
 
 test("a valid invite creates a label, and the token reaches that label's own session", async () => {
   const s = setup();
-  const ownerKey = s.addKey("alwin");
+  const ownerKey = s.addKey("ada");
   const invite = s.addInvite();
   const { answer, tokens } = await s.signIn("Jörg Müller", invite);
   expect(answer.status).toBe(303);
@@ -269,10 +269,10 @@ test("a valid invite creates a label, and the token reaches that label's own ses
   expect(tokens.expires_in).toBe(ACCESS_SECONDS);
   expect(tokens.access_token).toMatch(/^fso_[A-Za-z0-9_-]{43}$/);
   expect(tokens.refresh_token).toMatch(/^fsr_[A-Za-z0-9_-]{43}$/);
-  expect(s.labels()).toEqual(["alwin", "jorg-muller"]);
+  expect(s.labels()).toEqual(["ada", "jorg-muller"]);
   expect((await s.mcp(tokens.access_token)).status).toBe(200);
   expect((await s.mcp(ownerKey)).status).toBe(200);
-  expect(s.names).toEqual(["jorg-muller", "alwin"]);
+  expect(s.names).toEqual(["jorg-muller", "ada"]);
   expect(s.forwarded[0].headers.get("X-Flatsearch-Owner")).toBe("jorg-muller");
   expect(JSON.stringify([...s.forwarded[0].headers])).not.toContain(tokens.access_token);
   expect((await s.mcp(tokens.refresh_token)).status).toBe(401);
@@ -285,9 +285,9 @@ test("a valid invite creates a label, and the token reaches that label's own ses
 
 test("fsk_ keys keep working unchanged and are still checked without the OAuth tables", async () => {
   const s = setup();
-  const key = s.addKey("alwin");
+  const key = s.addKey("ada");
   expect((await s.mcp(key)).status).toBe(200);
-  expect(s.names).toEqual(["alwin"]);
+  expect(s.names).toEqual(["ada"]);
   const wrong = await s.mcp(newKey());
   expect(wrong.status).toBe(401);
   expect(wrong.headers.get("WWW-Authenticate")).not.toContain("invalid_token");
@@ -346,7 +346,7 @@ test("a taken, revoked, reserved or empty name is refused and the invite use is 
   s.addKey("taken");
   s.addKey("former", "2026-02-01T00:00:00Z");
   const invite = s.addInvite();
-  for (const [name, status] of [["Taken", 409], ["  TÄKEN ", 409], ["täken!", 409], ["former", 409], ["Förmer", 409], ["ALWIN", 409], ["!!!", 400]] as const) {
+  for (const [name, status] of [["Taken", 409], ["  TÄKEN ", 409], ["täken!", 409], ["former", 409], ["Förmer", 409], ["ADA", 409], ["!!!", 400]] as const) {
     const { answer } = await s.signIn(name, invite);
     expect(answer.status, name).toBe(status);
     expect(s.uses(invite)).toBe(0);
@@ -368,7 +368,7 @@ test("failed sign-ins feed the failed-auth throttle", async () => {
   const blocked = await s.submit(fields, "eve", invite);
   expect(blocked.status).toBe(429);
   expect(Number(blocked.headers.get("Retry-After"))).toBeGreaterThan(0);
-  expect((await s.mcp(s.addKey("alwin"))).status).toBe(429);
+  expect((await s.mcp(s.addKey("ada"))).status).toBe(429);
   expect(s.uses(invite)).toBe(0);
   expect((await s.follow(await s.submit(fields, "eve", invite, {}, "198.51.100.9"))).headers.get("Location")).toContain(REDIRECT);
   expect(logged.filter((line) => line.includes("blocked"))).toHaveLength(1);
@@ -475,14 +475,14 @@ test("a code issued before the label was revoked cannot be exchanged", async () 
 
 test("a label-bound invite signs in to the existing label, and never to a diagnostic label", async () => {
   const s = setup();
-  s.addKey("alwin");
+  s.addKey("ada");
   s.addKey("anna");
   const again = await s.signIn("whatever", s.addInvite({ label: "anna" }));
   expect(again.answer.status).toBe(303);
   await s.mcp(again.tokens.access_token);
   expect(s.names).toEqual(["anna"]);
-  expect(s.labels()).toEqual(["alwin", "anna"]);
-  const owner = s.addInvite({ label: "alwin" });
+  expect(s.labels()).toEqual(["ada", "anna"]);
+  const owner = s.addInvite({ label: "ada" });
   expect((await s.signIn("x", owner)).answer.status).toBe(403);
   expect(s.uses(owner)).toBe(0);
   const missing = s.addInvite({ label: "nobody" });
@@ -493,7 +493,7 @@ test("an OAuth token never authenticates a label listed in DIAGNOSTIC_KEYS", asy
   const s = setup();
   const { tokens } = await s.signIn("anna", s.addInvite());
   expect((await s.mcp(tokens.access_token)).status).toBe(200);
-  s.env.DIAGNOSTIC_KEYS = "alwin, anna";
+  s.env.DIAGNOSTIC_KEYS = "ada, anna";
   expect((await s.mcp(tokens.access_token)).status).toBe(401);
   expect(s.forwarded).toHaveLength(1);
 });

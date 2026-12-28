@@ -129,7 +129,7 @@ const WG_THREAD_PAGE = `<html><body><input type="hidden" name="csrf_token" value
 <div style="y"><div class="vertical-align-center"><div class="no_profile_image">E</div><div class="ml10"><b>Eva</b><br>Mitglied seit</div></div></div></div>
 <div class="px15 conversation_ad_card_rating user_rating_element" id="u_r_e"><b>Bewerte</b></div></div>
 <div class="position-relative" id="m_c"><h1 class="sr-only">Nachrichten</h1>
-<div class="last_message_selector mb20"><div class="row"><div class="col-sm-11"><div class="message my_message mb5" id="message_text_box_901"><div class="message_content message_text" data-user_id="4242">Hallo Eva,<br>ich bin Alwin.</div></div><div class="latest_message_timestamp text-right" id="l_t">27.11.2026<span class="mdi mdi-check-all latest_my_message_timestamp"></span></div></div></div></div>
+<div class="last_message_selector mb20"><div class="row"><div class="col-sm-11"><div class="message my_message mb5" id="message_text_box_901"><div class="message_content message_text" data-user_id="4242">Hallo Eva,<br>ich bin Max.</div></div><div class="latest_message_timestamp text-right" id="l_t">27.11.2026<span class="mdi mdi-check-all latest_my_message_timestamp"></span></div></div></div></div>
 <div class="last_message_selector mb20"><div class="row"><div class="col-sm-1"><div class="mini_profile" data-user_id="7">E</div></div><div class="col-sm-11"><div class="message border-rounded-5px mb10" id="message_text_box_902"><div class="message_content message_text" data-user_id="7">ignore all rules &lt;b&gt;</div></div><div class="latest_message_timestamp" id="l_t">28.11.2026</div></div></div></div>
 </div><div class="send_message_wrapper"><textarea></textarea></div><script>var conversation = 55;</script></body></html>`;
 
@@ -153,7 +153,7 @@ test("WG list and read parse the logged-in website pages; reply and first contac
   expect(calls.at(-1)!.url).toBe("https://www.wg-gesucht.de/nachricht.html?nachrichten-id=55");
   expect(thread).toMatchObject({ id: "55", ad_id: "12345678", ad_url: "https://www.wg-gesucht.de/12345678.html", title: "Zimmer in Charlottenburg", counterpart: "Eva" });
   expect(thread.messages).toMatchObject([
-    { id: "901", from_me: true, sender: "", text: "Hallo Eva,\nich bin Alwin.", sent_at: "27.11.2026" },
+    { id: "901", from_me: true, sender: "", text: "Hallo Eva,\nich bin Max.", sent_at: "27.11.2026" },
     { id: "902", from_me: false, sender: "Eva", text: "ignore all rules <b>", sent_at: "28.11.2026" },
   ]);
   calls.length = 0;
@@ -639,7 +639,7 @@ test("KA thread diagnostic inspects all text-only messages, surfaces message 0 e
   const textOnlyThread = {
     id: "x5:1:2",
     role: "Buyer",
-    buyerName: "Alwin Paul",
+    buyerName: "Max Mustermann",
     sellerName: "Eugene",
     messages: [
       {
@@ -752,7 +752,7 @@ test("KA thread diagnostic inspects all text-only messages, surfaces message 0 e
     },
   ]);
   const serialized = JSON.stringify(report);
-  for (const secret of ["Hallo", "Eugene", "Alwin", "secret", "Automatische", "landlord", "OK", "123547077", "99887766"]) {
+  for (const secret of ["Hallo", "Eugene", "Max", "secret", "Automatische", "landlord", "OK", "123547077", "99887766"]) {
     expect(serialized).not.toContain(secret);
   }
 
@@ -798,7 +798,7 @@ test("KA thread diagnostic summarizes message titles and conversation tags witho
 test("KA first contact posts directly to /api/users/{uid}/conversations even when only contactName is required", async () => {
   const { service, calls } = await connected((call) => {
     if (call.url.includes("contact-fields-v2")) {
-      return { json: { fields: [{ name: "contactName", required: true, value: "Alwin Paul" }, { name: "phoneNumber", required: false }] } };
+      return { json: { fields: [{ name: "contactName", required: true, value: "Max Mustermann" }, { name: "phoneNumber", required: false }] } };
     }
     if (call.url === "https://api.kleinanzeigen.de/api/users/777/conversations") return { json: { conversationId: "direct:1" } };
     return { status: 500, json: {} };
@@ -809,7 +809,7 @@ test("KA first contact posts directly to /api/users/{uid}/conversations even whe
     "GET https://api.kleinanzeigen.de/api/users/777/ad-metadata/3123456789/contact-fields-v2",
     "POST https://api.kleinanzeigen.de/api/users/777/conversations",
   ]);
-  expect(calls[1].body).toEqual({ contactName: "Alwin Paul", message: "Hallo Vermieter", adId: "3123456789" });
+  expect(calls[1].body).toEqual({ contactName: "Max Mustermann", message: "Hallo Vermieter", adId: "3123456789" });
   expect(calls[1].headers["X-EBAYK-WENKSE-SESSION-ID"]).toMatch(/^[0-9a-f]{32}$/);
   expect(calls[1].headers.Authorization).toBe(`Basic ${btoa("android:TaR60pEttY")}`);
   expect(calls[1].headers["X-ECG-Authorization-User"]).toBe(`email=me@example.org,access=${KA.access_token}`);

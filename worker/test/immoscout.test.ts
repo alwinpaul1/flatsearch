@@ -218,7 +218,7 @@ test("a first contact posts the expose contact body to the mobile API with the a
   }));
   const { fetcher, calls } = scriptedFetch((call) => {
     if (call.url.endsWith("/account/v2.0/user/me")) return { json: { ssoId: "sso-9", email: "me@example.com" } };
-    if (call.url.endsWith("/searcher/me/userprofile")) return { json: { personalInformation: { firstname: "Alwin", lastname: "Paul", salutation: "MALE" } } };
+    if (call.url.endsWith("/searcher/me/userprofile")) return { json: { personalInformation: { firstname: "Erika", lastname: "Mustermann", salutation: "MALE" } } };
     if (call.url.endsWith("/expose/170000001")) return { json: { header: { id: "170000001", realEstateType: "houserent" } } };
     return { status: 201, json: { confirmationScreen: "DEFAULT", id: "conv-1" } };
   });
@@ -232,7 +232,7 @@ test("a first contact posts the expose contact body to the mobile API with the a
   const body = post.body as any;
   expect(body).toMatchObject({ ssoId: "sso-9", realEstateType: "HouseRent", doNotSend: false, supportedScreens: ["recommendations", "saveSearch", "registration", "valuation", "tenantNetwork", "plus"], entitlements: [], isTenantNetworkListing: false });
   expect(body["expose.contactForm"]).toMatchObject({
-    firstname: "Alwin", lastname: "Paul", salutation: "MALE", emailAddress: "me@example.com",
+    firstname: "Erika", lastname: "Mustermann", salutation: "MALE", emailAddress: "me@example.com",
     message: "Guten Tag", privacyPolicyAccepted: true, sendProfile: false, phoneNumber: null, income: null,
   });
   expect(Object.keys(body["expose.contactForm"])).toHaveLength(42);
@@ -300,10 +300,10 @@ test("a first contact puts the address and phone from contact_fields on the form
   });
   const service = new AccountService({ storage, index: memoryIndex(), label: "me", secret: SECRET, fetcher, now: () => 1_800_000_000_000 });
   await service.contact("immoscout", "170000001", "Guten Tag", true, {
-    firstname: "A", lastname: "B", street: "Musterweg", house_number: "5a", postcode: "03046", city: "Cottbus", phone: "+49 1",
+    firstname: "A", lastname: "B", street: "Musterweg", house_number: "5a", postcode: "12345", city: "Musterstadt", phone: "+49 1",
   });
   const form = (calls.find((c) => c.method === "POST")!.body as any)["expose.contactForm"];
-  expect(form.address).toEqual({ street: "Musterweg", houseNumber: "5a", postcode: "03046", city: "Cottbus" });
+  expect(form.address).toEqual({ street: "Musterweg", houseNumber: "5a", postcode: "12345", city: "Musterstadt" });
   expect(form.phoneNumber).toBe("+49 1");
 });
 
