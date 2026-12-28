@@ -338,7 +338,7 @@ npm run keys -- invite revoke <id>
 
 Send the person the join link `https://<worker-host>/join/<code>`. The page shows the add steps for each client and gives them an address that carries the invite, so the sign-in page asks only for a name. The Worker uses up a code when it accepts the name. If the person closes the browser after that, create a new code with `--label <their label>`. `revoke <label>` also ends every token that label signed in with.
 
-The owner of this server creates join links from Telegram with the Hermes command `/invite_flatsearch [uses] [days]`.
+The owner of this server creates join links from Telegram with the bot command `/invite_flatsearch [uses] [days]`.
 
 ## Free plan limits
 

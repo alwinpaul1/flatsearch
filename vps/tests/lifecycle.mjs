@@ -11,7 +11,7 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const WebSocket = createRequire(join(ROOT, "worker", "package.json"))("ws");
 const WORKER = process.env.FLATSEARCH_URL ?? "https://flatsearch.alwinpaul.me";
 const VIEWER = process.env.FLATSEARCH_LOGIN_URL ?? "https://flatsearch-login.alwinpaul.me";
-const VPS = process.env.FLATSEARCH_VPS ?? "openclaw-vps";
+const VPS = process.env.FLATSEARCH_VPS ?? "";
 const KEY = process.env.FLATSEARCH_MCP_KEY ?? "";
 const SITES = ["kleinanzeigen", "wggesucht", "immoscout"];
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -1014,8 +1014,8 @@ const scenarios = {
 };
 
 const wanted = process.argv.slice(2);
-if (!KEY || !wanted.length) {
-  console.error(`usage: FLATSEARCH_MCP_KEY=... node lifecycle.mjs <${Object.keys(scenarios).join("|")}>...`);
+if (!KEY || !VPS || !wanted.length) {
+  console.error(`usage: FLATSEARCH_MCP_KEY=... FLATSEARCH_VPS=<ssh host> node lifecycle.mjs <${Object.keys(scenarios).join("|")}>...`);
   process.exit(2);
 }
 console.log(`idle before: ${JSON.stringify(measure())}`);

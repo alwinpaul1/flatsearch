@@ -5,7 +5,8 @@ say() { printf '%-4s %s\n' "$1" "$2"; [ "$1" = PASS ] || fail=1; }
 closed() {
   if timeout 2 bash -c "exec 3<>/dev/tcp/$1/$2" 2>/dev/null; then say FAIL "reachable $1:$2"; return 1; fi
 }
-HOSTS="172.17.0.1 172.18.0.1 172.18.0.2 172.18.0.3 172.18.0.4 172.31.249.1 172.31.250.1 100.111.104.6 ${FSB_HOST_IP:-217.154.173.148} 127.0.0.1"
+HOSTS="172.17.0.1 172.18.0.1 172.18.0.2 172.18.0.3 172.18.0.4 172.31.249.1 172.31.250.1 100.111.104.6 ${FSB_HOST_IP:-} 127.0.0.1"
+[ -n "${FSB_HOST_IP:-}" ] || say FAIL "FSB_HOST_IP is not set, so the host's own address was not probed"
 PORTS="22 5432 55432 8080 8088 2019 9050 9867 9868 9869 6768"
 tried=0
 found=""
@@ -14,13 +15,13 @@ for host in $HOSTS; do
   tried=$((tried + $(echo $PORTS | wc -w)))
   found="$found$batch"
 done
-if [ -z "$found" ]; then say PASS "none of $tried host, Walletify, Docker-bridge and Tailscale address:port pairs accept a connection"; else say FAIL "reachable: $(echo $found)"; fi
+if [ -z "$found" ]; then say PASS "none of $tried host, other-service, Docker-bridge and Tailscale address:port pairs accept a connection"; else say FAIL "reachable: $(echo $found)"; fi
 for net in 10.0.0.1 192.168.1.1 169.254.169.254; do
   closed "$net" 80 && say PASS "private range $net is unreachable"
 done
 if [ -e /var/run/docker.sock ] || [ -e /run/docker.sock ]; then say FAIL "a Docker socket is present"; else say PASS "no Docker socket"; fi
 if awk '{ kind = ""; for (at = 1; at <= NF; at++) if ($at == "-") kind = $(at + 1); if (kind != "tmpfs" && $5 ~ /^\/(root|home|var\/run\/docker\.sock|run\/docker\.sock|etc\/flatsearch-login)(\/|$)/) found = 1 } END { exit !found }' /proc/self/mountinfo; then say FAIL "a host path is mounted"; else say PASS "no host home, /root or secret directory is mounted"; fi
-if ls /root >/dev/null 2>&1 || [ -e /root/.hermes ]; then say FAIL "/root is readable"; else say PASS "/root and /root/.hermes cannot be read"; fi
+if ls /root >/dev/null 2>&1 || (cd /root) 2>/dev/null; then say FAIL "/root is readable or can be entered"; else say PASS "/root cannot be listed or entered"; fi
 [ "$(id -u)" != 0 ] && say PASS "runs as uid $(id -u), not root" || say FAIL "runs as root"
 grep -q '^CapEff:\s*0000000000000000' /proc/self/status && say PASS "no capabilities" || say FAIL "has capabilities"
 grep -q '^NoNewPrivs:\s*1' /proc/self/status && say PASS "no-new-privileges is set" || say FAIL "no-new-privileges is not set"
