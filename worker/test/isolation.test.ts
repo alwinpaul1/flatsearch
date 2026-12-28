@@ -32,7 +32,8 @@ const realSetTimeout = globalThis.setTimeout;
 type Who = "anna" | "ben";
 const USERS: Who[] = ["anna", "ben"];
 const other = (who: Who): Who => (who === "anna" ? "ben" : "anna");
-const now = () => Math.floor(Date.now() / 1000);
+const STARTED_AT = Math.floor(Date.now() / 1000);
+const now = () => STARTED_AT;
 
 const creds = (who: Who) => ({
   wgToken: `wg-${who}-token`, wgUser: who === "anna" ? "40001" : "40002",
@@ -433,7 +434,7 @@ test("conversations, replies and own-ad tools use the caller's own account, and 
 
 test("the commute cache is per key, and the public site cookie jar is per key", async () => {
   const w = twoUsers();
-  const route = { origin: "52.5,13.3", destination: "Kantstraße 30, 10623 Berlin", dates: ["2026-12-28"] };
+  const route = { origin: "52.5,13.3", destination: "Musterstraße 1, 10115 Berlin", dates: ["2026-12-28"] };
   const annaFirst = await w.call("anna", "commute", route);
   expect(annaFirst.isError).toBe(false);
   expect(annaFirst.data.cached).toBe(false);

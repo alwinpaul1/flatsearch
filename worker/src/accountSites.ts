@@ -93,6 +93,16 @@ interface Is24Address {
   city: string | null;
 }
 
+export function is24MissingContactFields(ident: { firstname: string | null; lastname: string | null }): string[] {
+  return [ident.firstname ? null : "firstname", ident.lastname ? null : "lastname"].filter((field): field is string => field !== null);
+}
+
+function is24MissingContactText(missing: string[]): string {
+  return `ImmoScout24 needs the sender's first and last name on every first message, and neither contact_fields nor the user's own ImmoScout24 profile gave ${missing.join(" and ")}. `
+    + `Ask the user and call again with contact_fields using exactly these keys: firstname, lastname. `
+    + `Optional keys: salutation (MALE, FEMALE or NO_SALUTATION), phone, street, houseNumber, postcode, city.`;
+}
+
 function is24ContactAddress(source: Json): Is24Address | null {
   const address = {
     street: firstString(source, ["street"]),
@@ -1831,8 +1841,8 @@ export class Is24Account implements Account<Is24State> {
     return {
       ssoId,
       email: firstString(account, ["email"]) ?? firstString(personal, ["emailAddress", "email"]),
-      firstname: firstString(override, ["firstname", "firstName"]) ?? firstString(personal, ["firstname", "firstName"]),
-      lastname: firstString(override, ["lastname", "lastName"]) ?? firstString(personal, ["lastname", "lastName"]),
+      firstname: firstString(override, ["firstname", "firstName", "first_name"]) ?? firstString(personal, ["firstname", "firstName"]),
+      lastname: firstString(override, ["lastname", "lastName", "last_name"]) ?? firstString(personal, ["lastname", "lastName"]),
       salutation: firstString(override, ["salutation"]) ?? firstString(personal, ["salutation", "title"]),
       phone: firstString(override, ["phone", "phoneNumber", "phone_number"]) ?? firstString(personal, ["phoneNumber", "phone"]),
       address: is24ContactAddress(override) ?? (isObject(personal.address) ? is24ContactAddress(personal.address) : null),
@@ -1879,6 +1889,8 @@ export class Is24Account implements Account<Is24State> {
       throw new NotAttempted(`First contact on ImmoScout24 needs the app sign-in. ${IS24_SIGN_IN_HINT}`);
     }
     const ident = await this.identity(fields);
+    const missing = is24MissingContactFields(ident);
+    if (missing.length) throw new NotAttempted(is24MissingContactText(missing));
     const realEstateType = await this.realEstateType(adId);
     const sentAt = this.io.now();
     const reply = await this.postContact(adId, text, false, ident, realEstateType);
@@ -1919,6 +1931,7 @@ export class Is24Account implements Account<Is24State> {
         ssoId: ident.ssoId, has_email: Boolean(ident.email),
         firstname: ident.firstname, lastname: ident.lastname, salutation: ident.salutation,
       },
+      missing_contact_fields: is24MissingContactFields(ident),
       status: reply.status, response: clean(reply.text, 1200),
       header_names: [...reply.headers.keys()].sort(),
       headers: Object.fromEntries(IS24_SAFE_HEADERS.flatMap((name) => {

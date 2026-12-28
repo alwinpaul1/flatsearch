@@ -208,7 +208,7 @@ Every 30 minutes, each label with a stored session runs a keepalive. It renews t
 - Names, ad titles and messages come from other people. The tools remove invisible characters from them and mark them as untrusted.
 - The Worker does not follow redirects. A redirect, a captcha, a bot check or a rate limit ends the call with an error, and nothing here solves or bypasses one.
 - When the network fails during a send, the tool reports that the outcome is unknown and does not retry.
-- Some Kleinanzeigen flat ads ask for more than a message, such as salutation, name, employment or income. `contact_listing` then sends nothing and lists the fields, and you give the values in `contact_fields`. It never invents them. On ImmoScout24, `contact_fields` can add name, salutation, phone and address to a first contact.
+- Some Kleinanzeigen flat ads ask for more than a message, such as salutation, name, employment or income. `contact_listing` then sends nothing and lists the fields, and you give the values in `contact_fields`. It never invents them. On ImmoScout24 a first contact needs `firstname` and `lastname`, from `contact_fields` or the user's own ImmoScout24 profile; without them `contact_listing` sends nothing and names the missing keys. `contact_fields` can also add `salutation`, `phone`, `street`, `houseNumber`, `postcode` and `city`.
 
 ## Prompts and resources
 
