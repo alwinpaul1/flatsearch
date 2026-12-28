@@ -2,7 +2,7 @@
 
 flatsearch is an MCP server for rental flats in Germany. It searches Kleinanzeigen, WG-Gesucht and ImmoScout24, reads single ads, computes public-transport commutes, and reads and sends messages on all three with the owner's own accounts. On ImmoScout24 it reads the inbox, replies in a conversation with the uploaded cookies, and starts a new conversation with the app token. The server holds no search criteria, so anyone can point their own accounts at it. Alwin's personal rules for budget, commute and lease live in Claude's memory, not in this file.
 
-The repo is private at github.com/alwinpaul1/flatsearch. The `main` branch holds all merged work, fast-forwarded from `feat/flatsearch-mcp` on 2026-12-01. Work on `feat/flatsearch-mcp` and fast-forward `main` when the owner asks.
+The repo is public at github.com/alwinpaul1/flatsearch. The `main` branch holds all merged work, fast-forwarded from `feat/flatsearch-mcp` on 2026-12-01. Work on `feat/flatsearch-mcp` and fast-forward `main` when the owner asks.
 
 ## Layout
 
@@ -198,7 +198,7 @@ Kleinanzeigen messaging uses two hosts, as the app does. The inbox, a thread and
 
 ## Cloudflare resources
 
-Everything runs on the personal Cloudflare account "Alwin.paulpv@gmail.com's Account".
+Everything runs on the owner's personal Cloudflare account, named after the owner's email address.
 
 - The Worker `flatsearch` uses the Durable Object `FlatsearchSession`, the KV namespace `flatsearch-cache` and the D1 database `flatsearch-db`. KV holds only caches (commute, location and slug answers), and every KV read and write is best-effort, so a used-up KV quota only turns caching off. The setup links and login tickets live in the D1 table `link_index` (migration 0004), because the free plan allows 1,000 KV writes a day and a day of sign-in tests used them up on 2026-12-08. Its static assets (`"assets": { "directory": "./web/join/dist" }` in `wrangler.jsonc`) hold only the join page bundle. Cloudflare answers `/join/assets/*` from them without running the Worker, with the headers in `worker/web/join/public/_headers`.
 - The zone `alwinpaul.me` moved to Cloudflare on 2026-11-27, and Namecheap is still the registrar. SSL mode is Full (strict), the minimum TLS version is 1.2, and Always Use HTTPS is on.
@@ -215,4 +215,4 @@ Write no comments, block comments or docstrings in new code. Tool directives suc
 
 Do not touch Walletify, clippy or the jobquest-watchdog Worker, which also run on the VPS. The sign-in browser must stay cut off from them: do not add a Docker socket, a host mount or a route to another network to any `fsb` container, and do not add a shared folder, a vsock, an API socket or a second network card to a microVM. Do not edit `/etc/docker/daemon.json`.
 
-Contact only first-preference flats, and only after checking the real commute to Kantstraße 30, Charlottenburg, and the all-in price. Skip any flat with a commute over 60 minutes.
+Contact only first-preference flats, and only after checking the real commute to the owner's office address (kept out of this repo, ask the owner), and the all-in price. Skip any flat with a commute over 60 minutes.
