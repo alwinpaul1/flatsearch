@@ -1,6 +1,7 @@
 #!/bin/sh
 LIB=/usr/local/lib/flatsearch-login
 HOST_IP=$(ip -4 route get 1.1.1.1 | sed -n 's/.* src \([0-9.]*\).*/\1/p')
+TAILNET_IP=$(tailscale ip -4 2>/dev/null | head -n 1)
 status=0
 inside() {
   printf '== %s\n' "$1"
@@ -8,11 +9,11 @@ inside() {
   "$@" || status=1
 }
 if timeout 2 bash -c "exec 3<>/dev/tcp/$HOST_IP/22" 2>/dev/null; then echo "control: from the host itself $HOST_IP:22 accepts a connection, so the probe can see open ports"; fi
-COMMON="--rm --read-only --cap-drop ALL --security-opt no-new-privileges --cgroup-parent=fsb.slice --pids-limit 256 --memory 64m -e FSB_HOST_IP=$HOST_IP"
+COMMON="--rm --read-only --cap-drop ALL --security-opt no-new-privileges --cgroup-parent=fsb.slice --pids-limit 256 --memory 64m -e FSB_HOST_IP=$HOST_IP -e FSB_TAILNET_IP=$TAILNET_IP"
 inside "broker context (networks fsb-edge + fsb-slots, uid 64100)" docker run $COMMON --user 64100:64100 --network name=fsb-edge --network name=fsb-slots fsb-probe edge
 inside "tunnel context (network fsb-edge, uid 65532)" docker run $COMMON --user 65532:65532 --network fsb-edge fsb-probe edge
-inside "browser microVM (its own guest kernel, jailed Firecracker, network fsb-slots; a fresh one is booted for this check)" env FSB_HOST_IP="$HOST_IP" "$LIB/fsb-ctl" verify
-inside "unclaimed warm spare (a fresh one is booted for this check, with no token and no VNC password)" env FSB_HOST_IP="$HOST_IP" "$LIB/fsb-ctl" verify spare
+inside "browser microVM (its own guest kernel, jailed Firecracker, network fsb-slots; a fresh one is booted for this check)" env FSB_HOST_IP="$HOST_IP" FSB_TAILNET_IP="$TAILNET_IP" "$LIB/fsb-ctl" verify
+inside "unclaimed warm spare (a fresh one is booted for this check, with no token and no VNC password)" env FSB_HOST_IP="$HOST_IP" FSB_TAILNET_IP="$TAILNET_IP" "$LIB/fsb-ctl" verify spare
 inside "the running warm spare" "$LIB/fsb-ctl" verify live
 printf '== container configuration\n'
 for name in fs-broker fs-tunnel; do

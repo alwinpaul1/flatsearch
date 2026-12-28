@@ -23,7 +23,7 @@ fi
 while IFS='=' read -r key value; do
   case "$value" in ''|*[!A-Za-z0-9.:]*) continue ;; esac
   case "$key" in
-    FSB_WIDTH|FSB_HEIGHT|FSB_TOKEN|FSB_VNC_PASSWORD|FSB_PROXY|FSB_ADDRESS|FSB_MODE|FSB_HOST_IP) export "$key=$value" ;;
+    FSB_WIDTH|FSB_HEIGHT|FSB_TOKEN|FSB_VNC_PASSWORD|FSB_PROXY|FSB_ADDRESS|FSB_MODE|FSB_HOST_IP|FSB_TAILNET_IP) export "$key=$value" ;;
   esac
 done <<CONF
 $(head -c 4096 /dev/vdb | tr -d '\000')

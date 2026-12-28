@@ -82,7 +82,7 @@ mod tests {
         for host in [
             "example.com", "evilkleinanzeigen.de", "kleinanzeigen.de.evil.com", "google.com", "mail.google.com", "drive.google.com",
             "google.de", "google.co.in", "mail.google.de", "accounts.google.fr", "accounts.google.co.in.evil.com",
-            "172.18.0.2", "127.0.0.1", "localhost", "walletify-db-1", "", ".kleinanzeigen.de", "kleinanzeigen.de.", "a b.kleinanzeigen.de",
+            "172.18.0.2", "127.0.0.1", "localhost", "otherapp-db-1", "", ".kleinanzeigen.de", "kleinanzeigen.de.", "a b.kleinanzeigen.de",
             "169.254.169.254", "[::1]", "metadata.google.internal",
         ] {
             assert!(!allow.allows(host), "{host}");
@@ -126,10 +126,10 @@ mod tests {
 
     #[test]
     fn only_public_ipv4_addresses_are_dialled() {
-        for ip in ["10.0.0.5", "172.18.0.2", "172.17.0.1", "192.168.1.1", "127.0.0.1", "169.254.169.254", "100.111.104.6", "0.0.0.0", "224.0.0.1", "255.255.255.255", "198.18.0.1", "::1", "2a00:1450::1"] {
+        for ip in ["10.0.0.5", "172.18.0.2", "172.17.0.1", "192.168.1.1", "127.0.0.1", "169.254.169.254", "100.100.100.100", "0.0.0.0", "224.0.0.1", "255.255.255.255", "198.18.0.1", "::1", "2a00:1450::1"] {
             assert!(public_address(ip.parse().unwrap()).is_none(), "{ip}");
         }
-        for ip in ["142.250.185.78", "217.154.173.148", "1.1.1.1", "100.63.0.1", "100.128.0.1", "172.32.0.1"] {
+        for ip in ["142.250.185.78", "9.9.9.9", "1.1.1.1", "100.63.0.1", "100.128.0.1", "172.32.0.1"] {
             assert!(public_address(ip.parse().unwrap()).is_some(), "{ip}");
         }
     }
