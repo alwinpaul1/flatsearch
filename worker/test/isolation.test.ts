@@ -32,7 +32,8 @@ const realSetTimeout = globalThis.setTimeout;
 type Who = "anna" | "ben";
 const USERS: Who[] = ["anna", "ben"];
 const other = (who: Who): Who => (who === "anna" ? "ben" : "anna");
-const now = () => Math.floor(Date.now() / 1000);
+const STARTED_AT = Math.floor(Date.now() / 1000);
+const now = () => STARTED_AT;
 
 const creds = (who: Who) => ({
   wgToken: `wg-${who}-token`, wgUser: who === "anna" ? "40001" : "40002",

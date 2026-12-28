@@ -36,7 +36,9 @@ export const accountInputs = {
     site: Site, ad: z.string().min(1).max(2048).describe("Ad URL or numeric ad id on the chosen site."), text: Text,
     confirm: z.boolean().default(false).describe("Must be true to send. Only set it after the user approved this exact text."),
     contact_fields: z.record(z.string().max(60), z.string().max(500)).nullish()
-      .describe("Extra fields the ad asks for, only values the user gave. Kleinanzeigen lists the required ones when they are missing."),
+      .describe("Extra fields the ad asks for, only values the user gave. Kleinanzeigen lists the required ones when they are missing. "
+        + "ImmoScout24 needs firstname and lastname on every first message unless the user's own ImmoScout24 profile has them, and sends nothing without them; "
+        + "it also takes salutation (MALE, FEMALE or NO_SALUTATION), phone, street, houseNumber, postcode and city. Use these exact keys."),
   }),
   edit: z.object({
     ad_id: z.string().min(1).max(2048).describe("Numeric id, or the URL, of one of the user's own Kleinanzeigen ads."),
@@ -307,9 +309,10 @@ export function registerAccountTools(server: McpServer, service: AccountService,
 
     server.registerTool("diagnostic_is24_contact", {
       title: "Owner diagnostic: ImmoScout24 first-contact dry run",
-      description: "Owner only. Posts a first-contact request for one ImmoScout24 ad with the stored app token and the doNotSend flag set, so the "
-        + "server validates the request without delivering anything, and reports the HTTP status, a trimmed response body and which identity "
-        + "fields were resolved. Delivers no message. "
+      description: "Owner only. Posts a first-contact request for one ImmoScout24 ad with the stored app token and the doNotSend flag set, so nothing is "
+        + "delivered, and reports the HTTP status, a trimmed response body and which identity "
+        + "fields were resolved, with missing_contact_fields listing the name fields a real send would refuse without. Delivers no message. "
+        + "ImmoScout24 answers every dry run with 500 \"Cannot read properties of undefined (reading 'toLowerCase')\", with or without a name, so that answer does not show whether a real send would pass. "
         + "For this probe only, contact_fields also takes realEstateType, user_agent, query, and JSON object strings body_patch, form_patch and headers "
         + "that change the dry-run request; doNotSend always stays set.",
       inputSchema: accountInputs.is24ContactProbe,

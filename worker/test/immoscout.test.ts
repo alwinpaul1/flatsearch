@@ -245,6 +245,8 @@ test("the contact request names the ad's type as the app does and falls back to 
   expect(is24RealEstateType(undefined)).toBe("ApartmentRent");
 });
 
+const NAMED = { firstname: "Erika", lastname: "Mustermann" };
+
 test("a first contact answered with an empty 200 is reported as outcome unknown, not as sent", async () => {
   const storage = memoryStorage();
   await storage.put("vault:immoscout", await seal(SECRET, "me", "immoscout", {
@@ -257,7 +259,7 @@ test("a first contact answered with an empty 200 is reported as outcome unknown,
     return { status: 200, text: "" };
   });
   const service = new AccountService({ storage, index: memoryIndex(), label: "me", secret: SECRET, fetcher, now: () => 1_800_000_000_000 });
-  await expect(service.contact("immoscout", "170000001", "Guten Tag", true, {})).rejects.toThrow(/Outcome unknown: immobilienscout24 answered without a contact confirmation/);
+  await expect(service.contact("immoscout", "170000001", "Guten Tag", true, NAMED)).rejects.toThrow(/Outcome unknown: immobilienscout24 answered without a contact confirmation/);
 });
 
 async function contactAfter500(inbox: unknown) {
@@ -277,12 +279,12 @@ async function contactAfter500(inbox: unknown) {
 
 test("a first contact answered with 500 counts as sent when the inbox shows the new conversation for that ad", async () => {
   const service = await contactAfter500({ conversations: [{ conversationId: "conv-7", referenceId: "170000001", lastUpdateDateTime: "2027-01-15T08:00:02.000Z" }] });
-  expect(await service.contact("immoscout", "170000001", "Guten Tag", true, {})).toMatchObject({ sent: true, conversation_id: "conv-7" });
+  expect(await service.contact("immoscout", "170000001", "Guten Tag", true, NAMED)).toMatchObject({ sent: true, conversation_id: "conv-7" });
 });
 
 test("a first contact answered with 500 stays outcome unknown when the inbox has no fresh conversation for that ad", async () => {
   const service = await contactAfter500({ conversations: [{ conversationId: "old", referenceId: "170000001", lastUpdateDateTime: "2026-11-01T08:00:00.000Z" }] });
-  await expect(service.contact("immoscout", "170000001", "Guten Tag", true, {})).rejects.toThrow(/Outcome unknown/);
+  await expect(service.contact("immoscout", "170000001", "Guten Tag", true, NAMED)).rejects.toThrow(/Outcome unknown/);
 });
 
 test("a first contact puts the address and phone from contact_fields on the form", async () => {
@@ -303,6 +305,67 @@ test("a first contact puts the address and phone from contact_fields on the form
   const form = (calls.find((c) => c.method === "POST")!.body as any)["expose.contactForm"];
   expect(form.address).toEqual({ street: "Musterweg", houseNumber: "5a", postcode: "03046", city: "Cottbus" });
   expect(form.phoneNumber).toBe("+49 1");
+});
+
+async function appSignedIn(label: string, profile: unknown) {
+  const storage = memoryStorage();
+  await storage.put(`vault:immoscout`, await seal(SECRET, label, "immoscout", {
+    cookies: "", sso_cookies: "", user_id: "",
+    access_token: `${label}-access`, refresh_token: `${label}-refresh`, expires_at: 1_900_000_000, saved_at: "2026-12-02T00:00:00.000Z",
+  }));
+  const { fetcher, calls } = scriptedFetch((call) => {
+    if (call.url.endsWith("/account/v2.0/user/me")) return { json: { ssoId: 9, email: `${label}@example.com` } };
+    if (call.url.endsWith("/searcher/me/userprofile")) return profile === null ? { status: 404, json: {} } : { json: profile };
+    if (call.method === "GET") return { status: 404, json: {} };
+    return { status: 201, json: { confirmationScreen: "DEFAULT", id: "conv-1" } };
+  });
+  return { calls, service: new AccountService({ storage, index: memoryIndex(), label, secret: SECRET, fetcher, now: () => 1_800_000_000_000 }) };
+}
+
+test("a first contact without a name sends nothing and names the exact contact_fields keys", async () => {
+  const { service, calls } = await appSignedIn("tester-a", null);
+  const refused = service.contact("immoscout", "170000001", "Guten Tag", true, { "first name": "Erika", name: "Mustermann" });
+  await expect(refused).rejects.toThrow(/^Nothing was sent\..*gave firstname and lastname\..*exactly these keys: firstname, lastname\..*houseNumber/);
+  expect(calls.some((c) => c.method === "POST")).toBe(false);
+  expect(calls.some((c) => c.url.includes("/expose/"))).toBe(false);
+  expect(await service.contact("immoscout", "170000001", "Guten Tag", true, NAMED)).toMatchObject({ sent: true, conversation_id: "conv-1" });
+  const form = (calls.find((c) => c.method === "POST")!.body as any)["expose.contactForm"];
+  expect(form).toMatchObject({ firstname: "Erika", lastname: "Mustermann", emailAddress: "tester-a@example.com" });
+});
+
+test("a first contact names only the missing name field and takes the other from the user's own profile", async () => {
+  const { service, calls } = await appSignedIn("tester-a", { personalInformation: { firstname: "Erika" } });
+  await expect(service.contact("immoscout", "170000001", "Guten Tag", true, {})).rejects.toThrow(/gave lastname\./);
+  expect(calls.some((c) => c.method === "POST")).toBe(false);
+  await service.contact("immoscout", "170000001", "Guten Tag", true, { last_name: "Mustermann" });
+  const form = (calls.find((c) => c.method === "POST")!.body as any)["expose.contactForm"];
+  expect(form).toMatchObject({ firstname: "Erika", lastname: "Mustermann" });
+});
+
+test("a blank name counts as missing", async () => {
+  const { service, calls } = await appSignedIn("tester-a", null);
+  await expect(service.contact("immoscout", "170000001", "Guten Tag", true, { firstname: "  ", lastname: "Mustermann" })).rejects.toThrow(/gave firstname\./);
+  expect(calls.some((c) => c.method === "POST")).toBe(false);
+});
+
+test("one user's profile name never fills another user's first contact", async () => {
+  const named = await appSignedIn("tester-a", { personalInformation: { firstname: "Erika", lastname: "Mustermann" } });
+  const unnamed = await appSignedIn("tester-b", null);
+  await named.service.contact("immoscout", "170000001", "Guten Tag", true, {});
+  expect((named.calls.find((c) => c.method === "POST")!.body as any)["expose.contactForm"]).toMatchObject({ firstname: "Erika", lastname: "Mustermann" });
+  await expect(unnamed.service.contact("immoscout", "170000001", "Guten Tag", true, {})).rejects.toThrow(/gave firstname and lastname/);
+  expect(unnamed.calls.some((c) => c.method === "POST")).toBe(false);
+  expect(JSON.stringify(unnamed.calls)).not.toMatch(/Erika|Mustermann|tester-a/);
+});
+
+test("the contact dry run lists the name fields a real send would refuse without", async () => {
+  const { service, calls } = await appSignedIn("tester-a", null);
+  const bare = await service.is24ContactProbe("170000001", "Guten Tag", {}) as any;
+  expect(bare.missing_contact_fields).toEqual(["firstname", "lastname"]);
+  expect(bare.identity).toMatchObject({ has_email: true, firstname: null, lastname: null });
+  const named = await service.is24ContactProbe("170000001", "Guten Tag", NAMED) as any;
+  expect(named.missing_contact_fields).toEqual([]);
+  expect(calls.filter((c) => c.method === "POST").every((c) => (c.body as any).doNotSend === true)).toBe(true);
 });
 
 test("a first contact without an app token tells the user to do the email sign-in", async () => {
